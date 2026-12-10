@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>鸿蒙平板投屏</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="avc.js"></script>
+  <script defer src="renderer.js"></script>
+</head>
+<body>
+  <header>
+    <h1>鸿蒙平板投屏</h1>
+    <div class="device-tools">
+      <label for="device" class="visually-hidden">USB 平板</label>
+      <select id="device" disabled><option value="">正在查找 USB 平板</option></select>
+      <button id="refresh" type="button">刷新</button>
+      <button id="install" type="button" disabled>安装投屏应用</button>
+      <button id="connection" type="button" disabled>连接</button>
+    </div>
+  </header>
+  <main>
+    <section id="stage" aria-label="平板画面">
+      <div id="placeholder">
+        <strong>等待平板画面</strong>
+        <p>用 USB 连接平板并开启调试。<br>首次使用请安装投屏应用，再在平板上开启投屏。</p>
+      </div>
+      <canvas id="screen" aria-label="平板画面，可点击或拖动" hidden></canvas>
+    </section>
+    <nav aria-label="平板按键">
+      <button type="button" data-key="back" disabled>返回</button>
+      <button type="button" data-key="home" disabled>主页</button>
+      <button type="button" data-key="recent" disabled>最近任务</button>
+      <span class="divider" aria-hidden="true"></span>
+      <button type="button" data-key="volumeDown" disabled>音量 −</button>
+      <button type="button" data-key="volumeUp" disabled>音量 +</button>
+      <button type="button" data-key="power" disabled>电源</button>
+    </nav>
+  </main>
+  <footer>
+    <span id="status" role="status" aria-live="polite">正在查找 USB 平板…</span>
+    <span id="details"></span>
+  </footer>
+</body>
+</html>

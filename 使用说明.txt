@@ -1,0 +1,34 @@
+鸿蒙平板投屏
+
+Mac 端
+  需要 Node.js 22.12 或更新版本和 DevEco Studio 的 HDC。
+  在本目录执行 npm ci，再执行 npm start。
+  DevEco Studio 不在默认位置时，可用 HDC_PATH 指定 HDC 的完整路径。
+
+平板端
+  1. 使用 DevEco Studio 打开 device 目录，在平板启用开发者模式和 USB 调试，
+     用 USB 连接并允许调试。
+  2. 在 Project Structure > Signing Configs 启用自动调试签名。依 DevEco Studio
+     提示登录华为账号并确认所选平板。用 Build Hap(s) 构建已签名的调试 HAP。
+     直接运行 ./device/build.sh 也可构建。未配置签名时会生成 *-unsigned.hap。
+  3. 在 Mac 客户端选中平板并点「安装投屏应用」。客户端优先使用默认路径下
+     已签名的构建产物。未找到时，可选择自己签好的 HAP。
+  4. 在平板打开「平板 USB 投屏」，点「开启投屏」。然后在 Mac 点「连接」，
+     并在平板上确认系统的录屏授权。
+  5. 在 Mac 画面上点击、长按或按住左键连续拖动，底部按钮操作系统按键。
+     实时拖动使用平板上的 Hypium UiTest agent。若提示缺少 agent，请先用
+     DevEco Testing 对该平板投屏一次，关闭其投屏后再连接本客户端。
+     平板旋转时会结束会话，按新的屏幕方向重新开启投屏即可。
+
+采集和传输
+  采集应用把 AVScreenCapture 画面送进 H.264 硬件编码器的输入 Surface，
+  目标 30 FPS，编码尺寸根据编码器能力在长边 1920、1280、960 中选择。
+  HDC 将 Mac 的临时 TCP 端口转发到平板回环端口 28711，视频走 USB。
+  Mac 使用 WebCodecs 解码。实时触控通过同一 USB 设备上的常驻 UiTest RPC
+  发送按下、移动和抬起。最近任务模拟鸿蒙的底边上滑停顿手势，
+  其余系统按键使用 UiTest 命令。
+
+版本管理
+  每次项目迭代都更新 Mac 客户端版本号，验证后创建本地 Git 提交。
+  平板端 HAP 独立维护版本，修改 HAP 时同步更新 versionCode 和 versionName。
+  DevEco Studio 生成的本地签名材料和配置留在本机。

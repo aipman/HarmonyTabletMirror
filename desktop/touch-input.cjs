@@ -1,0 +1,51 @@
+'use strict';
+
+class TouchInput {
+  #pending = [];
+  #position = null;
+  #draining = null;
+  #failed = false;
+
+  constructor(send, onError = () => {}) {
+    this.send = send;
+    this.onError = onError;
+  }
+
+  push(phase, x, y) {
+    if (this.#failed || !['down', 'move', 'up'].includes(phase)) return;
+    if (phase === 'down') {
+      if (this.#position || this.#pending.length >= 12) return;
+    } else if (!this.#position) {
+      return;
+    }
+
+    this.#position = phase === 'up' ? null : { x, y };
+    if (phase === 'move' && this.#pending.at(-1)?.[0] === 'move') this.#pending.pop();
+    this.#pending.push([phase, x, y]);
+    if (!this.#draining) this.#draining = this.#drain();
+  }
+
+  release() {
+    if (this.#position) this.push('up', this.#position.x, this.#position.y);
+  }
+
+  async flush() {
+    await this.#draining;
+  }
+
+  async #drain() {
+    while (this.#pending.length) {
+      try {
+        await this.send(...this.#pending.shift());
+      } catch (error) {
+        this.#position = null;
+        this.#pending.length = 0;
+        this.#failed = true;
+        this.onError(error);
+      }
+    }
+    this.#draining = null;
+  }
+}
+
+module.exports = { TouchInput };

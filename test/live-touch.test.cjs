@@ -1,0 +1,129 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const net = require('node:net');
+const { test } = require('node:test');
+const { LiveTouchSession } = require('../desktop/live-touch.cjs');
+
+const head = Buffer.from('_uitestkit_rpc_message_head_');
+const tail = Buffer.from('_uitestkit_rpc_message_tail_');
+const normal = '/system/bin/uitest\0start-daemon\0singleness\0';
+
+async function harness(t, initial = '') {
+  const calls = [];
+  const requests = [];
+  const clients = new Set();
+  let proc = '';
+  let startTime = '157';
+  let forwarded = false;
+  const server = net.createServer(socket => {
+    clients.add(socket);
+    socket.on('close', () => clients.delete(socket));
+    let buffer = Buffer.alloc(0);
+    socket.on('data', data => {
+      buffer = Buffer.concat([buffer, data]);
+      const offset = head.length + 8;
+      if (buffer.length < offset) return;
+      const length = buffer.readUInt32BE(head.length + 4);
+      if (buffer.length < offset + length + tail.length) return;
+      assert.ok(buffer.subarray(0, head.length).equals(head));
+      const request = JSON.parse(buffer.subarray(offset, offset + length).toString());
+      requests.push(request);
+      const reply = Buffer.from(JSON.stringify({ result: null }));
+      const metadata = Buffer.alloc(8);
+      buffer.copy(metadata, 0, head.length, head.length + 4);
+      metadata.writeUInt32BE(reply.length, 4);
+      socket.write(head);
+      socket.write(Buffer.concat([metadata, reply, tail]));
+      buffer = buffer.subarray(offset + length + tail.length);
+    });
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    for (const socket of clients) socket.destroy();
+    return new Promise(resolve => server.close(resolve));
+  });
+  const port = server.address().port;
+  const run = async (hdc, args) => {
+    assert.equal(hdc, '/fake/hdc');
+    calls.push(args);
+    if (args.join(' ') === 'fport ls') return forwarded ? `USB123 tcp:${port} tcp:8012 [Forward]` : '';
+    const [target, id, command, arg, ...rest] = args;
+    assert.deepEqual([target, id], ['-t', 'USB123']);
+    if (command === 'fport') {
+      if (arg === 'rm') {
+        assert.deepEqual(rest, [`tcp:${port}`, 'tcp:8012']);
+        forwarded = false;
+        return 'Remove forward ruler success';
+      }
+      assert.deepEqual([arg, ...rest], [`tcp:${port}`, 'tcp:8012']);
+      forwarded = true;
+      return 'Forwardport result:OK';
+    }
+    if (command === 'shell') {
+      if (arg === 'pidof') return [initial && '40522', proc && '597'].filter(Boolean).join(' ');
+      if (arg === 'ls') return '/data/local/tmp/agent.so';
+      if (arg === 'param') return '1';
+      if (arg === 'uitest') {
+        assert.deepEqual(rest, ['start-daemon', 'singleness']);
+        proc = normal;
+        return '';
+      }
+      if (arg === 'cat' && rest[0] === '/proc/40522/cmdline') return initial;
+      if (arg === 'cat' && rest[0] === '/proc/597/cmdline') return proc;
+      if (arg === 'cat' && rest[0] === '/proc/597/stat') return '597 (uitest) S ' + '0 '.repeat(18) + startTime + ' 0';
+      if (arg === 'kill') {
+        assert.equal(rest.at(-1), '597');
+        proc = '';
+        return '';
+      }
+    }
+    assert.fail('unexpected command ' + args.join(' '));
+  };
+  const session = new LiveTouchSession({ hdcPath: '/fake/hdc', deviceId: 'USB123' },
+    { run, reservePort: async () => port, delay: async () => {} });
+  return { calls, requests, session, setStartTime(time) { startTime = time; } };
+}
+
+test('streams independent touch events over one connection and releases the pressed finger before removing the forward', async t => {
+  const { calls, requests, session } = await harness(t);
+  await session.start();
+  await session.send('down', 100, 120);
+  await session.send('move', 180, 250);
+  await session.send('up', 217, 265);
+  await session.send('down', 50, 50);
+  await session.stop();
+  await session.stop();
+  assert.equal(requests[0].params.api, 'Driver.create');
+  assert.deepEqual(requests.slice(1).map(({ module, method, params }) => [module, method, params.api, params.args]), [
+    ['com.ohos.devicetest.hypiumApiHelper', 'Gestures', 'touchDown', { x: 100, y: 120 }],
+    ['com.ohos.devicetest.hypiumApiHelper', 'Gestures', 'touchMove', { x: 180, y: 250 }],
+    ['com.ohos.devicetest.hypiumApiHelper', 'Gestures', 'touchUp', { x: 217, y: 265 }],
+    ['com.ohos.devicetest.hypiumApiHelper', 'Gestures', 'touchDown', { x: 50, y: 50 }],
+    ['com.ohos.devicetest.hypiumApiHelper', 'Gestures', 'touchUp', { x: 50, y: 50 }],
+  ]);
+  assert.equal(calls.filter(args => args.includes('rm')).length, 1);
+  assert.equal(calls.filter(args => args.includes('kill')).length, 1);
+});
+
+test('refuses a running external UiTest that is not an independent video-only server', async t => {
+  const { calls, session } = await harness(t, normal);
+  await assert.rejects(session.start(), /关闭/);
+  assert.ok(calls.every(args => !args.includes('fport') && !args.includes('kill')));
+});
+
+test('does not kill a process that reused the daemon PID during the session', async t => {
+  const { calls, session, setStartTime } = await harness(t);
+  await session.start();
+  setStartTime('199');
+  await session.stop();
+  assert.ok(calls.every(args => !args.includes('kill')));
+});
+
+test('starts separate control beside a DevEco video-only extension and only stops its own daemon', async t => {
+  const cast = normal + ['--extension-name', 'libscreen_casting.z.so', '-scale', '1', '-p', '50001'].join('\0');
+  const { calls, session } = await harness(t, cast);
+  await session.start();
+  await session.stop();
+  assert.deepEqual(calls.filter(args => args.includes('kill')).map(args => args.at(-1)), ['597']);
+});

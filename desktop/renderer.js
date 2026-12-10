@@ -1,0 +1,290 @@
+'use strict';
+
+const device = document.querySelector('#device');
+const refresh = document.querySelector('#refresh');
+const install = document.querySelector('#install');
+const connection = document.querySelector('#connection');
+const canvas = document.querySelector('#screen');
+const stage = document.querySelector('#stage');
+const placeholder = document.querySelector('#placeholder');
+const status = document.querySelector('#status');
+const details = document.querySelector('#details');
+const keys = Array.from(document.querySelectorAll('[data-key]'));
+const image = canvas.getContext('2d', { alpha: false });
+
+let session = null;
+let attempt = 0;
+let scanning = false;
+let installing = false;
+let pointer = null;
+
+function message(error) {
+  return (error?.message || String(error)).replace(/^Error invoking remote method '[^']+': Error: /, '');
+}
+
+function buttons() {
+  const busy = !!session;
+  device.disabled = busy || scanning || installing || !device.value;
+  install.disabled = device.disabled;
+  install.textContent = installing ? '正在安装…' : '安装投屏应用';
+  refresh.disabled = busy || scanning || installing;
+  connection.disabled = session?.stopping || (!busy && (scanning || installing || !device.value));
+  connection.textContent = busy ? '断开' : '连接';
+  const acceptingInput = session?.firstFrame && !session.stopping && !session.inputPending;
+  for (const key of keys) key.disabled = !acceptingInput;
+  canvas.classList.toggle('touch-ready', !!session?.touchReady && !session.stopping);
+}
+
+async function scan() {
+  if (scanning || session || installing) return;
+  scanning = true;
+  buttons();
+  const selected = device.value;
+  try {
+    const devices = await tablet.devices();
+    device.replaceChildren(...devices.map(item => new Option(item.label || item.id, item.id)));
+    if (devices.some(item => item.id === selected)) device.value = selected;
+    if (!devices.length) device.replaceChildren(new Option('未检测到 USB 平板', ''));
+    status.textContent = devices.length ? 'USB 已就绪' : '请连接 USB 并在平板上授权调试';
+  } catch (error) {
+    device.replaceChildren(new Option('无法读取 USB 设备', ''));
+    status.textContent = message(error);
+  } finally {
+    scanning = false;
+    buttons();
+  }
+}
+
+function resize() {
+  if (!session?.firstFrame) return;
+  const scale = Math.min(stage.clientWidth / canvas.width, stage.clientHeight / canvas.height);
+  canvas.style.width = Math.floor(canvas.width * scale) + 'px';
+  canvas.style.height = Math.floor(canvas.height * scale) + 'px';
+}
+new ResizeObserver(resize).observe(stage);
+
+function closeDecoder(current) {
+  if (current.decoder && current.decoder.state !== 'closed') current.decoder.close();
+  current.decoder = null;
+}
+
+function clear(current, text) {
+  if (session !== current) return;
+  closeDecoder(current);
+  clearTimeout(current.firstFrameTimeout);
+  session = null;
+  pointer = null;
+  canvas.hidden = true;
+  placeholder.hidden = false;
+  status.textContent = text;
+  details.textContent = '';
+  buttons();
+}
+
+async function stop(text = '已断开') {
+  const current = session;
+  if (!current || current.stopping) return;
+  current.stopping = true;
+  buttons();
+  closeDecoder(current);
+  clearTimeout(current.firstFrameTimeout);
+  try {
+    await tablet.disconnect(current.id);
+  } catch (error) {
+    text = message(error);
+  }
+  clear(current, text);
+}
+
+async function start() {
+  if (!device.value || session || scanning || installing) return;
+  if (!globalThis.VideoDecoder) {
+    status.textContent = '当前 Electron 环境无法使用 WebCodecs';
+    return;
+  }
+  const current = { id: ++attempt, screen: null, decoder: null, sps: null, pps: null, firstFrame: false };
+  session = current;
+  status.textContent = '正在连接。请在平板上允许屏幕共享…';
+  buttons();
+  try {
+    await tablet.connect(device.value, current.id);
+  } catch (error) {
+    if (!current.stopping) clear(current, message(error));
+  }
+}
+
+function connectedStatus(current) {
+  if (current.touchError) return '画面已连接 · 实时触控不可用 · ' + current.touchError;
+  return current.touchReady ? '投屏中 · USB · 实时触控' : '投屏中 · 正在连接实时触控…';
+}
+
+function draw(current, frame) {
+  try {
+    if (session !== current || current.stopping) return;
+    if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
+      canvas.width = frame.displayWidth;
+      canvas.height = frame.displayHeight;
+    }
+    image.drawImage(frame, 0, 0, canvas.width, canvas.height);
+    if (!current.firstFrame) {
+      current.firstFrame = true;
+      clearTimeout(current.firstFrameTimeout);
+      canvas.hidden = false;
+      placeholder.hidden = true;
+      status.textContent = connectedStatus(current);
+      buttons();
+    }
+    details.textContent = 'H.264 · ' + canvas.width + ' × ' + canvas.height;
+    resize();
+  } finally {
+    frame.close();
+  }
+}
+
+tablet.geometry(({ attempt, screen }) => {
+  if (session?.id !== attempt || session.stopping) return;
+  const current = session;
+  current.screen = screen;
+  status.textContent = '请在平板允许屏幕共享，正在等候首帧…';
+  current.firstFrameTimeout = setTimeout(() => {
+    if (session === current && !current.firstFrame) void stop('未收到 H.264 首帧，请检查平板的录屏状态');
+  }, 75_000);
+});
+
+function withParameterSets(data, sps, pps) {
+  const packet = new Uint8Array(sps.length + pps.length + data.length);
+  packet.set(sps, 0);
+  packet.set(pps, sps.length);
+  packet.set(data, sps.length + pps.length);
+  return packet;
+}
+
+tablet.video(({ attempt, packet }) => {
+  const current = session;
+  if (current?.id !== attempt || current.stopping || !current.screen) return;
+  const bytes = new Uint8Array(packet.data);
+  const info = inspectAnnexB(bytes);
+  current.sps = info.sps || current.sps;
+  current.pps = info.pps || current.pps;
+  if (!info.picture) return;
+
+  try {
+    const key = info.key;
+    const codec = annexBCodec(current.sps);
+    if (current.decoder && (current.decoder.decodeQueueSize >= 8 || current.codec !== codec)) closeDecoder(current);
+    if (!current.decoder) {
+      if (!key || !codec || !current.pps) return;
+      current.decoder = new VideoDecoder({
+        output: frame => draw(current, frame),
+        error: error => { if (session === current) void stop('视频解码失败 · ' + message(error)); },
+      });
+      current.codec = codec;
+      current.decoder.configure({
+        codec, codedWidth: current.screen.width, codedHeight: current.screen.height,
+        hardwareAcceleration: 'prefer-hardware', optimizeForLatency: true,
+      });
+    }
+
+    const data = key && (!info.sps || !info.pps) && current.sps && current.pps
+      ? withParameterSets(bytes, current.sps, current.pps)
+      : bytes;
+    current.decoder.decode(new EncodedVideoChunk({
+      type: key ? 'key' : 'delta',
+      timestamp: packet.pts,
+      data,
+    }));
+  } catch (error) {
+    void stop('无法解码 H.264 · ' + message(error));
+  }
+});
+
+tablet.ended(({ attempt, message }) => {
+  if (session?.id === attempt && !session.stopping) clear(session, message);
+});
+
+function point(event) {
+  const bounds = canvas.getBoundingClientRect();
+  const limit = value => Math.max(0, Math.min(1, value));
+  return {
+    x: limit((event.clientX - bounds.left) / bounds.width),
+    y: limit((event.clientY - bounds.top) / bounds.height),
+  };
+}
+
+async function control(action) {
+  const current = session;
+  if (!current?.firstFrame || current.stopping || current.inputPending) return;
+  current.inputPending = true;
+  buttons();
+  try {
+    await tablet.control(current.id, action);
+    if (session === current && !current.stopping) status.textContent = connectedStatus(current);
+  } catch (error) {
+    if (session === current && !current.stopping) status.textContent = '控制失败 · ' + message(error);
+  } finally {
+    current.inputPending = false;
+    buttons();
+  }
+}
+
+tablet.touchState(({ attempt, ready, message }) => {
+  if (session?.id !== attempt || session.stopping) return;
+  session.touchReady = ready;
+  session.touchError = message;
+  if (!ready) releaseTouch();
+  if (session.firstFrame) status.textContent = connectedStatus(session);
+  buttons();
+});
+
+function releaseTouch(event) {
+  if (!pointer || (event?.pointerId !== undefined && event.pointerId !== pointer.id)) return;
+  const last = event?.type === 'pointerup' ? point(event) : pointer.last;
+  const id = pointer.id;
+  pointer = null;
+  tablet.touch(session?.id, 'up', last.x, last.y);
+  if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
+}
+
+canvas.addEventListener('pointerdown', event => {
+  if (pointer || !session?.firstFrame || !session.touchReady || session.stopping || session.inputPending || event.button !== 0) return;
+  canvas.setPointerCapture(event.pointerId);
+  const last = point(event);
+  pointer = { id: event.pointerId, last };
+  tablet.touch(session.id, 'down', last.x, last.y);
+});
+canvas.addEventListener('pointermove', event => {
+  if (pointer?.id !== event.pointerId) return;
+  if ((event.buttons & 1) === 0) {
+    releaseTouch();
+    return;
+  }
+  const last = point(event);
+  if (pointer.last.x === last.x && pointer.last.y === last.y) return;
+  pointer.last = last;
+  tablet.touch(session.id, 'move', last.x, last.y);
+});
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+  canvas.addEventListener(type, releaseTouch);
+}
+window.addEventListener('blur', releaseTouch);
+for (const key of keys) key.addEventListener('click', () => void control({ kind: 'key', key: key.dataset.key }));
+install.addEventListener('click', async () => {
+  if (install.disabled) return;
+  const previous = status.textContent;
+  installing = true;
+  buttons();
+  status.textContent = '正在准备投屏采集应用的安装…';
+  try {
+    const installed = await tablet.install(device.value);
+    status.textContent = installed ? '安装成功，请在平板打开「平板 USB 投屏」并开启投屏' : previous;
+  } catch (error) {
+    status.textContent = message(error);
+  } finally {
+    installing = false;
+    buttons();
+  }
+});
+device.addEventListener('change', buttons);
+refresh.addEventListener('click', () => void scan());
+connection.addEventListener('click', () => session ? void stop() : void start());
+void scan();

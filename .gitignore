@@ -1,0 +1,15 @@
+node_modules/
+.DS_Store
+dist/
+device/.hvigor/
+device/.idea/
+device/oh_modules/
+device/build/
+device/entry/build/
+device/entry/.cxx/
+device/local.properties
+device/signing-local.json5
+*.p12
+*.p7b
+*.cer
+*.csr

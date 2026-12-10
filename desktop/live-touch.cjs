@@ -1,0 +1,335 @@
+'use strict';
+
+const { execFile } = require('node:child_process');
+const { randomBytes } = require('node:crypto');
+const net = require('node:net');
+const { once } = require('node:events');
+const { setTimeout: delay } = require('node:timers/promises');
+const { promisify } = require('node:util');
+
+const exec = promisify(execFile);
+const host = '127.0.0.1';
+const endpoint = 'tcp:8012';
+const agent = '/data/local/tmp/agent.so';
+const testMode = 'persist.ace.testmode.enabled';
+const prefix = Buffer.from('_uitestkit_rpc_message_head_');
+const suffix = Buffer.from('_uitestkit_rpc_message_tail_');
+const metadataSize = prefix.length + 8;
+const maximumReply = 64 * 1024;
+const operations = { down: 'touchDown', move: 'touchMove', up: 'touchUp' };
+
+async function runHdc(hdcPath, args) {
+  const { stdout, stderr } = await exec(hdcPath, args, { timeout: 5000, maxBuffer: 128 * 1024 });
+  const output = [stdout, stderr].filter(Boolean).join('\n').trim();
+  if (/\[(?:fail|error)\]|permission denied/i.test(output)) throw new Error(output.slice(-500));
+  return output;
+}
+
+async function reserveLocalPort() {
+  const server = net.createServer().listen(0, host);
+  await once(server, 'listening');
+  const { port } = server.address();
+  await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  return port;
+}
+
+function encode(method, params) {
+  let id;
+  do {
+    id = randomBytes(4);
+  } while (id.includes(0));
+  const payload = Buffer.from(JSON.stringify({ module: 'com.ohos.devicetest.hypiumApiHelper', method, params }));
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(payload.length);
+  return { id: id.readUInt32BE(), data: Buffer.concat([prefix, id, length, payload, suffix]) };
+}
+
+class UiTestRpc {
+  #buffer = Buffer.alloc(0);
+  #pending;
+  #socket;
+
+  constructor(socket) {
+    this.#socket = socket;
+    socket.setNoDelay(true);
+    socket.on('data', block => {
+      try {
+        this.#feed(block);
+      } catch (error) {
+        this.#complete(error);
+        socket.destroy();
+      }
+    });
+    socket.on('error', error => this.#complete(error));
+    socket.once('close', () => this.#complete(new Error('实时触控连接已关闭')));
+  }
+
+  get closed() { return this.#socket.destroyed; }
+
+  close() { this.#socket.destroy(); }
+
+  call(method, params, timeout = 1500) {
+    if (this.closed || this.#pending) return Promise.reject(new Error('实时触控服务未就绪'));
+    const { id, data } = encode(method, params);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => this.#complete(new Error('平板未及时响应实时触控')), timeout);
+      this.#pending = { id, timer, resolve, reject };
+      this.#socket.write(data, error => {
+        if (error && this.#pending?.id === id) this.#complete(error);
+      });
+    });
+  }
+
+  #complete(error) {
+    const request = this.#pending;
+    if (!request) return;
+    this.#pending = undefined;
+    clearTimeout(request.timer);
+    if (error) request.reject(error);
+    else request.resolve();
+  }
+
+  #feed(block) {
+    this.#buffer = Buffer.concat([this.#buffer, block]);
+    while (this.#buffer.length >= metadataSize) {
+      const data = this.#buffer;
+      if (!data.subarray(0, prefix.length).equals(prefix)) throw new Error('实时触控收到无效的帧头');
+      const id = data.readUInt32BE(prefix.length);
+      const length = data.readUInt32BE(prefix.length + 4);
+      if (length > maximumReply) throw new Error('实时触控响应超过大小限制');
+      const end = metadataSize + length;
+      const size = end + suffix.length;
+      if (data.length < size) return;
+      if (!data.subarray(end, size).equals(suffix)) throw new Error('实时触控收到无效的帧尾');
+      this.#buffer = data.subarray(size);
+      if (id !== this.#pending?.id) continue;
+      const reply = JSON.parse(data.toString('utf8', metadataSize, end));
+      if (!reply || typeof reply !== 'object' || Array.isArray(reply)) throw new Error('实时触控响应格式无效');
+      const exception = reply.exception;
+      this.#complete(exception && Object.keys(exception).length
+        ? new Error(exception.message || '平板拒绝触控操作') : null);
+    }
+  }
+}
+
+async function openRpc(port) {
+  const socket = net.createConnection({ host, port });
+  const rpc = new UiTestRpc(socket);
+  const signal = AbortSignal.timeout(3000);
+  try {
+    await once(socket, 'connect', { signal });
+    return rpc;
+  } catch (error) {
+    rpc.close();
+    throw error;
+  }
+}
+
+function daemonKind(cmdline) {
+  const [program, start, mode, ...extra] = cmdline.split(/[\0\s]+/).filter(Boolean);
+  if ((program !== 'uitest' && program !== '/system/bin/uitest') || start !== 'start-daemon' || mode !== 'singleness') {
+    return null;
+  }
+  if (!extra.length) return 'control';
+  const portFlag = extra.indexOf('-p');
+  if (extra[0] === '--extension-name' && extra[1] === 'libscreen_casting.z.so' &&
+      extra.lastIndexOf('--extension-name') === 0 && portFlag !== -1 && extra.lastIndexOf('-p') === portFlag) {
+    const port = Number(extra[portFlag + 1]);
+    if (Number.isInteger(port) && port > 0 && port <= 65535 && `tcp:${port}` !== endpoint) return 'video';
+  }
+  return null;
+}
+
+function taskStartTime(stat) {
+  const end = stat.lastIndexOf(')');
+  const time = stat.slice(end + 1).trim().split(/\s+/)[19];
+  return end >= 0 && /^\d+$/.test(time) ? time : null;
+}
+
+class LiveTouchSession {
+  #hdcPath;
+  #deviceId;
+  #run;
+  #delay;
+  #reservePort;
+  #setup;
+  #ending;
+  #closed = false;
+  #rpc;
+  #port;
+  #forwardAttempted = false;
+  #ownedProcess;
+  #gesture;
+  #lastTouch;
+
+  constructor({ hdcPath, deviceId }, { run = runHdc, reservePort = reserveLocalPort, delay: pause = delay } = {}) {
+    if (!/^[a-zA-Z0-9][\w.-]{0,159}$/.test(deviceId)) throw new Error('USB 设备标识无效');
+    this.#hdcPath = hdcPath;
+    this.#deviceId = deviceId;
+    this.#run = run;
+    this.#reservePort = reservePort;
+    this.#delay = pause;
+  }
+
+  async start() {
+    if (this.#setup || this.#closed) throw new Error('请为实时触控创建新会话');
+    this.#setup = this.#connect();
+    try {
+      await this.#setup;
+    } catch (error) {
+      try { await this.stop(); }
+      catch (cleanupError) { throw new Error(error.message + ' · ' + cleanupError.message, { cause: error }); }
+      throw error;
+    }
+  }
+
+  async send(phase, x, y) {
+    if (!Object.hasOwn(operations, phase) ||
+        ![x, y].every(value => Number.isSafeInteger(value) && value >= 0 && value <= 16384)) {
+      throw new Error('实时触控坐标或事件无效');
+    }
+    this.#checkOpen();
+    if (!this.#rpc || this.#rpc.closed) throw new Error('实时触控连接已关闭');
+    if (this.#gesture) throw new Error('正在发送实时触控事件');
+    if ((phase === 'down') === !!this.#lastTouch) throw new Error('实时触控事件顺序无效');
+    this.#lastTouch = { x, y };
+    this.#gesture = this.#rpc.call('Gestures', { api: operations[phase], args: this.#lastTouch });
+    try {
+      await this.#gesture;
+      if (phase === 'up') this.#lastTouch = undefined;
+    } finally {
+      this.#gesture = undefined;
+    }
+  }
+
+  stop() {
+    if (this.#ending) return this.#ending;
+    this.#closed = true;
+    this.#ending = this.#cleanUp();
+    return this.#ending;
+  }
+
+  #checkOpen() {
+    if (this.#closed) throw new Error('实时触控已停止');
+  }
+
+  #hdc(args) {
+    return this.#run(this.#hdcPath, ['-t', this.#deviceId, ...args]);
+  }
+
+  #shell(...args) {
+    return this.#hdc(['shell', ...args]);
+  }
+
+  async #pids() {
+    const output = await this.#shell('pidof', 'uitest');
+    return [...new Set(output.split(/\s+/).filter(value => /^[1-9]\d{0,8}$/.test(value) && value !== '1'))];
+  }
+
+  async #processIdentity(pid) {
+    const args = await this.#shell('cat', `/proc/${pid}/cmdline`);
+    if (daemonKind(args) !== 'control') return null;
+    return taskStartTime(await this.#shell('cat', `/proc/${pid}/stat`));
+  }
+
+  async #startDaemon() {
+    const existing = await this.#pids();
+    for (const pid of existing) {
+      const args = await this.#shell('cat', `/proc/${pid}/cmdline`);
+      if (daemonKind(args) !== 'video') {
+        throw new Error('设备已有 UiTest 服务，请关闭同一平板的 DevEco 投屏、其他设备控制工具或测试任务后重连');
+      }
+    }
+    this.#checkOpen();
+    const mode = await this.#shell('param', 'get', testMode);
+    if (mode !== '1') {
+      const enabled = await this.#shell('param', 'set', testMode, '1');
+      if (enabled !== `Set parameter ${testMode} 1 success` && (await this.#shell('param', 'get', testMode)) !== '1') {
+        throw new Error('平板未允许启用 UiTest 模式，请检查 USB 调试授权');
+      }
+    }
+    this.#checkOpen();
+    await this.#shell('uitest', 'start-daemon', 'singleness');
+    for (let attempt = 0; attempt < 15; attempt++) {
+      const candidates = (await this.#pids()).filter(pid => !existing.includes(pid));
+      if (candidates.length > 1) break;
+      if (candidates.length === 1) {
+        const start = await this.#processIdentity(candidates[0]);
+        if (start) {
+          this.#ownedProcess = { pid: candidates[0], start };
+          return;
+        }
+        break;
+      }
+      await this.#delay(100);
+    }
+    throw new Error('无法确认本次启动的 UiTest 服务，请关闭其他测试会话后重试');
+  }
+
+  get #localEndpoint() { return `tcp:${this.#port}`; }
+
+  async #localForwards() {
+    const rules = await this.#run(this.#hdcPath, ['fport', 'ls']);
+    return rules.split(/\r?\n/).map(line => line.trim().split(/\s+/))
+      .filter(([, local, , direction]) => local === this.#localEndpoint && direction === '[Forward]');
+  }
+
+  #ownsForward(matches) {
+    return matches.length === 1 && matches[0][0] === this.#deviceId && matches[0][2] === endpoint;
+  }
+
+  async #connect() {
+    if (await this.#shell('ls', agent) !== agent) {
+      throw new Error('平板缺少 Hypium UiTest 组件，请先使用 DevEco Testing 在该平板运行一次 UI 测试');
+    }
+    await this.#startDaemon();
+    this.#checkOpen();
+    this.#port = await this.#reservePort();
+    if ((await this.#localForwards()).length) throw new Error('实时触控端口被占用，请重新连接');
+    this.#checkOpen();
+    this.#forwardAttempted = true;
+    const receipt = await this.#hdc(['fport', this.#localEndpoint, endpoint]);
+    if (!/^Forwardport result:\s*OK\.?$/im.test(receipt) || !this.#ownsForward(await this.#localForwards())) {
+      throw new Error('HDC 未确认实时触控 USB 转发');
+    }
+    this.#checkOpen();
+    this.#rpc = await openRpc(this.#port);
+    this.#checkOpen();
+    await this.#rpc.call('callHypiumApi', { api: 'Driver.create', args: [], this: null, message_type: 'hypium' }, 3000);
+    this.#checkOpen();
+  }
+
+  async #cleanUp() {
+    await this.#setup?.catch(() => {});
+    await this.#gesture?.catch(() => {});
+    if (this.#lastTouch && this.#rpc && !this.#rpc.closed) {
+      await this.#rpc.call('Gestures', { api: 'touchUp', args: this.#lastTouch }, 700).catch(() => {});
+    }
+    this.#rpc?.close();
+
+    const errors = [];
+    try {
+      if (this.#forwardAttempted && this.#ownsForward(await this.#localForwards())) {
+        await this.#hdc(['fport', 'rm', this.#localEndpoint, endpoint]);
+        if (this.#ownsForward(await this.#localForwards())) throw new Error('该 USB 转发仍在使用');
+      }
+    } catch (error) {
+      errors.push('无法清理实时触控 USB 转发：' + error.message);
+    }
+
+    try {
+      if (this.#ownedProcess) {
+        const { pid, start } = this.#ownedProcess;
+        if ((await this.#pids()).includes(pid) && (await this.#processIdentity(pid)) === start) {
+          // The tablet rejects SIGTERM for UiTest from the debug shell. Release the finger and close RPC first.
+          await this.#shell('kill', '-9', pid);
+        }
+      }
+    } catch (error) {
+      errors.push('无法关闭本次启动的 UiTest 服务：' + error.message);
+    }
+    if (errors.length) throw new Error(errors.join(' · '));
+  }
+}
+
+module.exports = { LiveTouchSession };
