@@ -106,19 +106,19 @@ function connectedTargets(output) {
 
 async function identifyTarget(hdc, id, run, requireOnly) {
   if (typeof id !== 'string' || !/^[a-z0-9][\w.-]{0,159}$/i.test(id)) {
-    throw new Error('请选择 USB 平板。');
+    throw new Error('请选择 USB 设备。');
   }
   const output = await run(hdc, ['list', 'targets', '-v']);
   if (!output.split(/\r?\n/).some(line => {
     const [serial, transport, state] = line.trim().split(/\s+/);
     return serial === id && /^usb$/i.test(transport) && /^connected$/i.test(state);
-  })) throw new Error('选中的 USB 平板已断开或尚未授权。');
+  })) throw new Error('选中的 USB 设备已断开或尚未授权。');
   if (requireOnly && connectedTargets(output).some(other => other !== id)) {
-    throw new Error('生成调试签名时请只连接选中的 USB 平板，并断开其他 HDC 设备。');
+    throw new Error('生成调试签名时请只连接选中的 USB 设备，并断开其他 HDC 设备。');
   }
   const response = await run(hdc, ['-t', id, 'shell', 'bm', 'get', '-u']);
   const udid = /\b[a-f0-9]{64}\b/i.exec(response);
-  if (!udid) throw new Error('无法读取选中平板的 UDID，请确认已开启 USB 调试。');
+  if (!udid) throw new Error('无法读取选中设备的 UDID，请确认已开启 USB 调试。');
   return udid[0].toLowerCase();
 }
 
@@ -141,13 +141,13 @@ async function signAndInstall({
   await fs.mkdir(deviceFolder, { recursive: true, mode: 0o700 });
 
   async function provision() {
-    if (await identifyTarget(hdc, id, run, true) !== udid) throw new Error('选中的平板已变化。');
+    if (await identifyTarget(hdc, id, run, true) !== udid) throw new Error('选中的设备已变化。');
     onProgress('请在浏览器完成华为账号授权…');
     await loginHuawei({ cli, studio, signal }, { run, login });
     if (!await authorizeGeneration()) return false;
-    if (await identifyTarget(hdc, id, run, true) !== udid) throw new Error('选中的平板已变化。');
+    if (await identifyTarget(hdc, id, run, true) !== udid) throw new Error('选中的设备已变化。');
 
-    onProgress('正在为选中的平板生成调试签名材料…');
+    onProgress('正在为选中的设备生成调试签名材料…');
     if (!existsSync(project)) await fs.cp(template, project, { recursive: true, errorOnExist: true, force: false });
     try {
       await run(cli, ['signature', 'generate', '--product', 'default'], {
@@ -157,7 +157,7 @@ async function signAndInstall({
       if (error.code === 'ENOENT') throw cliError(error);
       throw new Error('华为未能生成调试签名。请检查账号权限、设备连接和签名服务。');
     }
-    if (await identifyTarget(hdc, id, run, true) !== udid) throw new Error('选中的平板已变化。');
+    if (await identifyTarget(hdc, id, run, true) !== udid) throw new Error('选中的设备已变化。');
     return true;
   }
 
@@ -199,8 +199,8 @@ async function signAndInstall({
     }
   }
 
-  if (await identifyTarget(hdc, id, run, false) !== udid) throw new Error('选中的平板已变化，已停止安装。');
-  onProgress('正在通过 USB 安装到选中的平板…');
+  if (await identifyTarget(hdc, id, run, false) !== udid) throw new Error('选中的设备已变化，已停止安装。');
+  onProgress('正在通过 USB 安装到选中的设备…');
   await install(hdc, id, cache);
   return true;
 }

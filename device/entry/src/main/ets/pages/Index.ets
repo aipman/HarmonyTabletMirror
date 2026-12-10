@@ -90,7 +90,7 @@ struct Index {
               .fontSize(14).fontColor('#43576E')
           }
         }
-        Text('通过 USB 连接 Mac。在电脑上连接后，请在平板上允许录屏。')
+        Text('通过 USB 连接 Mac。在电脑上连接后，请在设备上允许录屏。')
           .fontSize(16).fontColor('#43576E').textAlign(TextAlign.Center)
         Button(this.active ? '停止投屏' : '开启投屏')
           .fontSize(17)

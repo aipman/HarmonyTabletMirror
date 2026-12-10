@@ -90,7 +90,7 @@ const statusMessages = {
   2: '未找到 DevEco CLI 为 default 产品生成的 HarmonyOS 签名配置',
   3: '无法读取有效的 HarmonyOS 调试 Profile',
   4: '调试 Profile 的应用包名与随软件提供的投屏应用不匹配',
-  5: '调试 Profile 中没有所选 USB 平板的 UDID，请确认已注册该设备后重新生成签名',
+  5: '调试 Profile 中没有所选 USB 设备的 UDID，请确认已注册该设备后重新生成签名',
   6: '无法读取 DevEco Studio 的本地签名材料，请确认 IDE 版本和签名配置',
   7: 'DevEco Studio 的 HAP 签名工具执行失败，请检查签名材料是否有效',
   8: 'DevEco Studio 没有生成签名后的 HAP',
@@ -99,7 +99,7 @@ const statusMessages = {
 
 async function signHap({ studio, project, input, output, udid }) {
   if (typeof udid !== 'string' || !/^[a-zA-Z0-9-]{4,128}$/.test(udid)) {
-    throw new Error('无法确认所选 USB 平板的 UDID');
+    throw new Error('无法确认所选 USB 设备的 UDID');
   }
   const work = await fs.mkdtemp(path.join(os.tmpdir(), 'hmt-hap-signing-'));
   try {

@@ -52,7 +52,7 @@ async function scan() {
     device.replaceChildren(...devices.map(item => new Option(item.label || item.id, item.id)));
     if (devices.some(item => item.id === selected)) device.value = selected;
     if (!devices.length) device.replaceChildren(new Option('未检测到 USB 鸿蒙设备', ''));
-    status.textContent = devices.length ? 'USB 已就绪' : '请连接 USB 并在平板上授权调试';
+    status.textContent = devices.length ? 'USB 已就绪' : '请连接 USB 并在设备上授权调试';
   } catch (error) {
     device.replaceChildren(new Option('无法读取 USB 设备', ''));
     status.textContent = message(error);
@@ -113,7 +113,7 @@ async function start() {
   }
   const current = { id: ++attempt, screen: null, decoder: null, sps: null, pps: null, firstFrame: false };
   session = current;
-  status.textContent = '正在连接。请在平板上允许屏幕共享…';
+  status.textContent = '正在连接。请在设备上允许屏幕共享…';
   buttons();
   try {
     await tablet.connect(device.value, current.id);
@@ -154,9 +154,9 @@ tablet.geometry(({ attempt, screen }) => {
   if (session?.id !== attempt || session.stopping) return;
   const current = session;
   current.screen = screen;
-  status.textContent = '请在平板允许屏幕共享，正在等候首帧…';
+  status.textContent = '请在设备允许屏幕共享，正在等候首帧…';
   current.firstFrameTimeout = setTimeout(() => {
-    if (session === current && !current.firstFrame) void stop('未收到 H.264 首帧，请检查平板的录屏状态');
+    if (session === current && !current.firstFrame) void stop('未收到 H.264 首帧，请检查设备的录屏状态');
   }, 75_000);
 });
 
@@ -315,7 +315,7 @@ async function installApp(useSignedFile) {
   status.textContent = '正在准备投屏采集应用的安装…';
   try {
     const installed = await (useSignedFile ? tablet.installSigned(device.value) : tablet.install(device.value));
-    status.textContent = installed ? '安装成功，请在平板打开「鸿蒙USB投屏」并开启投屏' : previous;
+    status.textContent = installed ? '安装成功，请在设备打开「鸿蒙USB投屏」并开启投屏' : previous;
   } catch (error) {
     status.textContent = message(error);
   } finally {

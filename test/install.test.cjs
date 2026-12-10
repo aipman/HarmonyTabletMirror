@@ -41,3 +41,21 @@ test('refuses a device that disappeared or is connected over TCP', async () => {
   await assert.rejects(installCapture('hdc', 'USB-1', hap, dependencies), /USB/);
   assert.ok(dependencies.commands.every(([file]) => file !== 'hdc'));
 });
+
+test('reports unsupported device types separately from signing failures', async () => {
+  const dependencies = fixture({
+    result: '[Info]App install path:/tmp/capture-signed.hap msg:error: failed to install bundle. code:9568413 error: check syscap filed and device type is not supported.\nAppMod finish',
+  });
+  await assert.rejects(installCapture('hdc', 'USB-1', hap, dependencies), error => {
+    assert.match(error.message, /设备类型/);
+    assert.doesNotMatch(error.message, /签名校验失败/);
+    return true;
+  });
+});
+
+test('does not classify a signed filename as the reason for an unrelated failure', async () => {
+  const dependencies = fixture({
+    result: '[Info]App install path:/tmp/capture-signed.hap msg:error: insufficient storage space.\nAppMod finish',
+  });
+  await assert.rejects(installCapture('hdc', 'USB-1', hap, dependencies), /HDC 未确认安装成功.*insufficient storage/);
+});

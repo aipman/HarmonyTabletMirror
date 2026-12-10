@@ -73,7 +73,7 @@ class UiTestRpc {
     if (this.closed || this.#pending) return Promise.reject(new Error('实时触控服务未就绪'));
     const { id, data } = encode(method, params);
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => this.#complete(new Error('平板未及时响应实时触控')), timeout);
+      const timer = setTimeout(() => this.#complete(new Error('设备未及时响应实时触控')), timeout);
       this.#pending = { id, timer, resolve, reject };
       this.#socket.write(data, error => {
         if (error && this.#pending?.id === id) this.#complete(error);
@@ -108,7 +108,7 @@ class UiTestRpc {
       if (!reply || typeof reply !== 'object' || Array.isArray(reply)) throw new Error('实时触控响应格式无效');
       const exception = reply.exception;
       this.#complete(exception && Object.keys(exception).length
-        ? new Error(exception.message || '平板拒绝触控操作') : null);
+        ? new Error(exception.message || '设备拒绝触控操作') : null);
     }
   }
 }
@@ -240,7 +240,7 @@ class LiveTouchSession {
       const kind = daemonKind(await this.#shell('cat', `/proc/${pid}/cmdline`));
       if (kind !== 'video') {
         if (kind !== 'control' || existingControl) {
-          throw new Error('设备已有 UiTest 服务，请关闭同一平板的其他设备控制工具或测试任务后重连');
+          throw new Error('设备已有 UiTest 服务，请关闭同一设备的其他设备控制工具或测试任务后重连');
         }
         existingControl = true;
       }
@@ -254,7 +254,7 @@ class LiveTouchSession {
     if (mode !== '1') {
       const enabled = await this.#shell('param', 'set', testMode, '1');
       if (enabled !== `Set parameter ${testMode} 1 success` && (await this.#shell('param', 'get', testMode)) !== '1') {
-        throw new Error('平板未允许启用 UiTest 模式，请检查 USB 调试授权');
+        throw new Error('设备未允许启用 UiTest 模式，请检查 USB 调试授权');
       }
     }
     this.#checkOpen();
@@ -305,7 +305,7 @@ class LiveTouchSession {
 
   async #connect() {
     if (await this.#shell('ls', agent) !== agent) {
-      throw new Error('平板缺少 Hypium UiTest 组件，请先使用 DevEco Testing 在该平板运行一次 UI 测试');
+      throw new Error('设备缺少 Hypium UiTest 组件，请先使用 DevEco Testing 在该设备运行一次 UI 测试');
     }
     await this.#startDaemon();
     this.#checkOpen();

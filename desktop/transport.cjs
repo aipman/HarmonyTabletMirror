@@ -20,7 +20,7 @@ async function runHdc(hdcPath, args) {
       throw new Error('找不到 HDC，请检查 DevEco Studio 或 HDC_PATH。', { cause: error });
     }
     if (error.killed && error.signal === 'SIGTERM') {
-      throw new Error('HDC 命令超时，请检查平板的 USB 连接。', { cause: error });
+      throw new Error('HDC 命令超时，请检查设备的 USB 连接。', { cause: error });
     }
     const detail = error.stderr?.trim() || error.stdout?.trim() || error.message;
     throw new Error(`HDC 命令失败：${detail.slice(-700)}`, { cause: error });
@@ -77,7 +77,7 @@ class FrameReader {
 
   finish() {
     if (this.#kind === 'stream') {
-      throw new Error('平板未返回投屏信息，请在平板端打开采集应用并启动投屏。');
+      throw new Error('设备未返回投屏信息，请在设备端打开采集应用并启动投屏。');
     }
     if (this.#kind !== 'packetHeader' || this.#filled !== 0) {
       throw new Error('USB 视频流在一帧结束前断开。');
@@ -95,12 +95,12 @@ class FrameReader {
     switch (this.#kind) {
       case 'stream': {
         if (data.toString('ascii', 0, 4) !== 'HMT1') {
-          throw new Error('平板返回了无法识别的投屏协议。');
+          throw new Error('设备返回了无法识别的投屏协议。');
         }
         const [width, height, physicalWidth, physicalHeight] =
           [4, 8, 12, 16].map((offset) => data.readUInt32BE(offset));
         if ([width, height, physicalWidth, physicalHeight].some((size) => size === 0 || size > MAX_DIMENSION)) {
-          throw new Error('平板返回了无效的屏幕尺寸。');
+          throw new Error('设备返回了无效的屏幕尺寸。');
         }
         this.#next('packetHeader', PACKET_HEADER_BYTES);
         this.onHeader({ width, height, physicalWidth, physicalHeight });
@@ -110,9 +110,9 @@ class FrameReader {
         const length = data.readUInt32BE(0);
         const flags = data.readUInt32BE(4);
         const pts = data.readBigUInt64BE(8);
-        if (length === 0 || length > MAX_PACKET_BYTES) throw new Error('平板返回了无效的视频帧长度。');
+        if (length === 0 || length > MAX_PACKET_BYTES) throw new Error('设备返回了无效的视频帧长度。');
         if (flags > 3 || pts > BigInt(Number.MAX_SAFE_INTEGER)) {
-          throw new Error('平板返回了无效的视频帧标记或时间戳。');
+          throw new Error('设备返回了无效的视频帧标记或时间戳。');
         }
         this.#packet = { key: Boolean(flags & 1), config: Boolean(flags & 2), pts: Number(pts) };
         this.#next('packetData', length);
@@ -199,7 +199,7 @@ class UsbVideoSession {
   async #createForward() {
     const devices = await listUsbDevices(this.#hdcPath, this.#run);
     if (!devices.some(({ id }) => id === this.#deviceId)) {
-      throw new Error('所选平板已断开，请通过 USB 连接并授权调试。');
+      throw new Error('所选设备已断开，请通过 USB 连接并授权调试。');
     }
     this.#checkOpen();
     this.#port = await this.#reservePort();
@@ -217,7 +217,7 @@ class UsbVideoSession {
     }
     if (!/^\s*Forwardport result:\s*OK\.?\s*$/im.test(receipt) ||
         !this.#ownsForward(await this.#matchingForwards())) {
-      throw new Error('HDC 未确认所选平板的 USB 视频转发。');
+      throw new Error('HDC 未确认所选设备的 USB 视频转发。');
     }
   }
 
@@ -233,7 +233,7 @@ class UsbVideoSession {
       const socket = net.createConnection({ host: HOST, port: this.#port });
       this.#socket = socket;
       const timeout = setTimeout(() => {
-        end(new Error('等待平板投屏超时，请检查是否已启动采集并同意系统录屏授权。'));
+        end(new Error('等待设备投屏超时，请检查是否已启动采集并同意系统录屏授权。'));
       }, HANDSHAKE_TIMEOUT_MS);
       const end = (error) => {
         clearTimeout(timeout);

@@ -54,7 +54,7 @@ handle('connect', async (id, attempt) => {
   if (active) throw new Error('已有 USB 投屏会话');
   if (installation) throw new Error('请等待采集应用安装结束');
   if (typeof id !== 'string' || !/^[a-zA-Z0-9][\w.-]{0,159}$/.test(id) || !Number.isSafeInteger(attempt)) {
-    throw new Error('请选择 USB 平板');
+    throw new Error('请选择 USB 设备');
   }
   const current = { id, attempt, screen: null, session: null, closing: false, controlling: false };
   active = current;
@@ -112,7 +112,7 @@ function signingAssets() {
 async function confirmGeneration() {
   const { response } = await dialog.showMessageBox(window, {
     type: 'warning',
-    message: '为当前平板申请华为调试签名？',
+    message: '为当前设备申请华为调试签名？',
     detail: 'DevEco CLI 可能替换该华为团队此前由 CLI 生成的同名调试证书。这可能影响仍在使用该证书的其他调试包。宜和团队确认后继续。',
     buttons: ['生成调试签名', '取消'],
     defaultId: 1,
@@ -157,7 +157,7 @@ handle('install-signed', async id => {
   installation = (async () => {
     const result = await dialog.showOpenDialog(window, {
       title: '选择已签名的投屏采集应用',
-      buttonLabel: '安装到平板',
+      buttonLabel: '安装到设备',
       properties: ['openFile'],
       filters: [{ name: '鸿蒙应用安装包', extensions: ['hap'] }],
     });

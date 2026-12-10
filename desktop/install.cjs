@@ -28,7 +28,7 @@ async function installCapture(hdc, id, file, { run = exec, list = listUsbDevices
     throw new Error('请选择本工具箱对应的投屏采集应用 HAP');
   }
   if (!(await list(hdc)).some(device => device.id === id)) {
-    throw new Error('平板已断开 USB 或尚未授权');
+    throw new Error('设备已断开 USB 或尚未授权');
   }
 
   let output;
@@ -46,10 +46,18 @@ async function installCapture(hdc, id, file, { run = exec, list = listUsbDevices
   const failure = /\[(?:fail(?:ure)?|error)\]|\b(?:failed|failure|error:)\b/i.test(output);
   if (completed && success && !failure) return;
 
-  const detail = output.trim().slice(-600);
-  const prefix = /sign|certificate|provision|签名/i.test(detail)
-    ? '安装签名校验失败，请确认 HAP 的调试签名适用于这台平板'
-    : 'HDC 未确认安装成功';
+  const receipt = output.split(/\r?\n/)
+    .filter(line => /app install path:/i.test(line))
+    .map(line => /\bmsg:\s*(.*)/i.exec(line)?.[1])
+    .filter(Boolean)
+    .join(' · ');
+  const detail = (receipt || output.trim()).slice(-600);
+  let prefix = 'HDC 未确认安装成功';
+  if (/\b9568413\b|device type is not supported/i.test(detail)) {
+    prefix = 'HAP 不支持所选设备类型或缺少该设备所需的系统能力';
+  } else if (/\b(?:sign|signature|signing|certificate|provision(?:ing)?)\b|签名/i.test(detail)) {
+    prefix = '安装签名校验失败，请确认 HAP 的调试签名适用于这台设备';
+  }
   throw new Error(detail ? prefix + ' · ' + detail : prefix);
 }
 

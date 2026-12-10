@@ -172,7 +172,7 @@ private:
         setsockopt(peer.Get(), IPPROTO_TCP, TCP_NODELAY, &enabled, sizeof(enabled));
         Display display;
         if (!display.Read()) {
-            Finish("无法读取平板屏幕尺寸");
+            Finish("无法读取设备屏幕尺寸");
             return;
         }
         if (!StartEncoder(display)) {
@@ -184,7 +184,7 @@ private:
             return;
         }
 
-        SetStatus("请在平板上确认系统录屏授权");
+        SetStatus("请在设备上确认系统录屏授权");
         if (StartCapture()) {
             Stream(peer.Get(), display);
         }
