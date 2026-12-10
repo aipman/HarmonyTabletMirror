@@ -23,3 +23,17 @@ test('uses Windows PATH when no SDK HDC is present and honors a custom IDE direc
   assert.equal(resolved.studio, studio);
   assert.equal(resolved.hdc, 'hdc.exe');
 });
+
+test('uses the HDC and USB DLL shipped with the Windows app when the SDK is absent', () => {
+  const resourcesPath = 'D:\\投屏客户端\\resources';
+  const binary = resourcesPath + '\\hdc\\hdc.exe';
+  const dll = resourcesPath + '\\hdc\\libusb_shared.dll';
+  const files = new Set([binary, dll]);
+  const options = { platform: 'win32', env: {}, resourcesPath, exists: file => files.has(file) };
+  assert.equal(devEcoPaths(options).hdc, binary);
+  assert.equal(devEcoPaths(options).devEcoHdc, binary);
+  assert.equal(devEcoPaths({ ...options, env: { HDC_PATH: 'D:\\SDK\\hdc.exe' } }).hdc, 'D:\\SDK\\hdc.exe');
+
+  files.delete(dll);
+  assert.equal(devEcoPaths(options).hdc, 'hdc.exe');
+});

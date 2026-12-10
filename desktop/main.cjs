@@ -15,7 +15,9 @@ const { sendControl } = require('./control.cjs');
 const { DeviceKeyboard, keyCodeFor } = require('./keyboard.cjs');
 const { devEcoPaths } = require('./host-tools.cjs');
 
-const { studio, devEcoHdc, hdc } = devEcoPaths();
+const { studio, devEcoHdc, hdc } = devEcoPaths({
+  resourcesPath: app.isPackaged ? process.resourcesPath : path.join(__dirname, '../dist'),
+});
 let window;
 let active;
 let installation;

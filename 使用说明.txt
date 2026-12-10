@@ -10,11 +10,16 @@ Mac 端
   npm run package:mac 在 dist 生成带未签名 HAP 的可独立启动的 Mac 应用。
 
 Windows x64 试用版
-  解压完整 ZIP 后，打开 HarmonyTabletMirror.exe。需要安装 Windows 版 DevEco Studio，
-  或把 SDK 的 hdc.exe 放入 Path。在自定义目录安装 DevEco Studio 时可设置 DEVECO_HOME。
-  使用华为账号自动签名时，同样需安装上面提到的官方 DevEco CLI。
+  解压完整 ZIP 后，打开 HarmonyTabletMirror.exe。客户端内置 Windows 版 HDC，
+  可以直接查找已授权的 USB 设备。需要指定其他 HDC 时可设置 HDC_PATH。
+  使用华为账号自动签名时，仍需 DevEco Studio 的签名工具和官方 DevEco CLI。
+  在自定义目录安装 DevEco Studio 时可设置 DEVECO_HOME。
   已有签名适用于当前设备的 HAP 时，点击「安装hap包」即可安装。
-  Windows 包可在装有 DevEco Studio 的 Mac 上用 npm run package:win 交叉构建。
+  构建 Windows 包前，把 Windows SDK 的 hdc.exe 和同目录的 libusb_shared.dll 放入
+  dist/hdc，或用 HDC_WINDOWS_DIR 指定这两个文件所在的目录。然后运行 npm run package:win。
+  在 Mac 上交叉构建时由 DevEco Studio 生成签名素材。在 Windows 上构建时，先将
+  Mac 上 npm run prepare:signing 生成的 dist/signing-assets 整个目录复制到本机 dist。
+  如需使用已下载并校验的 Electron ZIP，可用 ELECTRON_ZIP_DIR 指定其所在目录。
 
 鸿蒙设备端
   HAP 声明手机、平板、PC/二合一、智慧屏、手表和车机。实际运行需要

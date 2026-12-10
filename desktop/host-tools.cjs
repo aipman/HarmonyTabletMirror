@@ -6,8 +6,9 @@ const path = require('node:path');
 const { promisify } = require('node:util');
 
 const exec = promisify(execFile);
+const windowsHdcFiles = ['hdc.exe', 'libusb_shared.dll'];
 
-function devEcoPaths({ platform = process.platform, env = process.env, exists = existsSync } = {}) {
+function devEcoPaths({ platform = process.platform, env = process.env, exists = existsSync, resourcesPath } = {}) {
   const windows = platform === 'win32';
   const paths = windows ? path.win32 : path;
   let studio = env.DEVECO_HOME;
@@ -20,15 +21,18 @@ function devEcoPaths({ platform = process.platform, env = process.env, exists = 
     studio = locations.find(directory => exists(paths.join(directory, 'sdk', 'default'))) || locations[0];
   }
   studio ||= '/Applications/DevEco-Studio.app/Contents';
-  const binary = windows ? 'hdc.exe' : 'hdc';
+  const binary = windows ? windowsHdcFiles[0] : 'hdc';
   const sdk = paths.join(studio, 'sdk', 'default');
   const candidates = ['openharmony', 'hms', 'HarmonyOS']
     .map(name => paths.join(sdk, name, 'toolchains', binary));
-  const bundled = candidates.find(exists);
+  const sdkHdc = candidates.find(exists);
+  const bundledDirectory = windows && resourcesPath && paths.join(resourcesPath, 'hdc');
+  const bundledHdc = bundledDirectory && windowsHdcFiles.every(file => exists(paths.join(bundledDirectory, file)))
+    ? paths.join(bundledDirectory, binary) : undefined;
   return {
     studio,
-    devEcoHdc: bundled || candidates[0],
-    hdc: env.HDC_PATH || bundled || binary,
+    devEcoHdc: sdkHdc || bundledHdc || candidates[0],
+    hdc: env.HDC_PATH || sdkHdc || bundledHdc || binary,
   };
 }
 
@@ -43,4 +47,4 @@ function readZipEntry(archive, entry, { run = exec, ...options } = {}) {
   return run(command, args, { ...options, windowsHide: true });
 }
 
-module.exports = { devEcoPaths, readZipEntry, windowsSystemTool };
+module.exports = { devEcoPaths, readZipEntry, windowsHdcFiles, windowsSystemTool };
