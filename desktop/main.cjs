@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, dialog, ipcMain } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, screen: desktopScreen } = require('electron');
 const { existsSync } = require('node:fs');
 const path = require('node:path');
 const { listUsbDevices, UsbVideoSession } = require('./transport.cjs');
@@ -8,6 +8,7 @@ const { loginHuawei, signAndInstall } = require('./sign-install.cjs');
 const { installCapture } = require('./install.cjs');
 const { TouchInput } = require('./touch-input.cjs');
 const { LiveTouchSession } = require('./live-touch.cjs');
+const { minimumWindow, mirrorBounds } = require('./window-fit.cjs');
 const { sendControl } = require('./control.cjs');
 
 const studio = process.env.DEVECO_HOME || '/Applications/DevEco-Studio.app/Contents';
@@ -19,6 +20,12 @@ let installation;
 let accountLogin;
 let browserAuth;
 let quitting = false;
+
+// Reuse the previous app's signing and account state after changing its display name.
+if (!app.commandLine.hasSwitch('user-data-dir')) {
+  const legacyPath = path.join(app.getPath('appData'), '鸿蒙平板投屏');
+  if (existsSync(legacyPath)) app.setPath('userData', legacyPath);
+}
 
 function event(name, payload) {
   if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) {
@@ -39,6 +46,8 @@ function handle(name, handler) {
   });
 }
 
+handle('version', () => app.getVersion());
+
 handle('devices', () => listUsbDevices(hdc));
 
 handle('connect', async (id, attempt) => {
@@ -56,6 +65,11 @@ handle('connect', async (id, attempt) => {
       onHeader(screen) {
         if (active !== current || current.closing) return;
         current.screen = screen;
+        if (window && !window.isDestroyed() && !window.isFullScreen() && !window.isMaximized()) {
+          const bounds = window.getBounds();
+          const monitor = desktopScreen.getDisplayMatching(bounds);
+          window.setBounds(mirrorBounds(bounds, monitor.workArea, screen.physicalWidth, screen.physicalHeight));
+        }
         event('geometry', { attempt, screen });
         void startTouch(current);
       },
@@ -231,11 +245,11 @@ handle('control', async (attempt, action) => {
 
 app.whenReady().then(() => {
   window = new BrowserWindow({
-    title: '鸿蒙平板投屏 ' + app.getVersion(),
+    title: '鸿蒙高性能投屏 ' + app.getVersion(),
     width: 1100,
     height: 810,
-    minWidth: 730,
-    minHeight: 480,
+    minWidth: minimumWindow.width,
+    minHeight: minimumWindow.height,
     backgroundColor: '#101316',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),

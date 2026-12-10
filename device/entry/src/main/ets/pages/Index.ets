@@ -1,10 +1,11 @@
-import { common, wantAgent } from '@kit.AbilityKit';
+import { bundleManager, common, wantAgent } from '@kit.AbilityKit';
 import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
 import capture from 'libcapture.so';
 
 @Entry
 @Component
 struct Index {
+  @State private versionName: string = '';
   @State private status: string = '等待开始';
   @State private active: boolean = false;
   @State private busy: boolean = false;
@@ -15,6 +16,12 @@ struct Index {
 
   aboutToAppear(): void {
     this.visible = true;
+    try {
+      this.versionName =
+        bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT).versionName;
+    } catch {
+      this.versionName = '';
+    }
     this.timer = setInterval(() => {
       if (this.captureAttempted) {
         this.status = capture.getStatus();
@@ -73,27 +80,39 @@ struct Index {
   }
 
   build() {
-    Column({ space: 18 }) {
-      Text('平板 USB 投屏').fontSize(31).fontWeight(FontWeight.Bold).fontColor('#142235')
-      Text('通过 USB 连接 Mac。在电脑上连接后，请在平板上允许录屏。')
-        .fontSize(16).fontColor('#43576E').textAlign(TextAlign.Center)
-      Button(this.active ? '停止投屏' : '开启投屏')
-        .fontSize(17)
-        .backgroundColor('#175BCB')
-        .enabled(!this.busy)
-        .onClick(() => {
-          if (this.active) {
-            capture.stop();
-            return;
+    Scroll() {
+      Column({ space: 18 }) {
+        Column({ space: 6 }) {
+          Text($r('app.string.app_name'))
+            .fontSize(31).fontWeight(FontWeight.Bold).fontColor('#142235').textAlign(TextAlign.Center)
+          if (this.versionName) {
+            Text(`版本 ${this.versionName}`)
+              .fontSize(14).fontColor('#43576E')
           }
-          this.startListening();
-        })
-      Text(this.status).fontSize(14).fontColor('#43576E').textAlign(TextAlign.Center)
+        }
+        Text('通过 USB 连接 Mac。在电脑上连接后，请在平板上允许录屏。')
+          .fontSize(16).fontColor('#43576E').textAlign(TextAlign.Center)
+        Button(this.active ? '停止投屏' : '开启投屏')
+          .fontSize(17)
+          .backgroundColor('#175BCB')
+          .enabled(!this.busy)
+          .onClick(() => {
+            if (this.active) {
+              capture.stop();
+              return;
+            }
+            this.startListening();
+          })
+        Text(this.status).fontSize(14).fontColor('#43576E').textAlign(TextAlign.Center)
+      }
+      .width('100%')
+      .constraintSize({ maxWidth: 480 })
+      .padding(24)
     }
-    .justifyContent(FlexAlign.Center)
     .width('100%')
     .height('100%')
-    .padding(32)
+    .align(Alignment.Center)
+    .scrollBar(BarState.Auto)
     .backgroundColor('#F2F5F9')
   }
 }

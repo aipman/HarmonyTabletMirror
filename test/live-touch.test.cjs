@@ -9,7 +9,7 @@ const head = Buffer.from('_uitestkit_rpc_message_head_');
 const tail = Buffer.from('_uitestkit_rpc_message_tail_');
 const normal = '/system/bin/uitest\0start-daemon\0singleness\0';
 
-async function harness(t, initial = '') {
+async function harness(t, initial = '', { otherForward = false, otherConnection = false } = {}) {
   const calls = [];
   const requests = [];
   const clients = new Set();
@@ -47,7 +47,12 @@ async function harness(t, initial = '') {
   const run = async (hdc, args) => {
     assert.equal(hdc, '/fake/hdc');
     calls.push(args);
-    if (args.join(' ') === 'fport ls') return forwarded ? `USB123 tcp:${port} tcp:8012 [Forward]` : '';
+    if (args.join(' ') === 'fport ls') {
+      return [
+        otherForward && 'USB123 tcp:49151 tcp:8012 [Forward]',
+        forwarded && `USB123 tcp:${port} tcp:8012 [Forward]`,
+      ].filter(Boolean).join('\n');
+    }
     const [target, id, command, arg, ...rest] = args;
     assert.deepEqual([target, id], ['-t', 'USB123']);
     if (command === 'fport') {
@@ -64,6 +69,11 @@ async function harness(t, initial = '') {
       if (arg === 'pidof') return [initial && '40522', proc && '597'].filter(Boolean).join(' ');
       if (arg === 'ls') return '/data/local/tmp/agent.so';
       if (arg === 'param') return '1';
+      if (arg === 'netstat') return [
+        'Proto Recv-Q Send-Q Local Address Foreign Address State',
+        'tcp 0 0 0.0.0.0:8012 0.0.0.0:* LISTEN',
+        otherConnection && 'tcp 0 0 127.0.0.1:8012 127.0.0.1:44011 ESTABLISHED',
+      ].filter(Boolean).join('\n');
       if (arg === 'uitest') {
         assert.deepEqual(rest, ['start-daemon', 'singleness']);
         proc = normal;
@@ -106,8 +116,26 @@ test('streams independent touch events over one connection and releases the pres
   assert.equal(calls.filter(args => args.includes('kill')).length, 1);
 });
 
-test('refuses a running external UiTest that is not an independent video-only server', async t => {
-  const { calls, session } = await harness(t, normal);
+test('reuses an idle UiTest listener without stopping or starting its process', async t => {
+  const { calls, requests, session } = await harness(t, normal);
+  await session.start();
+  await session.stop();
+  assert.equal(requests[0].params.api, 'Driver.create');
+  assert.ok(calls.every(args => !args.includes('kill') && !args.includes('start-daemon')));
+  assert.equal(calls.filter(args => args.includes('rm')).length, 1);
+});
+
+test('does not borrow a UiTest listener in use by another client', async t => {
+  for (const condition of [{ otherForward: true }, { otherConnection: true }]) {
+    const { calls, requests, session } = await harness(t, normal, condition);
+    await assert.rejects(session.start(), /占用/);
+    assert.equal(requests.length, 0);
+    assert.ok(calls.every(args => !args.includes('kill') && !args.includes('rm')));
+  }
+});
+
+test('refuses unidentified UiTest daemons', async t => {
+  const { calls, session } = await harness(t, normal + '--some-extension');
   await assert.rejects(session.start(), /关闭/);
   assert.ok(calls.every(args => !args.includes('fport') && !args.includes('kill')));
 });

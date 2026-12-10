@@ -1,6 +1,7 @@
 'use strict';
 
 const device = document.querySelector('#device');
+const version = document.querySelector('#version');
 const refresh = document.querySelector('#refresh');
 const account = document.querySelector('#account');
 const install = document.querySelector('#install');
@@ -38,7 +39,7 @@ function buttons() {
   connection.textContent = busy ? '断开' : '连接';
   const acceptingInput = session?.firstFrame && !session.stopping && !session.inputPending;
   for (const key of keys) key.disabled = !acceptingInput;
-  canvas.classList.toggle('touch-ready', !!session?.touchReady && !session.stopping);
+  canvas.classList.toggle('touch-ready', !!session?.firstFrame && !session.stopping);
 }
 
 async function scan() {
@@ -50,7 +51,7 @@ async function scan() {
     const devices = await tablet.devices();
     device.replaceChildren(...devices.map(item => new Option(item.label || item.id, item.id)));
     if (devices.some(item => item.id === selected)) device.value = selected;
-    if (!devices.length) device.replaceChildren(new Option('未检测到 USB 平板', ''));
+    if (!devices.length) device.replaceChildren(new Option('未检测到 USB 鸿蒙设备', ''));
     status.textContent = devices.length ? 'USB 已就绪' : '请连接 USB 并在平板上授权调试';
   } catch (error) {
     device.replaceChildren(new Option('无法读取 USB 设备', ''));
@@ -62,10 +63,12 @@ async function scan() {
 }
 
 function resize() {
-  if (!session?.firstFrame) return;
+  if (!session?.firstFrame || !stage.clientWidth || !stage.clientHeight) return;
   const scale = Math.min(stage.clientWidth / canvas.width, stage.clientHeight / canvas.height);
-  canvas.style.width = Math.floor(canvas.width * scale) + 'px';
-  canvas.style.height = Math.floor(canvas.height * scale) + 'px';
+  const width = Math.max(1, Math.floor(canvas.width * scale)) + 'px';
+  const height = Math.max(1, Math.floor(canvas.height * scale)) + 'px';
+  if (canvas.style.width !== width) canvas.style.width = width;
+  if (canvas.style.height !== height) canvas.style.height = height;
 }
 new ResizeObserver(resize).observe(stage);
 
@@ -120,7 +123,7 @@ async function start() {
 }
 
 function connectedStatus(current) {
-  if (current.touchError) return '画面已连接 · 实时触控不可用 · ' + current.touchError;
+  if (current.touchError) return '兼容点击 · 实时触控未就绪 · ' + current.touchError;
   return current.touchReady ? '投屏中 · USB · 实时触控' : '投屏中 · 正在连接实时触控…';
 }
 
@@ -237,26 +240,34 @@ tablet.touchState(({ attempt, ready, message }) => {
   if (session?.id !== attempt || session.stopping) return;
   session.touchReady = ready;
   session.touchError = message;
-  if (!ready) releaseTouch();
+  if (!ready && pointer?.live) releaseTouch();
   if (session.firstFrame) status.textContent = connectedStatus(session);
   buttons();
 });
 
 function releaseTouch(event) {
   if (!pointer || (event?.pointerId !== undefined && event.pointerId !== pointer.id)) return;
-  const last = event?.type === 'pointerup' ? point(event) : pointer.last;
-  const id = pointer.id;
+  const { live, id, start, last, moved } = pointer;
+  const finish = event?.type === 'pointerup' ? point(event) : last;
   pointer = null;
-  tablet.touch(session?.id, 'up', last.x, last.y);
+  if (live) {
+    tablet.touch(session?.id, 'up', finish.x, finish.y);
+  } else if (event?.type === 'pointerup' && !moved && pointerDistance(start, finish) < 8) {
+    void control({ kind: 'tap', x: finish.x, y: finish.y });
+  }
   if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
 }
 
+function pointerDistance(start, end) {
+  return Math.hypot((end.x - start.x) * canvas.clientWidth, (end.y - start.y) * canvas.clientHeight);
+}
+
 canvas.addEventListener('pointerdown', event => {
-  if (pointer || !session?.firstFrame || !session.touchReady || session.stopping || session.inputPending || event.button !== 0) return;
+  if (pointer || !session?.firstFrame || session.stopping || session.inputPending || event.button !== 0) return;
   canvas.setPointerCapture(event.pointerId);
   const last = point(event);
-  pointer = { id: event.pointerId, last };
-  tablet.touch(session.id, 'down', last.x, last.y);
+  pointer = { id: event.pointerId, start: last, last, live: !!session.touchReady, moved: false };
+  if (pointer.live) tablet.touch(session.id, 'down', last.x, last.y);
 });
 canvas.addEventListener('pointermove', event => {
   if (pointer?.id !== event.pointerId) return;
@@ -267,7 +278,11 @@ canvas.addEventListener('pointermove', event => {
   const last = point(event);
   if (pointer.last.x === last.x && pointer.last.y === last.y) return;
   pointer.last = last;
-  tablet.touch(session.id, 'move', last.x, last.y);
+  if (pointer.live) {
+    tablet.touch(session.id, 'move', last.x, last.y);
+  } else if (pointerDistance(pointer.start, last) >= 8) {
+    pointer.moved = true;
+  }
 });
 for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
   canvas.addEventListener(type, releaseTouch);
@@ -300,7 +315,7 @@ async function installApp(useSignedFile) {
   status.textContent = '正在准备投屏采集应用的安装…';
   try {
     const installed = await (useSignedFile ? tablet.installSigned(device.value) : tablet.install(device.value));
-    status.textContent = installed ? '安装成功，请在平板打开「平板 USB 投屏」并开启投屏' : previous;
+    status.textContent = installed ? '安装成功，请在平板打开「鸿蒙USB投屏」并开启投屏' : previous;
   } catch (error) {
     status.textContent = message(error);
   } finally {
@@ -314,3 +329,4 @@ device.addEventListener('change', buttons);
 refresh.addEventListener('click', () => void scan());
 connection.addEventListener('click', () => session ? void stop() : void start());
 void scan();
+void tablet.version().then(text => { version.textContent = text; }).catch(() => {});

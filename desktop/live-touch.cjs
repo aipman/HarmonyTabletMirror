@@ -9,7 +9,8 @@ const { promisify } = require('node:util');
 
 const exec = promisify(execFile);
 const host = '127.0.0.1';
-const endpoint = 'tcp:8012';
+const controlPort = 8012;
+const endpoint = `tcp:${controlPort}`;
 const agent = '/data/local/tmp/agent.so';
 const testMode = 'persist.ace.testmode.enabled';
 const prefix = Buffer.from('_uitestkit_rpc_message_head_');
@@ -234,11 +235,19 @@ class LiveTouchSession {
 
   async #startDaemon() {
     const existing = await this.#pids();
+    let existingControl = false;
     for (const pid of existing) {
-      const args = await this.#shell('cat', `/proc/${pid}/cmdline`);
-      if (daemonKind(args) !== 'video') {
-        throw new Error('设备已有 UiTest 服务，请关闭同一平板的 DevEco 投屏、其他设备控制工具或测试任务后重连');
+      const kind = daemonKind(await this.#shell('cat', `/proc/${pid}/cmdline`));
+      if (kind !== 'video') {
+        if (kind !== 'control' || existingControl) {
+          throw new Error('设备已有 UiTest 服务，请关闭同一平板的其他设备控制工具或测试任务后重连');
+        }
+        existingControl = true;
       }
+    }
+    if (existingControl) {
+      await this.#checkIdleListener();
+      return;
     }
     this.#checkOpen();
     const mode = await this.#shell('param', 'get', testMode);
@@ -268,10 +277,26 @@ class LiveTouchSession {
 
   get #localEndpoint() { return `tcp:${this.#port}`; }
 
-  async #localForwards() {
+  async #checkIdleListener() {
+    const connections = await this.#shell('netstat', '-atn');
+    const states = connections.split(/\r?\n/).flatMap(line => {
+      const [protocol, , , local, , state] = line.trim().split(/\s+/);
+      return /^tcp[46]?$/.test(protocol) && local?.endsWith(`:${controlPort}`) ? [state] : [];
+    });
+    if (!states.includes('LISTEN')) throw new Error('设备已有 UiTest 进程，但未开放实时触控端口');
+    if (states.some(state => state !== 'LISTEN' && state !== 'TIME_WAIT')) {
+      throw new Error('实时触控端口已被其他客户端占用，请关闭后重连');
+    }
+  }
+
+  async #forwardRules() {
     const rules = await this.#run(this.#hdcPath, ['fport', 'ls']);
     return rules.split(/\r?\n/).map(line => line.trim().split(/\s+/))
-      .filter(([, local, , direction]) => local === this.#localEndpoint && direction === '[Forward]');
+      .filter(([, , , direction]) => direction === '[Forward]');
+  }
+
+  async #localForwards() {
+    return (await this.#forwardRules()).filter(([, local]) => local === this.#localEndpoint);
   }
 
   #ownsForward(matches) {
@@ -285,12 +310,22 @@ class LiveTouchSession {
     await this.#startDaemon();
     this.#checkOpen();
     this.#port = await this.#reservePort();
-    if ((await this.#localForwards()).length) throw new Error('实时触控端口被占用，请重新连接');
+    const forwards = await this.#forwardRules();
+    if (forwards.some(([device, local, remote]) =>
+      local === this.#localEndpoint || (device === this.#deviceId && remote === endpoint))) {
+      throw new Error('实时触控端口被其他客户端占用，请关闭后重连');
+    }
     this.#checkOpen();
     this.#forwardAttempted = true;
     const receipt = await this.#hdc(['fport', this.#localEndpoint, endpoint]);
-    if (!/^Forwardport result:\s*OK\.?$/im.test(receipt) || !this.#ownsForward(await this.#localForwards())) {
+    const current = await this.#forwardRules();
+    if (!/^Forwardport result:\s*OK\.?$/im.test(receipt) ||
+        !this.#ownsForward(current.filter(([, local]) => local === this.#localEndpoint))) {
       throw new Error('HDC 未确认实时触控 USB 转发');
+    }
+    if (current.some(([device, local, remote]) =>
+      device === this.#deviceId && local !== this.#localEndpoint && remote === endpoint)) {
+      throw new Error('实时触控端口被其他客户端占用，请关闭后重连');
     }
     this.#checkOpen();
     this.#rpc = await openRpc(this.#port);

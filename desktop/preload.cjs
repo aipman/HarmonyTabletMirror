@@ -7,6 +7,7 @@ function observe(name, listener) {
 }
 
 contextBridge.exposeInMainWorld('tablet', {
+  version: () => ipcRenderer.invoke('version'),
   devices: () => ipcRenderer.invoke('devices'),
   loginHuawei: () => ipcRenderer.invoke('huawei-login'),
   install: id => ipcRenderer.invoke('install', id),
