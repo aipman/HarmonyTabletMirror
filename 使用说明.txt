@@ -1,18 +1,23 @@
 鸿蒙平板投屏
 
 Mac 端
-  需要 Node.js 22.12 或更新版本和 DevEco Studio 的 HDC。
-  在本目录执行 npm ci，再执行 npm start。
-  DevEco Studio 不在默认位置时，可用 HDC_PATH 指定 HDC 的完整路径。
+  需要 Node.js 22.12 或更新版本、DevEco Studio 提供的 HDC 和签名工具，
+  以及华为官方 DevEco CLI 1.3.0 或更新版本。可使用 npm 安装：
+    npm install -g @deveco/deveco-cli@stable
+  安装说明见华为 DevEco CLI 官方快速入门。可用 DEVECO_CLI_PATH、HDC_PATH
+  或 DEVECO_HOME 指定非默认安装位置。
+  源码开发时执行 npm ci、npm run prepare:signing、npm start。
+  npm run package:mac 在 dist 生成带未签名 HAP 的可独立启动的 Mac 应用。
 
 平板端
-  1. 使用 DevEco Studio 打开 device 目录，在平板启用开发者模式和 USB 调试，
-     用 USB 连接并允许调试。
-  2. 在 Project Structure > Signing Configs 启用自动调试签名。依 DevEco Studio
-     提示登录华为账号并确认所选平板。用 Build Hap(s) 构建已签名的调试 HAP。
-     直接运行 ./device/build.sh 也可构建。未配置签名时会生成 *-unsigned.hap。
-  3. 在 Mac 客户端选中平板并点「安装投屏应用」。客户端优先使用默认路径下
-     已签名的构建产物。未找到时，可选择自己签好的 HAP。
+  1. 在平板启用开发者模式和 USB 调试，连接 Mac 并授权。
+  2. Mac 客户端可先点「华为账号」，按默认浏览器的指引授权。选中平板后
+     点「签名并安装」也会在需要时发起授权。首次生成签名材料时，请只保留
+     这一台 HDC 设备在线，并确认华为团队的调试证书生成提示。
+  3. 签名生成后，客户端用 DevEco 工具签署内置采集 HAP，核对调试 Profile
+     的应用标识和设备 UDID，再通过 USB 安装到该设备。
+     如果团队尚未注册调试设备，请在华为开发者中心或 DevEco Studio 注册后重试。
+     已有兼容的调试 HAP 时，也可点「安装已签名包」选择文件。
   4. 在平板打开「平板 USB 投屏」，点「开启投屏」。然后在 Mac 点「连接」，
      并在平板上确认系统的录屏授权。
   5. 在 Mac 画面上点击、长按或按住左键连续拖动，底部按钮操作系统按键。

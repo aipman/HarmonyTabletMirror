@@ -1,0 +1,116 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { test } = require('node:test');
+const { signAndInstall, connectedTargets } = require('../desktop/sign-install.cjs');
+
+const target = '4ZC00000';
+const usb = target + '\tUSB\tConnected\tlocalhost\thdc';
+const network = '10.0.0.5:8710\tTCP\tConnected\tlocalhost\thdc';
+
+async function fixture(t) {
+  const base = await fs.mkdtemp(path.join(os.tmpdir(), 'hmt-sign-flow-'));
+  t.after(() => fs.rm(base, { recursive: true, force: true }));
+  const input = path.join(base, 'capture-unsigned.hap');
+  const template = path.join(base, 'template');
+  await fs.mkdir(template);
+  await fs.writeFile(path.join(template, 'build-profile.json5'), '{}');
+  await fs.writeFile(input, 'carried unsigned HAP');
+  const calls = [];
+  let connected = usb;
+  return {
+    calls, base, input,
+    select(value) { connected = value; },
+    options: { input, template, state: path.join(base, 'state'), studio: '/fake/studio', cli: 'devecocli', hdc: 'hdc', id: target, authorizeGeneration: async () => true },
+    deps: {
+      run: async (command, args) => {
+        calls.push([command, ...args]);
+        if (command === 'hdc') return args.includes('get') ? 'device udid: ' + '9'.repeat(64) : connected;
+        if (args[0] === 'auth' && args[1] === 'status') return 'Current user: test';
+        return '';
+      },
+      sign: async ({ input: source, output, udid }) => {
+        calls.push(['sign', source, udid]);
+        assert.equal(await fs.readFile(source, 'utf8'), 'carried unsigned HAP');
+        await fs.copyFile(source, output);
+        return { expiresAt: Date.now() + 60_000 };
+      },
+      install: async (command, id, file) => calls.push(['install', command, id, path.basename(file)]),
+    },
+  };
+}
+
+test('rejects a second connected target for CLI signing', async t => {
+  const f = await fixture(t);
+  assert.deepEqual(connectedTargets([usb, network].join('\n')), [target, '10.0.0.5:8710']);
+  f.select([usb, network].join('\n'));
+  await assert.rejects(signAndInstall(f.options, f.deps), /只连接/);
+  assert.ok(!f.calls.some(call => call.includes('devecocli')));
+});
+
+test('signs the original HAP and installs only to the selected device, reusing the signed result', async t => {
+  const f = await fixture(t);
+  await signAndInstall(f.options, f.deps);
+  await signAndInstall(f.options, f.deps);
+  assert.equal(f.calls.filter(call => call[0] === 'sign').length, 1);
+  assert.deepEqual(f.calls.filter(call => call[0] === 'install').map(call => call.slice(0, 3)),
+    [['install', 'hdc', target], ['install', 'hdc', target]]);
+  assert.equal(f.calls.filter(call => call[1] === 'signature').length, 1);
+});
+
+test('never installs if the selected USB device disappears during signing', async t => {
+  const f = await fixture(t);
+  const sign = f.deps.sign;
+  f.deps.sign = async args => {
+    await sign(args);
+    f.select('ANOTHER\tUSB\tConnected\tlocalhost\thdc');
+  };
+  await assert.rejects(signAndInstall(f.options, f.deps), /选中的/);
+  assert.ok(!f.calls.some(call => call[0] === 'install'));
+});
+
+test('asks before generating cloud signing materials and does not install after cancellation', async t => {
+  const f = await fixture(t);
+  const installed = await signAndInstall({
+    ...f.options,
+    authorizeGeneration: async () => false,
+  }, f.deps);
+  assert.equal(installed, false);
+  assert.ok(!f.calls.some(call => call[1] === 'signature' || call[0] === 'sign' || call[0] === 'install'));
+});
+
+test('triggers the browser at the stable CLI prompt and checks authorization after login', async t => {
+  const f = await fixture(t);
+  const cli = path.join(f.base, 'fake-devecocli');
+  const receipt = JSON.stringify(path.join(f.base, 'authorized'));
+  await fs.writeFile(cli, `#!/usr/bin/env node
+const fs = require('node:fs');
+const rl = require('node:readline');
+if (process.argv[3] === 'status') {
+  console.log(fs.existsSync(${receipt}) ? 'Current user: test' : 'Not logged in');
+} else {
+  const reader = rl.createInterface({ input: process.stdin, output: process.stdout });
+  reader.question('Press Enter to open browser for login...', () => {
+    fs.writeFileSync(${receipt}, 'authorized');
+    reader.close();
+  });
+}
+`, { mode: 0o700 });
+  const { loginHuawei } = require('../desktop/sign-install.cjs');
+  await loginHuawei({ cli, studio: '/fake/studio' });
+  assert.equal(await fs.readFile(JSON.parse(receipt), 'utf8'), 'authorized');
+});
+
+test('reuses a matching local IDE profile without rotating the team certificate', async t => {
+  const f = await fixture(t);
+  const localProject = f.options.template;
+  const sign = f.deps.sign;
+  f.deps.sign = options => {
+    assert.equal(options.project, localProject);
+    return sign(options);
+  };
+  assert.equal(await signAndInstall({ ...f.options, localProject }, f.deps), true);
+  assert.ok(!f.calls.some(call => call[1] === 'signature'));
+  assert.ok(f.calls.some(call => call[0] === 'install'));
+});

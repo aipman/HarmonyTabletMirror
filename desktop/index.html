@@ -16,7 +16,9 @@
       <label for="device" class="visually-hidden">USB 平板</label>
       <select id="device" disabled><option value="">正在查找 USB 平板</option></select>
       <button id="refresh" type="button">刷新</button>
-      <button id="install" type="button" disabled>安装投屏应用</button>
+      <button id="account" type="button">华为账号</button>
+      <button id="install-signed" type="button" disabled>安装已签名包</button>
+      <button id="install" type="button" disabled>签名并安装</button>
       <button id="connection" type="button" disabled>连接</button>
     </div>
   </header>
@@ -24,7 +26,7 @@
     <section id="stage" aria-label="平板画面">
       <div id="placeholder">
         <strong>等待平板画面</strong>
-        <p>用 USB 连接平板并开启调试。<br>首次使用请安装投屏应用，再在平板上开启投屏。</p>
+        <p>用 USB 连接平板并开启调试。<br>首次使用请点击「签名并安装」，再在平板上开启投屏。</p>
       </div>
       <canvas id="screen" aria-label="平板画面，可点击或拖动" hidden></canvas>
     </section>

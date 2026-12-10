@@ -1,0 +1,208 @@
+'use strict';
+
+const { execFile, spawn } = require('node:child_process');
+const { createHash, randomUUID } = require('node:crypto');
+const { existsSync } = require('node:fs');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { promisify, stripVTControlCharacters } = require('node:util');
+const { installCapture } = require('./install.cjs');
+
+const exec = promisify(execFile);
+
+function cliPath() {
+  const custom = process.env.DEVECO_CLI_PATH;
+  if (custom) return custom;
+  const installed = [
+    path.join(os.homedir(), '.local/share/harmony-tablet-mirror/deveco-cli/node_modules/.bin/devecocli'),
+    path.join(os.homedir(), '.local/bin/devecocli'),
+    '/opt/homebrew/bin/devecocli',
+    '/usr/local/bin/devecocli',
+  ];
+  return installed.find(file => existsSync(file)) || 'devecocli';
+}
+
+function toolEnvironment(studio) {
+  return {
+    ...process.env,
+    DEVECO_CLI_STUDIO_PATH: studio,
+    DEVECO_CLI_DISABLE_TELEMETRY: '1',
+    DEVECO_CLI_DISABLE_UPDATE: 'all',
+    PATH: [path.join(studio, 'tools/node/bin'), '/opt/homebrew/bin', '/usr/local/bin', process.env.PATH]
+      .filter(Boolean).join(path.delimiter),
+  };
+}
+
+async function runTool(file, args, { cwd, env, timeout = 10_000 } = {}) {
+  const { stdout, stderr } = await exec(file, args, { cwd, env, timeout, maxBuffer: 512 * 1024 });
+  return stripVTControlCharacters([stdout, stderr].join('\n')).trim();
+}
+
+function browserLogin(file, options) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(file, ['auth', 'login'], {
+      cwd: options.cwd, env: options.env, stdio: ['pipe', 'pipe', 'pipe'],
+      signal: AbortSignal.any([AbortSignal.timeout(600_000), ...(options.signal ? [options.signal] : [])]),
+    });
+    let prompted = false;
+    let seen = '';
+    function read(chunk) {
+      if (prompted) return;
+      seen = (seen + stripVTControlCharacters(chunk.toString())).slice(-2000);
+      if (/Press Enter to open browser for login|按.*回车.*浏览器/i.test(seen)) {
+        prompted = true;
+        child.stdin.end('\n');
+      }
+    }
+    child.stdout.on('data', read);
+    child.stderr.on('data', read);
+    child.stdin.on('error', error => { if (error.code !== 'EPIPE') reject(error); });
+    child.once('error', reject);
+    child.once('close', code => {
+      if (code === 0) resolve();
+      else reject(new Error('华为账号未完成授权，请完成浏览器中的登录后重试。'));
+    });
+  });
+}
+
+function cliError(error) {
+  if (error.code === 'ENOENT') {
+    return new Error('找不到华为 DevEco CLI（需 1.3.0 或更新版本）。请安装官方 CLI，或设置 DEVECO_CLI_PATH。');
+  }
+  return error;
+}
+
+async function accountStatus({ cli = cliPath(), studio }, { run = runTool } = {}) {
+  try {
+    const result = await run(cli, ['auth', 'status'], { env: toolEnvironment(studio) });
+    return /(?:Current user|当前用户)\s*[:：]/i.test(result);
+  } catch (error) {
+    if (error.code === 'ENOENT') throw cliError(error);
+    throw new Error('无法查询华为账号状态，请检查 DevEco CLI 版本和网络。');
+  }
+}
+
+async function loginHuawei(options, { run = runTool, login = browserLogin } = {}) {
+  const cli = options.cli || cliPath();
+  if (await accountStatus({ ...options, cli }, { run })) return;
+  try {
+    await login(cli, { env: toolEnvironment(options.studio), cwd: options.cwd, signal: options.signal });
+    if (!await accountStatus({ ...options, cli }, { run })) {
+      throw new Error('登录未完成');
+    }
+  } catch (error) {
+    if (error.code === 'ENOENT') throw cliError(error);
+    throw new Error('未确认华为账号登录。请在浏览器完成授权，检查网络后重试。');
+  }
+}
+
+function connectedTargets(output) {
+  return [...new Set(output.split(/\r?\n/).flatMap(line => {
+    const match = /^\s*(\S+)\s+\S+\s+Connected(?:\s|$)/i.exec(line);
+    return match ? [match[1]] : [];
+  }))];
+}
+
+async function identifyTarget(hdc, id, run, requireOnly) {
+  if (typeof id !== 'string' || !/^[a-z0-9][\w.-]{0,159}$/i.test(id)) {
+    throw new Error('请选择 USB 平板。');
+  }
+  const output = await run(hdc, ['list', 'targets', '-v']);
+  if (!output.split(/\r?\n/).some(line => {
+    const [serial, transport, state] = line.trim().split(/\s+/);
+    return serial === id && /^usb$/i.test(transport) && /^connected$/i.test(state);
+  })) throw new Error('选中的 USB 平板已断开或尚未授权。');
+  if (requireOnly && connectedTargets(output).some(other => other !== id)) {
+    throw new Error('生成调试签名时请只连接选中的 USB 平板，并断开其他 HDC 设备。');
+  }
+  const response = await run(hdc, ['-t', id, 'shell', 'bm', 'get', '-u']);
+  const udid = /\b[a-f0-9]{64}\b/i.exec(response);
+  if (!udid) throw new Error('无法读取选中平板的 UDID，请确认已开启 USB 调试。');
+  return udid[0].toLowerCase();
+}
+
+async function signAndInstall({
+  input, template, state, studio, cli = cliPath(), hdc, id, localProject, signal, onProgress = () => {},
+  authorizeGeneration = async () => false,
+}, {
+  run = runTool,
+  login = browserLogin,
+  sign = options => require('./hap-signing.cjs').signHap(options),
+  install = installCapture,
+} = {}) {
+  const udid = await identifyTarget(hdc, id, run, false);
+  const deviceFolder = path.join(state, createHash('sha256').update(udid).digest('hex'));
+  const project = path.join(state, 'project');
+  const hash = createHash('sha256').update(await fs.readFile(input)).digest('hex');
+  const cache = path.join(deviceFolder, hash + '.hap');
+  const cacheExpiry = cache + '.expiry';
+  const ready = path.join(state, 'material-ready');
+  await fs.mkdir(deviceFolder, { recursive: true, mode: 0o700 });
+
+  async function provision() {
+    if (await identifyTarget(hdc, id, run, true) !== udid) throw new Error('选中的平板已变化。');
+    onProgress('请在浏览器完成华为账号授权…');
+    await loginHuawei({ cli, studio, signal }, { run, login });
+    if (!await authorizeGeneration()) return false;
+    if (await identifyTarget(hdc, id, run, true) !== udid) throw new Error('选中的平板已变化。');
+
+    onProgress('正在为选中的平板生成调试签名材料…');
+    if (!existsSync(project)) await fs.cp(template, project, { recursive: true, errorOnExist: true, force: false });
+    try {
+      await run(cli, ['signature', 'generate', '--product', 'default'], {
+        cwd: project, env: toolEnvironment(studio), timeout: 180_000,
+      });
+    } catch (error) {
+      if (error.code === 'ENOENT') throw cliError(error);
+      throw new Error('华为未能生成调试签名。请检查账号权限、设备连接和签名服务。');
+    }
+    if (await identifyTarget(hdc, id, run, true) !== udid) throw new Error('选中的平板已变化。');
+    return true;
+  }
+
+  const expiry = Number(await fs.readFile(cacheExpiry, 'utf8').catch(() => 0));
+  if (!existsSync(cache) || !(expiry > Date.now())) {
+    const existing = existsSync(ready);
+    const temporary = path.join(deviceFolder, randomUUID() + '.hap');
+    const signOriginal = signingProject => {
+      onProgress('正在签署随软件提供的 HAP…');
+      return sign({ studio, project: signingProject, input, output: temporary, udid });
+    };
+    try {
+      let result;
+      let usedLocal = false;
+      if (!existing && localProject && existsSync(path.join(localProject, 'build-profile.json5'))) {
+        try {
+          result = await signOriginal(localProject);
+          usedLocal = true;
+        } catch {
+          // The local IDE material may belong to another device, bundle, or expired profile.
+          await fs.rm(temporary, { force: true });
+        }
+      }
+      if (!usedLocal) {
+        if (!existing && !await provision()) return false;
+        try {
+          result = await signOriginal(project);
+        } catch (error) {
+          if (!existing || !['HAP_PROFILE_DEVICE', 'HAP_PROFILE_EXPIRED'].includes(error.code)) throw error;
+          if (!await provision()) return false;
+          result = await signOriginal(project);
+        }
+        await fs.writeFile(ready, '', { mode: 0o600 });
+      }
+      await fs.rename(temporary, cache);
+      await fs.writeFile(cacheExpiry, String(result?.expiresAt || 0), { mode: 0o600 });
+    } finally {
+      await fs.rm(temporary, { force: true });
+    }
+  }
+
+  if (await identifyTarget(hdc, id, run, false) !== udid) throw new Error('选中的平板已变化，已停止安装。');
+  onProgress('正在通过 USB 安装到选中的平板…');
+  await install(hdc, id, cache);
+  return true;
+}
+
+module.exports = { accountStatus, loginHuawei, signAndInstall, connectedTargets };

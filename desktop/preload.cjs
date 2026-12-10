@@ -8,7 +8,10 @@ function observe(name, listener) {
 
 contextBridge.exposeInMainWorld('tablet', {
   devices: () => ipcRenderer.invoke('devices'),
+  loginHuawei: () => ipcRenderer.invoke('huawei-login'),
   install: id => ipcRenderer.invoke('install', id),
+  installSigned: id => ipcRenderer.invoke('install-signed', id),
+  installProgress: listener => observe('install-progress', listener),
   connect: (id, attempt) => ipcRenderer.invoke('connect', id, attempt),
   disconnect: attempt => ipcRenderer.invoke('disconnect', attempt),
   touch: (attempt, phase, x, y) => ipcRenderer.send('touch', attempt, phase, x, y),

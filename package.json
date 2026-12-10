@@ -1,15 +1,18 @@
 {
   "name": "harmony-tablet-mirror",
   "productName": "鸿蒙平板投屏",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "description": "通过 USB 投屏和控制鸿蒙平板",
   "main": "desktop/main.cjs",
   "scripts": {
     "start": "electron .",
-    "test": "node --test test/*.test.cjs"
+    "test": "node --test test/*.test.cjs",
+    "prepare:signing": "node scripts/package-mac.cjs --assets-only",
+    "package:mac": "node scripts/package-mac.cjs"
   },
   "devDependencies": {
+    "@electron/packager": "20.3.1",
     "electron": "45.7.0"
   }
 }

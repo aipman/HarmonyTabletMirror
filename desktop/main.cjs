@@ -4,16 +4,20 @@ const { app, BrowserWindow, dialog, ipcMain } = require('electron');
 const { existsSync } = require('node:fs');
 const path = require('node:path');
 const { listUsbDevices, UsbVideoSession } = require('./transport.cjs');
+const { loginHuawei, signAndInstall } = require('./sign-install.cjs');
 const { installCapture } = require('./install.cjs');
 const { TouchInput } = require('./touch-input.cjs');
 const { LiveTouchSession } = require('./live-touch.cjs');
 const { sendControl } = require('./control.cjs');
 
-const devEcoHdc = '/Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc';
+const studio = process.env.DEVECO_HOME || '/Applications/DevEco-Studio.app/Contents';
+const devEcoHdc = path.join(studio, 'sdk/default/openharmony/toolchains/hdc');
 const hdc = process.env.HDC_PATH || (existsSync(devEcoHdc) ? devEcoHdc : 'hdc');
 let window;
 let active;
 let installation;
+let accountLogin;
+let browserAuth;
 let quitting = false;
 
 function event(name, payload) {
@@ -79,27 +83,72 @@ handle('connect', async (id, attempt) => {
   }
 });
 
-async function selectCapturePackage() {
-  const developmentBuild = path.join(__dirname, '../device/entry/build/default/outputs/default/entry-default-signed.hap');
-  const bundledBuild = path.join(process.resourcesPath, 'capture.hap');
-  const built = [bundledBuild, developmentBuild].find(file => existsSync(file));
-  if (built) return built;
-
-  const result = await dialog.showOpenDialog(window, {
-    title: '选择已签名的投屏采集应用',
-    buttonLabel: '安装到平板',
-    properties: ['openFile'],
-    filters: [{ name: '鸿蒙应用安装包', extensions: ['hap'] }],
-  });
-  return result.canceled ? null : result.filePaths[0];
+function signingAssets() {
+  const assets = app.isPackaged
+    ? path.join(process.resourcesPath, 'signing-assets')
+    : path.join(__dirname, '../dist/signing-assets');
+  const input = path.join(assets, 'capture-unsigned.hap');
+  const template = path.join(assets, 'signing-project');
+  if (!existsSync(input) || !existsSync(path.join(template, 'build-profile.json5'))) {
+    throw new Error('缺少内置 HAP 或签名工程。开发模式请先执行 npm run prepare:signing。');
+  }
+  return { input, template };
 }
 
+async function confirmGeneration() {
+  const { response } = await dialog.showMessageBox(window, {
+    type: 'warning',
+    message: '为当前平板申请华为调试签名？',
+    detail: 'DevEco CLI 可能替换该华为团队此前由 CLI 生成的同名调试证书。这可能影响仍在使用该证书的其他调试包。宜和团队确认后继续。',
+    buttons: ['生成调试签名', '取消'],
+    defaultId: 1,
+    cancelId: 1,
+  });
+  return response === 0;
+}
+
+handle('huawei-login', async () => {
+  if (accountLogin || installation) throw new Error('请等待当前签名操作结束');
+  browserAuth = new AbortController();
+  accountLogin = loginHuawei({ studio, signal: browserAuth.signal });
+  try {
+    await accountLogin;
+  } finally {
+    accountLogin = null;
+    browserAuth = null;
+  }
+});
+
 handle('install', async id => {
-  if (active || installation) throw new Error('请结束当前操作后再安装');
+  if (active || installation || accountLogin) throw new Error('请结束当前操作后再安装');
+  const assets = signingAssets();
+  browserAuth = new AbortController();
+  installation = signAndInstall({
+    ...assets, hdc: devEcoHdc, studio, id, signal: browserAuth.signal,
+    localProject: process.env.DEVECO_SIGNING_PROJECT || (!app.isPackaged ? path.join(__dirname, '../device') : undefined),
+    state: path.join(app.getPath('userData'), 'capture-signing'),
+    onProgress: text => event('install-progress', text),
+    authorizeGeneration: confirmGeneration,
+  });
+  try {
+    return await installation;
+  } finally {
+    installation = null;
+    browserAuth = null;
+  }
+});
+
+handle('install-signed', async id => {
+  if (active || installation || accountLogin) throw new Error('请结束当前操作后再安装');
   installation = (async () => {
-    const file = await selectCapturePackage();
-    if (!file) return false;
-    await installCapture(hdc, id, file);
+    const result = await dialog.showOpenDialog(window, {
+      title: '选择已签名的投屏采集应用',
+      buttonLabel: '安装到平板',
+      properties: ['openFile'],
+      filters: [{ name: '鸿蒙应用安装包', extensions: ['hap'] }],
+    });
+    if (result.canceled) return false;
+    await installCapture(hdc, id, result.filePaths[0]);
     return true;
   })();
   try {
@@ -207,10 +256,11 @@ app.whenReady().then(() => {
 });
 
 app.on('before-quit', event => {
-  if (quitting || (!active && !installation)) return;
+  if (quitting || (!active && !installation && !accountLogin)) return;
   event.preventDefault();
   quitting = true;
-  Promise.allSettled([disconnect(), installation]).then(results => {
+  browserAuth?.abort();
+  Promise.allSettled([disconnect(), installation, accountLogin]).then(results => {
     for (const result of results) {
       if (result.status === 'rejected') console.error(result.reason.message);
     }

@@ -2,7 +2,9 @@
 
 const device = document.querySelector('#device');
 const refresh = document.querySelector('#refresh');
+const account = document.querySelector('#account');
 const install = document.querySelector('#install');
+const installSigned = document.querySelector('#install-signed');
 const connection = document.querySelector('#connection');
 const canvas = document.querySelector('#screen');
 const stage = document.querySelector('#stage');
@@ -16,6 +18,7 @@ let session = null;
 let attempt = 0;
 let scanning = false;
 let installing = false;
+let loggingIn = false;
 let pointer = null;
 
 function message(error) {
@@ -24,11 +27,14 @@ function message(error) {
 
 function buttons() {
   const busy = !!session;
-  device.disabled = busy || scanning || installing || !device.value;
+  device.disabled = busy || scanning || installing || loggingIn || !device.value;
   install.disabled = device.disabled;
-  install.textContent = installing ? '正在安装…' : '安装投屏应用';
+  installSigned.disabled = install.disabled;
+  account.disabled = busy || installing || loggingIn;
+  account.textContent = loggingIn ? '等待授权…' : '华为账号';
+  install.textContent = installing ? '正在处理…' : '签名并安装';
   refresh.disabled = busy || scanning || installing;
-  connection.disabled = session?.stopping || (!busy && (scanning || installing || !device.value));
+  connection.disabled = session?.stopping || (!busy && (scanning || installing || loggingIn || !device.value));
   connection.textContent = busy ? '断开' : '连接';
   const acceptingInput = session?.firstFrame && !session.stopping && !session.inputPending;
   for (const key of keys) key.disabled = !acceptingInput;
@@ -268,14 +274,32 @@ for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
 }
 window.addEventListener('blur', releaseTouch);
 for (const key of keys) key.addEventListener('click', () => void control({ kind: 'key', key: key.dataset.key }));
-install.addEventListener('click', async () => {
+account.addEventListener('click', async () => {
+  if (account.disabled) return;
+  loggingIn = true;
+  buttons();
+  status.textContent = '请在打开的浏览器中完成华为账号授权…';
+  try {
+    await tablet.loginHuawei();
+    status.textContent = '华为账号已授权';
+  } catch (error) {
+    status.textContent = message(error);
+  } finally {
+    loggingIn = false;
+    buttons();
+  }
+});
+
+tablet.installProgress(text => { if (installing) status.textContent = text; });
+
+async function installApp(useSignedFile) {
   if (install.disabled) return;
   const previous = status.textContent;
   installing = true;
   buttons();
   status.textContent = '正在准备投屏采集应用的安装…';
   try {
-    const installed = await tablet.install(device.value);
+    const installed = await (useSignedFile ? tablet.installSigned(device.value) : tablet.install(device.value));
     status.textContent = installed ? '安装成功，请在平板打开「平板 USB 投屏」并开启投屏' : previous;
   } catch (error) {
     status.textContent = message(error);
@@ -283,7 +307,9 @@ install.addEventListener('click', async () => {
     installing = false;
     buttons();
   }
-});
+}
+install.addEventListener('click', () => void installApp(false));
+installSigned.addEventListener('click', () => void installApp(true));
 device.addEventListener('change', buttons);
 refresh.addEventListener('click', () => void scan());
 connection.addEventListener('click', () => session ? void stop() : void start());

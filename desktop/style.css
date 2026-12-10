@@ -8,10 +8,11 @@
 body { height: 100dvh; margin: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
 header, footer {
   display: flex; align-items: center; justify-content: space-between;
-  gap: 20px; padding: 16px 22px;
+  gap: 14px; padding: 16px 22px;
 }
 header { background: #181c20; border-bottom: 1px solid #2b333a; }
 h1 { margin: 0; font-size: 16px; font-weight: 650; white-space: nowrap; }
+.device-tools { flex-wrap: wrap; justify-content: flex-end; }
 .device-tools, nav { display: flex; align-items: center; gap: 8px; }
 button, select {
   font: inherit; min-height: 34px; border: 1px solid #36404a; border-radius: 7px;
