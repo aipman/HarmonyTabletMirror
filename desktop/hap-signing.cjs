@@ -151,25 +151,29 @@ const statusMessages = {
   9: '调试 Profile 已过期，请重新生成签名',
 };
 
+async function signingTools(studio, windows) {
+  const node = path.join(studio, windows ? 'tools/node/node.exe' : 'tools/node/bin/node');
+  const java = path.join(studio, windows ? 'jbr/bin/java.exe' : 'jbr/Contents/Home/bin/java');
+  const jar = path.join(studio, 'sdk/default/openharmony/toolchains/lib/hap-sign-tool.jar');
+  try {
+    await Promise.all([
+      fs.access(node, constants.X_OK),
+      fs.access(java, constants.X_OK),
+      fs.access(jar, constants.R_OK),
+    ]);
+  } catch {
+    throw new Error('自动签名需要 DevEco Studio 的 HAP 签名工具。请安装 DevEco Studio 或设置 DEVECO_HOME。已有签名 HAP 可用「安装hap包」直接安装。');
+  }
+  return { node, java, jar };
+}
+
 async function signHap({ studio, project, input, output, udid }, { windows = process.platform === 'win32' } = {}) {
   if (typeof udid !== 'string' || !/^[a-zA-Z0-9-]{4,128}$/.test(udid)) {
     throw new Error('无法确认所选 USB 设备的 UDID');
   }
+  const { node, java, jar } = await signingTools(studio, windows);
   const work = await fs.mkdtemp(path.join(os.tmpdir(), 'hmt-hap-signing-'));
   try {
-    const node = path.join(studio, windows ? 'tools/node/node.exe' : 'tools/node/bin/node');
-    const java = path.join(studio, windows ? 'jbr/bin/java.exe' : 'jbr/Contents/Home/bin/java');
-    const jar = path.join(studio, 'sdk/default/openharmony/toolchains/lib/hap-sign-tool.jar');
-    try {
-      await Promise.all([
-        fs.access(node, constants.X_OK),
-        fs.access(java, constants.X_OK),
-        fs.access(jar, constants.R_OK),
-      ]);
-    } catch {
-      throw new Error('未找到 DevEco Studio 安装目录中的 HAP 签名工具');
-    }
-
     // Hvigor usually resolves this dependency from its own project cache.
     const namespace = path.join(work, '@ohos');
     await fs.mkdir(namespace);
@@ -203,4 +207,4 @@ async function signHap({ studio, project, input, output, udid }, { windows = pro
   }
 }
 
-module.exports = { signHap };
+module.exports = { signHap, signingTools };

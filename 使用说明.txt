@@ -12,8 +12,8 @@ Mac 端
 Windows x64 试用版
   解压完整 ZIP 后，打开 HarmonyTabletMirror.exe。客户端内置 Windows 版 HDC，
   可以直接查找已授权的 USB 设备。需要指定其他 HDC 时可设置 HDC_PATH。
-  使用华为账号自动签名时，仍需 DevEco Studio 的签名工具和官方 DevEco CLI。
-  在自定义目录安装 DevEco Studio 时可设置 DEVECO_HOME。
+  Windows 包内置官方 DevEco CLI，可以从客户端发起华为账号授权。生成调试签名
+  需要 Windows 版 DevEco Studio 的签名工具，自定义安装目录可通过 DEVECO_HOME 指定。
   已有签名适用于当前设备的 HAP 时，点击「安装hap包」即可安装。
   构建 Windows 包前，把 Windows SDK 的 hdc.exe 和同目录的 libusb_shared.dll 放入
   dist/hdc，或用 HDC_WINDOWS_DIR 指定这两个文件所在的目录。然后运行 npm run package:win。

@@ -271,9 +271,15 @@ class LiveTouchSession {
     return [...new Set(output.split(/\s+/).filter(value => /^[1-9]\d{0,8}$/.test(value) && value !== '1'))];
   }
 
+  async #daemonKind(pid) {
+    // Some HDC builds truncate shell output at the first NUL in /proc/<pid>/cmdline.
+    const bytes = (await this.#shell('od', '-An', '-v', '-t', 'x1', `/proc/${pid}/cmdline`)).replace(/\s+/g, '');
+    if (!/^(?:[0-9a-f]{2})+$/i.test(bytes)) return null;
+    return daemonKind(Buffer.from(bytes, 'hex').toString('utf8'));
+  }
+
   async #processIdentity(pid) {
-    const args = await this.#shell('cat', `/proc/${pid}/cmdline`);
-    if (daemonKind(args) !== 'control') return null;
+    if (await this.#daemonKind(pid) !== 'control') return null;
     return taskStartTime(await this.#shell('cat', `/proc/${pid}/stat`));
   }
 
@@ -281,7 +287,7 @@ class LiveTouchSession {
     const existing = await this.#pids();
     let existingControl = false;
     for (const pid of existing) {
-      const kind = daemonKind(await this.#shell('cat', `/proc/${pid}/cmdline`));
+      const kind = await this.#daemonKind(pid);
       if (kind !== 'video') {
         if (kind !== 'control' || existingControl) {
           throw new Error('设备已有 UiTest 服务，请关闭同一设备的其他设备控制工具或测试任务后重连');

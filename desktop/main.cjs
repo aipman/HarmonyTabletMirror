@@ -15,9 +15,8 @@ const { sendControl } = require('./control.cjs');
 const { DeviceKeyboard, keyCodeFor } = require('./keyboard.cjs');
 const { devEcoPaths } = require('./host-tools.cjs');
 
-const { studio, devEcoHdc, hdc } = devEcoPaths({
-  resourcesPath: app.isPackaged ? process.resourcesPath : path.join(__dirname, '../dist'),
-});
+const resourcesPath = app.isPackaged ? process.resourcesPath : path.join(__dirname, '../dist');
+const { studio, devEcoHdc, hdc } = devEcoPaths({ resourcesPath });
 let window;
 let active;
 let installation;
@@ -146,7 +145,7 @@ async function confirmGeneration() {
 handle('huawei-login', async () => {
   if (accountLogin || installation) throw new Error('请等待当前签名操作结束');
   browserAuth = new AbortController();
-  accountLogin = loginHuawei({ studio, signal: browserAuth.signal });
+  accountLogin = loginHuawei({ studio, resourcesPath, signal: browserAuth.signal });
   try {
     await accountLogin;
   } finally {
@@ -160,7 +159,7 @@ handle('install', async id => {
   const assets = signingAssets();
   browserAuth = new AbortController();
   installation = signAndInstall({
-    ...assets, hdc: devEcoHdc, studio, id, signal: browserAuth.signal,
+    ...assets, hdc: devEcoHdc, studio, resourcesPath, id, signal: browserAuth.signal,
     localProject: process.env.DEVECO_SIGNING_PROJECT || (!app.isPackaged ? path.join(__dirname, '../device') : undefined),
     state: path.join(app.getPath('userData'), 'capture-signing'),
     onProgress: text => event('install-progress', text),

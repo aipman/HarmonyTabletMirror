@@ -25,6 +25,7 @@ async function fixture(t) {
     select(value) { connected = value; },
     options: { input, template, state: path.join(base, 'state'), studio: '/fake/studio', cli: 'devecocli', hdc: 'hdc', id: target, authorizeGeneration: async () => true },
     deps: {
+      checkSigningTools: async () => {},
       run: async (command, args) => {
         calls.push([command, ...args]);
         if (command === 'hdc') return args.includes('get') ? 'device udid: ' + '9'.repeat(64) : connected;
@@ -110,7 +111,7 @@ test('asks before generating cloud signing materials and does not install after 
 
 test('triggers the browser at the stable CLI prompt and checks authorization after login', async t => {
   const f = await fixture(t);
-  const cli = path.join(f.base, 'fake-devecocli');
+  const cli = path.join(f.base, 'fake-devecocli.js');
   const receipt = JSON.stringify(path.join(f.base, 'authorized'));
   await fs.writeFile(cli, `#!/usr/bin/env node
 const fs = require('node:fs');
@@ -126,7 +127,7 @@ if (process.argv[3] === 'status') {
 }
 `, { mode: 0o700 });
   const { loginHuawei } = require('../desktop/sign-install.cjs');
-  await loginHuawei({ cli, studio: '/fake/studio' });
+  await loginHuawei({ cli, studio: path.join(f.base, 'missing studio'), platform: 'win32' });
   assert.equal(await fs.readFile(JSON.parse(receipt), 'utf8'), 'authorized');
 });
 
@@ -135,15 +136,28 @@ test('runs the Windows npm CLI entry with DevEco Node and preserves each argumen
   const { accountStatus } = require('../desktop/sign-install.cjs');
   const cli = path.join(f.base, 'npm path', 'devecocli.cmd');
   const studio = path.join(f.base, 'DevEco Studio');
+  const node = path.join(studio, 'tools', 'node', 'node.exe');
+  await fs.mkdir(path.dirname(node), { recursive: true });
+  await fs.writeFile(node, '');
   const entry = path.join(path.dirname(cli), 'node_modules', '@deveco', 'deveco-cli', 'dist', 'cli.js');
   assert.equal(await accountStatus({ cli, studio, platform: 'win32' }, {
     async run(executable, args, options) {
-      assert.equal(executable, path.join(studio, 'tools', 'node', 'node.exe'));
+      assert.equal(executable, node);
       assert.deepEqual(args, [entry, 'auth', 'status']);
       assert.equal(options.env.DEVECO_CLI_STUDIO_PATH, studio);
       return 'Current user: test';
     },
   }), true);
+});
+
+test('finds the bundled Windows CLI and can run it before DevEco Studio is installed', async t => {
+  const { base } = await fixture(t);
+  const { accountStatus } = require('../desktop/sign-install.cjs');
+  const resourcesPath = path.join(base, 'portable resources');
+  const entry = path.join(resourcesPath, 'deveco-cli/node_modules/@deveco/deveco-cli/dist/cli.js');
+  await fs.mkdir(path.dirname(entry), { recursive: true });
+  await fs.writeFile(entry, 'console.log(process.argv.slice(2).join(" ") === "auth status" ? "Current user: test" : "");');
+  assert.equal(await accountStatus({ studio: path.join(base, 'missing studio'), platform: 'win32', resourcesPath }), true);
 });
 
 test('reuses a matching local IDE profile without rotating the team certificate', async t => {

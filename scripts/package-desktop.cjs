@@ -78,6 +78,16 @@ function zipWindowsPackage(output, scratch) {
   process.stdout.write(archive + '\n');
 }
 
+function stageWindowsCli(scratch) {
+  const destination = path.join(scratch, 'deveco-cli');
+  const npmCli = process.env.npm_execpath;
+  if (!npmCli) throw new Error('请通过 npm run package:win 构建 Windows 便携包。');
+  execFileSync(process.execPath, [npmCli, 'install', '--prefix', destination, '--omit=dev',
+    '--ignore-scripts', '--no-bin-links', '--no-audit', '--no-fund', '--no-save',
+    '@deveco/deveco-cli@1.3.1-stable'], { stdio: 'inherit' });
+  return destination;
+}
+
 async function packageDesktop(extraResource) {
   const { packager } = await import('@electron/packager');
   return packager({
@@ -111,7 +121,7 @@ async function main() {
     } else {
       prepareAssets();
     }
-    const [output] = await packageDesktop([assets, hdc]);
+    const [output] = await packageDesktop([assets, hdc, stageWindowsCli(scratch)]);
     process.stdout.write(output + '\n');
     zipWindowsPackage(output, scratch);
   } finally {

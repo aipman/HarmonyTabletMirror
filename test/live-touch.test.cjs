@@ -96,8 +96,15 @@ async function harness(t, initial = '', {
         proc = normal;
         return '';
       }
-      if (arg === 'cat' && rest[0] === '/proc/40522/cmdline') return initial;
-      if (arg === 'cat' && rest[0] === '/proc/597/cmdline') return proc;
+      // Windows HDC truncates cat output at the first NUL. od keeps the full argument list.
+      if (arg === 'cat' && rest[0].endsWith('/cmdline')) return (rest[0].includes('40522') ? initial : proc).split('\0')[0];
+      if (arg === 'od') {
+        const [, , , , file] = rest;
+        assert.deepEqual(rest.slice(0, 4), ['-An', '-v', '-t', 'x1']);
+        const cmdline = file === '/proc/40522/cmdline' ? initial : proc;
+        return Buffer.from(cmdline).toString('hex').match(/.{1,32}/g)
+          ?.map(line => line.match(/../g).join(' ')).join('\r\n') || '';
+      }
       if (arg === 'cat' && rest[0] === '/proc/597/stat') return '597 (uitest) S ' + '0 '.repeat(18) + startTime + ' 0';
       if (arg === 'kill') {
         assert.equal(rest.at(-1), '597');
