@@ -8,6 +8,7 @@ const { signAndInstall, connectedTargets } = require('../desktop/sign-install.cj
 const target = '4ZC00000';
 const usb = target + '\tUSB\tConnected\tlocalhost\thdc';
 const network = '10.0.0.5:8710\tTCP\tConnected\tlocalhost\thdc';
+const emulator = '127.0.0.1:5555\tTCP\tConnected\tlocalhost\thdc';
 
 async function fixture(t) {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), 'hmt-sign-flow-'));
@@ -41,12 +42,39 @@ async function fixture(t) {
   };
 }
 
-test('rejects a second connected target for CLI signing', async t => {
+test('rejects a second physical target for CLI signing even with a local emulator online', async t => {
   const f = await fixture(t);
-  assert.deepEqual(connectedTargets([usb, network].join('\n')), [target, '10.0.0.5:8710']);
-  f.select([usb, network].join('\n'));
-  await assert.rejects(signAndInstall(f.options, f.deps), /只连接/);
+  for (const physical of [network, 'ANOTHER\tUSB\tConnected\tlocalhost\thdc']) {
+    f.select([usb, emulator, physical].join('\n'));
+    await assert.rejects(signAndInstall(f.options, f.deps), /只连接/);
+  }
   assert.ok(!f.calls.some(call => call.includes('devecocli')));
+});
+
+test('signs and installs for the selected USB target with a local emulator online', async t => {
+  const f = await fixture(t);
+  const targets = [emulator, usb, 'ANOTHER\tUSB\tOffline\tlocalhost\thdc'].join('\n');
+  assert.deepEqual(connectedTargets(targets), ['127.0.0.1:5555', target]);
+  f.select(targets);
+  assert.equal(await signAndInstall(f.options, f.deps), true);
+  assert.ok(f.calls.some(call => call[0] === 'devecocli' && call[1] === 'signature'));
+  const hdcCommands = f.calls.filter(call => call[0] === 'hdc' && call[1] !== 'list');
+  assert.ok(hdcCommands.length > 0);
+  for (const call of hdcCommands) assert.deepEqual(call, ['hdc', '-t', target, 'shell', 'bm', 'get', '-u']);
+  assert.deepEqual(f.calls.filter(call => call[0] === 'sign'), [['sign', f.input, '9'.repeat(64)]]);
+  assert.deepEqual(f.calls.filter(call => call[0] === 'install').map(call => call.slice(0, 3)),
+    [['install', 'hdc', target]]);
+});
+
+test('never installs a profile missing the USB target while the emulator is online', async t => {
+  const f = await fixture(t);
+  f.select([emulator, usb].join('\n'));
+  f.deps.sign = async ({ udid }) => {
+    assert.equal(udid, '9'.repeat(64));
+    throw Object.assign(new Error('Profile missing selected UDID'), { code: 'HAP_PROFILE_DEVICE' });
+  };
+  await assert.rejects(signAndInstall(f.options, f.deps), { code: 'HAP_PROFILE_DEVICE' });
+  assert.ok(!f.calls.some(call => call[0] === 'install'));
 });
 
 test('signs the original HAP and installs only to the selected device, reusing the signed result', async t => {

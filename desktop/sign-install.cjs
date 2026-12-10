@@ -97,24 +97,31 @@ async function loginHuawei(options, { run = runTool, login = browserLogin } = {}
   }
 }
 
-function connectedTargets(output) {
-  return [...new Set(output.split(/\r?\n/).flatMap(line => {
-    const match = /^\s*(\S+)\s+\S+\s+Connected(?:\s|$)/i.exec(line);
-    return match ? [match[1]] : [];
-  }))];
+function parseConnectedTargets(output) {
+  return output.split(/\r?\n/).flatMap(line => {
+    const match = /^\s*(\S+)\s+(\S+)\s+Connected(?:\s|$)/i.exec(line);
+    return match ? [{ serial: match[1], transport: match[2].toLowerCase() }] : [];
+  });
 }
 
-async function identifyTarget(hdc, id, run, requireOnly) {
+function connectedTargets(output) {
+  return [...new Set(parseConnectedTargets(output).map(({ serial }) => serial))];
+}
+
+function isLocalEmulator({ serial, transport }) {
+  return transport === 'tcp' && /^127\.0\.0\.1:[1-9]\d{0,4}$/.test(serial);
+}
+
+async function identifyTarget(hdc, id, run, requireOnlyPhysicalDevice) {
   if (typeof id !== 'string' || !/^[a-z0-9][\w.-]{0,159}$/i.test(id)) {
     throw new Error('请选择 USB 设备。');
   }
-  const output = await run(hdc, ['list', 'targets', '-v']);
-  if (!output.split(/\r?\n/).some(line => {
-    const [serial, transport, state] = line.trim().split(/\s+/);
-    return serial === id && /^usb$/i.test(transport) && /^connected$/i.test(state);
-  })) throw new Error('选中的 USB 设备已断开或尚未授权。');
-  if (requireOnly && connectedTargets(output).some(other => other !== id)) {
-    throw new Error('生成调试签名时请只连接选中的 USB 设备，并断开其他 HDC 设备。');
+  const targets = parseConnectedTargets(await run(hdc, ['list', 'targets', '-v']));
+  if (!targets.some(({ serial, transport }) => serial === id && transport === 'usb')) {
+    throw new Error('选中的 USB 设备已断开或尚未授权。');
+  }
+  if (requireOnlyPhysicalDevice && targets.some(entry => entry.serial !== id && !isLocalEmulator(entry))) {
+    throw new Error('生成调试签名时请只连接选中的 USB 真机。本地模拟器可以保持连接。');
   }
   const response = await run(hdc, ['-t', id, 'shell', 'bm', 'get', '-u']);
   const udid = /\b[a-f0-9]{64}\b/i.exec(response);

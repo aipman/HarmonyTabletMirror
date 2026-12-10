@@ -13,7 +13,6 @@ const controlPort = 8012;
 const tcpEndpoint = `tcp:${controlPort}`;
 const abstractSocket = 'uitest_socket';
 const abstractEndpoint = `localabstract:${abstractSocket}`;
-const agent = '/data/local/tmp/agent.so';
 const testMode = 'persist.ace.testmode.enabled';
 const prefix = Buffer.from('_uitestkit_rpc_message_head_');
 const suffix = Buffer.from('_uitestkit_rpc_message_tail_');
@@ -64,7 +63,7 @@ class UiTestRpc {
   #pending;
   #socket;
 
-  constructor(socket) {
+  constructor(socket, onDisconnect) {
     this.#socket = socket;
     socket.setNoDelay(true);
     socket.on('data', block => {
@@ -76,7 +75,11 @@ class UiTestRpc {
       }
     });
     socket.on('error', error => this.#complete(error));
-    socket.once('close', () => this.#complete(new Error('实时触控连接已关闭')));
+    socket.once('close', () => {
+      const error = new Error('实时触控连接已关闭');
+      this.#complete(error);
+      onDisconnect(error);
+    });
   }
 
   get closed() { return this.#socket.destroyed; }
@@ -87,10 +90,10 @@ class UiTestRpc {
     if (this.closed || this.#pending) return Promise.reject(new Error('实时触控服务未就绪'));
     const { id, data } = encode(method, params);
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => this.#complete(new Error('设备未及时响应实时触控')), timeout);
+      const timer = setTimeout(() => this.#socket.destroy(new Error('设备未及时响应实时触控')), timeout);
       this.#pending = { id, timer, resolve, reject };
       this.#socket.write(data, error => {
-        if (error && this.#pending?.id === id) this.#complete(error);
+        if (error && this.#pending?.id === id) this.#socket.destroy(error);
       });
     });
   }
@@ -127,9 +130,9 @@ class UiTestRpc {
   }
 }
 
-async function openRpc(port) {
+async function openRpc(port, onDisconnect) {
   const socket = net.createConnection({ host, port });
-  const rpc = new UiTestRpc(socket);
+  const rpc = new UiTestRpc(socket, onDisconnect);
   const signal = AbortSignal.timeout(3000);
   try {
     await once(socket, 'connect', { signal });
@@ -164,10 +167,14 @@ function taskStartTime(stat) {
 class LiveTouchSession {
   #hdcPath;
   #deviceId;
+  #studio;
+  #ensureAgent;
   #run;
   #delay;
   #reservePort;
   #hasLocalClient;
+  #onDisconnect;
+  #ready = false;
   #setup;
   #ending;
   #closed = false;
@@ -179,15 +186,19 @@ class LiveTouchSession {
   #gesture;
   #lastTouch;
 
-  constructor({ hdcPath, deviceId }, {
+  constructor({ hdcPath, deviceId, studio, onDisconnect = () => {} }, {
     run = runHdc, reservePort = reserveLocalPort, delay: pause = delay, hasLocalClient = hasLoopbackClient,
+    ensureAgent = options => require('./touch-agent.cjs').ensureTouchAgent(options),
   } = {}) {
     if (!/^[a-zA-Z0-9][\w.-]{0,159}$/.test(deviceId)) throw new Error('USB 设备标识无效');
     this.#hdcPath = hdcPath;
     this.#deviceId = deviceId;
+    this.#studio = studio;
+    this.#ensureAgent = ensureAgent;
     this.#run = run;
     this.#reservePort = reservePort;
     this.#hasLocalClient = hasLocalClient;
+    this.#onDisconnect = onDisconnect;
     this.#delay = pause;
   }
 
@@ -375,9 +386,8 @@ class LiveTouchSession {
   }
 
   async #connect() {
-    if (await this.#shell('ls', agent) !== agent) {
-      throw new Error('设备缺少 Hypium UiTest 组件，请先使用 DevEco Testing 在该设备运行一次 UI 测试');
-    }
+    await this.#ensureAgent({ hdcPath: this.#hdcPath, deviceId: this.#deviceId, studio: this.#studio, run: this.#run });
+    this.#checkOpen();
     await this.#startDaemon();
     this.#endpoint = await this.#findIdleListener();
     this.#checkOpen();
@@ -388,10 +398,13 @@ class LiveTouchSession {
       await this.#createForward();
     }
     this.#checkOpen();
-    this.#rpc = await openRpc(this.#port);
+    this.#rpc = await openRpc(this.#port, error => {
+      if (this.#ready && !this.#closed) this.#onDisconnect(error);
+    });
     this.#checkOpen();
     await this.#rpc.call('callHypiumApi', { api: 'Driver.create', args: [], this: null, message_type: 'hypium' }, 3000);
     this.#checkOpen();
+    this.#ready = true;
   }
 
   async #cleanUp() {

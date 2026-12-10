@@ -105,8 +105,8 @@ function createMcpTools(actions, artifacts) {
     return reply('已查询 USB 设备。', { devices, activeDeviceId });
   });
 
-  add('connect', '连接指定 USB 设备的投屏会话，按设备提示完成录屏授权', { deviceId }, async args => {
-    const result = await actions.connect(args.deviceId);
+  add('connect', '连接指定 USB 设备的投屏会话，按设备提示完成录屏授权', { deviceId }, async (args, signal) => {
+    const result = await actions.connect(args.deviceId, signal);
     return reply('已连接投屏会话。', { deviceId: args.deviceId, ...(result?.screen ? { screen: result.screen } : {}) });
   });
 

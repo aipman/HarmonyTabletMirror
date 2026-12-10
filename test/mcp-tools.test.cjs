@@ -108,7 +108,7 @@ test('dispatches connected device, touch, and keyboard operations with exact nor
   await invoke('keyboard', { keys: ['ShiftLeft', 'KeyA'] });
   await invoke('system_key', { key: 'home' });
   await invoke('disconnect');
-  assert.deepEqual(calls, [['listDevices'], ['connect', 'USB-12'], ['tap', { x: 0, y: 1 }, undefined],
+  assert.deepEqual(calls, [['listDevices'], ['connect', 'USB-12', undefined], ['tap', { x: 0, y: 1 }, undefined],
     ['longPress', { x: 0.25, y: 0.5, durationMs: 600 }, undefined], ['swipe', swipe, undefined], ['keyboard', { keys: ['ShiftLeft', 'KeyA'], repeat: 1 }, undefined], ['systemKey', 'home'], ['disconnect']]);
 });
 

@@ -125,7 +125,8 @@ async function start() {
 }
 
 tablet.mcpSession(({ deviceId, attempt }) => {
-  if (session) return;
+  if (session && !session.stopping) return;
+  if (session) clear(session, '');
   if (![...device.options].some(option => option.value === deviceId)) {
     device.add(new Option(deviceId, deviceId));
   }
@@ -137,7 +138,8 @@ tablet.mcpSession(({ deviceId, attempt }) => {
 
 function connectedStatus(current) {
   if (current.touchError) return '兼容点击 · 实时触控未就绪 · ' + current.touchError;
-  return current.touchReady ? '投屏中 · USB · 实时触控' : '投屏中 · 正在连接实时触控…';
+  if (current.touchReady) return '投屏中 · USB · 实时触控';
+  return current.touchReconnecting ? '投屏中 · 正在重连实时触控…' : '投屏中 · 正在连接实时触控…';
 }
 
 function draw(current, frame) {
@@ -250,9 +252,10 @@ async function control(action) {
   }
 }
 
-tablet.touchState(({ attempt, ready, message }) => {
+tablet.touchState(({ attempt, ready, message, reconnecting }) => {
   if (session?.id !== attempt || session.stopping) return;
   session.touchReady = ready;
+  session.touchReconnecting = !!reconnecting;
   session.touchError = message;
   if (!ready && pointer?.live) releaseTouch();
   if (session.firstFrame) status.textContent = connectedStatus(session);

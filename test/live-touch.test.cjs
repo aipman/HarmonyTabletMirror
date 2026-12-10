@@ -10,7 +10,7 @@ const tail = Buffer.from('_uitestkit_rpc_message_tail_');
 const normal = '/system/bin/uitest\0start-daemon\0singleness\0';
 
 async function harness(t, initial = '', {
-  otherForward = false, existingForward = false, localConnection = false, otherConnection = false, abstract = false, listenerDelay = 0,
+  otherForward = false, existingForward = false, localConnection = false, missingAgent = false, otherConnection = false, abstract = false, listenerDelay = 0, stallGestures = false,
 } = {}) {
   const calls = [];
   const requests = [];
@@ -19,6 +19,8 @@ async function harness(t, initial = '', {
   let startTime = '157';
   let forwarded = existingForward;
   let listenerChecks = 0;
+  let helperReady = !missingAgent;
+  let disconnects = 0;
   const endpoint = abstract ? 'localabstract:uitest_socket' : 'tcp:8012';
   const server = net.createServer(socket => {
     clients.add(socket);
@@ -31,15 +33,17 @@ async function harness(t, initial = '', {
       const length = buffer.readUInt32BE(head.length + 4);
       if (buffer.length < offset + length + tail.length) return;
       assert.ok(buffer.subarray(0, head.length).equals(head));
+      const id = buffer.readUInt32BE(head.length);
       const request = JSON.parse(buffer.subarray(offset, offset + length).toString());
       requests.push(request);
+      buffer = buffer.subarray(offset + length + tail.length);
+      if (stallGestures && request.method === 'Gestures') return;
       const reply = Buffer.from(JSON.stringify({ result: null }));
       const metadata = Buffer.alloc(8);
-      buffer.copy(metadata, 0, head.length, head.length + 4);
+      metadata.writeUInt32BE(id);
       metadata.writeUInt32BE(reply.length, 4);
       socket.write(head);
       socket.write(Buffer.concat([metadata, reply, tail]));
-      buffer = buffer.subarray(offset + length + tail.length);
     });
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -71,7 +75,7 @@ async function harness(t, initial = '', {
     }
     if (command === 'shell') {
       if (arg === 'pidof') return [initial && '40522', proc && '597'].filter(Boolean).join(' ');
-      if (arg === 'ls') return '/data/local/tmp/agent.so';
+      if (arg === 'ls') return helperReady ? '/data/local/tmp/agent.so' : 'ls: /data/local/tmp/agent.so: No such file or directory';
       if (arg === 'param') return '1';
       if (arg === 'netstat') {
         if (++listenerChecks <= listenerDelay) return '';
@@ -103,9 +107,18 @@ async function harness(t, initial = '', {
     }
     assert.fail('unexpected command ' + args.join(' '));
   };
-  const session = new LiveTouchSession({ hdcPath: '/fake/hdc', deviceId: 'USB123' },
-    { run, reservePort: async () => port, delay: async () => {}, hasLocalClient: async candidate => localConnection || (otherForward && candidate === 49151) });
-  return { calls, requests, session, setStartTime(time) { startTime = time; } };
+  const session = new LiveTouchSession({ hdcPath: '/fake/hdc', deviceId: 'USB123', onDisconnect: () => disconnects++ },
+    { run, reservePort: async () => port, delay: async () => {}, ensureAgent: async ({ deviceId }) => {
+      await run('/fake/hdc', ['-t', deviceId, 'shell', 'ls', '/data/local/tmp/agent.so']);
+      if (helperReady) return;
+      calls.push(['provision', deviceId]);
+      helperReady = true;
+    }, hasLocalClient: async candidate => localConnection || (otherForward && candidate === 49151) });
+  return {
+    calls, requests, session, get disconnects() { return disconnects; },
+    dropSockets() { for (const socket of clients) socket.destroy(); },
+    setStartTime(time) { startTime = time; },
+  };
 }
 
 test('streams independent touch events over one connection and releases the pressed finger before removing the forward', async t => {
@@ -207,4 +220,38 @@ test('protects a matching forward while a local client is connected', async t =>
   await assert.rejects(session.start(), /占用/);
   assert.equal(requests.length, 0);
   assert.ok(calls.every(args => !args.includes('kill') && !args.includes('rm')));
+});
+
+
+test('provisions a missing helper for the selected device before opening the socket', async t => {
+  const { calls, requests, session } = await harness(t, '', { missingAgent: true });
+  await session.start();
+  await session.stop();
+  const provisioned = calls.findIndex(args => args[0] === 'provision');
+  const started = calls.findIndex(args => args.includes('start-daemon'));
+  assert.ok(provisioned >= 0 && started > provisioned);
+  assert.deepEqual(calls[provisioned], ['provision', 'USB123']);
+  assert.equal(requests[0].params.api, 'Driver.create');
+});
+
+test('notifies a disconnected idle RPC socket without requiring a click', async t => {
+  const f = await harness(t, normal);
+  await f.session.start();
+  f.dropSockets();
+  for (let index = 0; index < 30 && f.disconnects === 0; index++) {
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+  await f.session.stop();
+  assert.equal(f.disconnects, 1);
+});
+
+test('closes an unresponsive RPC socket so callers can recover after a gesture timeout', async t => {
+  const f = await harness(t, normal, { stallGestures: true });
+  await f.session.start();
+  await assert.rejects(f.session.send('down', 20, 30), /未及时响应/);
+  for (let index = 0; index < 30 && f.disconnects === 0; index++) {
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+  assert.equal(f.disconnects, 1);
+  await f.session.stop();
 });

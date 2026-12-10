@@ -8,7 +8,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { listUsbDevices, UsbVideoSession } = require('./transport.cjs');
 const { loginHuawei, signAndInstall } = require('./sign-install.cjs');
 const { installAndLaunchCapture, installHap } = require('./install.cjs');
-const { TouchInput } = require('./touch-input.cjs');
+const { TouchRecovery } = require('./touch-recovery.cjs');
 const { LiveTouchSession } = require('./live-touch.cjs');
 const { minimumWindow, mirrorBounds } = require('./window-fit.cjs');
 const { sendControl } = require('./control.cjs');
@@ -25,6 +25,7 @@ let browserAuth;
 let quitting = false;
 let mcp;
 let mcpChange;
+let mcpConnecting = false;
 let mcpPreference = { host: '127.0.0.1', port: 38765 };
 let remoteAttempt = 0;
 const handlers = new Map();
@@ -100,7 +101,7 @@ handle('connect', async (id, attempt) => {
           return;
         }
         current.closing = true;
-        void Promise.allSettled([stopTouch(current), stopKeyboard(current)]).then(results => {
+        current.shutdown = Promise.allSettled([stopTouch(current), stopKeyboard(current)]).then(results => {
           for (const result of results) {
             if (result.status === 'rejected') console.error(result.reason.message);
           }
@@ -194,38 +195,19 @@ handle('install-signed', async id => {
   }
 });
 
-async function startTouch(current) {
+function startTouch(current) {
   const { id, attempt } = current;
-  const live = new LiveTouchSession({ hdcPath: hdc, deviceId: id });
-  current.live = live;
-  try {
-    await live.start();
-    if (active !== current || current.closing) return;
-    current.touch = new TouchInput(
-      (phase, x, y) => live.send(phase, x, y),
-      error => {
-        event('touch-state', { attempt, ready: false, message: error.message });
-        void stopTouch(current).catch(failure => console.error(failure.message));
-      },
-    );
-    event('touch-state', { attempt, ready: true });
-  } catch (error) {
-    if (active === current && !current.closing) {
-      event('touch-state', { attempt, ready: false, message: error.message });
-    }
-    await stopTouch(current).catch(failure => console.error(failure.message));
-  }
+  current.touchRecovery = new TouchRecovery({
+    create: onDisconnect => new LiveTouchSession({ hdcPath: hdc, deviceId: id, studio, onDisconnect }),
+    onState: state => {
+      if (active === current && !current.closing) event('touch-state', { attempt, ...state });
+    },
+  });
+  return current.touchRecovery.start();
 }
 
 function stopTouch(current) {
-  if (!current.touchStop) {
-    current.touchStop = (async () => {
-      current.touch?.release();
-      await current.touch?.flush();
-      await current.live?.stop();
-    })();
-  }
-  return current.touchStop;
+  return current.touchRecovery?.stop();
 }
 
 async function stopKeyboard(current) {
@@ -262,24 +244,29 @@ ipcMain.on('keyboard-input', (request, attempt, input) => {
 
 ipcMain.on('touch', (request, attempt, phase, x, y) => {
   const current = active;
-  if (!isTrusted(request) || current?.attempt !== attempt || current.agentInput || current.closing || !current.touch) return;
+  if (!isTrusted(request) || current?.attempt !== attempt || current.agentInput || current.closing || !current.touchRecovery?.input) return;
   if (![x, y].every(value => Number.isFinite(value) && value >= 0 && value <= 1)) return;
   const { physicalWidth, physicalHeight } = current.screen;
-  current.touch.push(phase, Math.round(x * (physicalWidth - 1)), Math.round(y * (physicalHeight - 1)));
+  current.touchRecovery.input.push(phase, Math.round(x * (physicalWidth - 1)), Math.round(y * (physicalHeight - 1)));
 });
 
-async function disconnect(attempt) {
+function disconnect(attempt) {
   const current = active;
   if (!current || (attempt !== undefined && current.attempt !== attempt)) return;
-  current.closing = true;
-  try {
-    const results = await Promise.allSettled([stopTouch(current), stopKeyboard(current), current.session?.stop()]);
-    const failure = results.find(result => result.status === 'rejected');
-    if (failure) throw failure.reason;
-    if (current.cleanupError) throw current.cleanupError;
-  } finally {
-    if (active === current) active = null;
+  if (!current.shutdown) {
+    current.closing = true;
+    current.shutdown = (async () => {
+      try {
+        const results = await Promise.allSettled([stopTouch(current), stopKeyboard(current), current.session?.stop()]);
+        const failure = results.find(result => result.status === 'rejected');
+        if (failure) throw failure.reason;
+        if (current.cleanupError) throw current.cleanupError;
+      } finally {
+        if (active === current) active = null;
+      }
+    })();
   }
+  return current.shutdown;
 }
 handle('disconnect', disconnect);
 
@@ -288,7 +275,7 @@ handle('control', async (attempt, action) => {
   if (!current?.screen || current.closing || current.attempt !== attempt || current.controlling || current.agentInput) return;
   current.controlling = true;
   try {
-    await Promise.all([current.touch?.flush(), current.keyboard.flush()]);
+    await Promise.all([current.touchRecovery?.input?.flush(), current.keyboard.flush()]);
     if (current.closing) return;
     const { physicalWidth, physicalHeight } = current.screen;
     await sendControl(hdc, current.id, action, physicalWidth, physicalHeight);
@@ -321,7 +308,7 @@ function mcpConfig() {
 
 function activeInput() {
   if (!active?.screen || active.closing) throw new Error('请先连接 USB 投屏并在设备上允许录屏');
-  if (active.agentInput || active.controlling || active.touch?.pressed) {
+  if (active.agentInput || active.controlling || active.touchRecovery?.input?.pressed) {
     throw new Error('设备正在处理其他输入，请稍后重试');
   }
   return active;
@@ -331,7 +318,7 @@ async function runAgentInput(operation) {
   const current = activeInput();
   current.agentInput = true;
   try {
-    await Promise.all([current.touch?.flush(), current.keyboard.flush()]);
+    await Promise.all([current.touchRecovery?.input?.flush(), current.keyboard.flush()]);
     if (active !== current || current.closing) throw new Error('投屏连接已断开');
     return await operation(current);
   } finally {
@@ -348,7 +335,8 @@ function remotePoint(screen, point) {
 
 async function remoteGesture(current, points, durationMs, signal) {
   if (signal.aborted) throw new Error('触控操作已取消');
-  if (!current.touch || current.touchStop) {
+  const live = current.touchRecovery?.live;
+  if (!live) {
     if (points.length > 2) throw new Error('多点轨迹需要实时触控。请检查设备上的 UiTest 组件并重连');
     const [start, end] = points;
     const action = end
@@ -359,7 +347,7 @@ async function remoteGesture(current, points, durationMs, signal) {
   }
   let last = remotePoint(current.screen, points[0]);
   try {
-    await current.live.send('down', ...last);
+    await live.send('down', ...last);
     if (points.length === 1) {
       if (durationMs) await delay(durationMs, undefined, { signal });
       return;
@@ -379,11 +367,11 @@ async function remoteGesture(current, points, durationMs, signal) {
           x: from.x + (to.x - from.x) * fraction,
           y: from.y + (to.y - from.y) * fraction,
         });
-        await current.live.send('move', ...last);
+        await live.send('move', ...last);
       }
     }
   } finally {
-    await current.live.send('up', ...last).catch(error => {
+    await live.send('up', ...last).catch(error => {
       if (!current.closing) throw error;
     });
   }
@@ -393,18 +381,48 @@ function mcpActions(serviceSignal) {
   const signalFor = request => request ? AbortSignal.any([serviceSignal, request]) : serviceSignal;
   return {
     listDevices: async () => ({ devices: await listUsbDevices(hdc), activeDeviceId: active?.id ?? null }),
-    async connect(deviceId) {
-      if (active?.id === deviceId && !active.closing) return { deviceId, connected: true };
-      if (active) throw new Error('已有投屏会话，请先断开');
-      const attempt = --remoteAttempt;
-      event('mcp-session', { deviceId, attempt });
+    async connect(deviceId, requestSignal) {
+      const signal = signalFor(requestSignal);
+      signal.throwIfAborted();
+      if (mcpConnecting) throw new Error('正在连接另一台设备，请稍后重试');
+      if (active?.id === deviceId && !active.closing) return { deviceId, connected: true, screen: active.screen };
+      mcpConnecting = true;
       try {
-        await handlers.get('connect')(deviceId, attempt);
-        if (active?.attempt !== attempt || active.closing) throw new Error('投屏连接已结束');
-        return { deviceId, connected: true, screen: active.screen };
-      } catch (error) {
-        event('ended', { attempt, message: error.message });
-        throw error;
+        const previous = active;
+        const devices = await listUsbDevices(hdc);
+        signal.throwIfAborted();
+        if (!devices.some(device => device.id === deviceId)) throw new Error('所选 USB 设备已断开或尚未授权');
+        if (installation || (active && active !== previous)) throw new Error('请等待当前操作结束');
+        if (active) {
+          try {
+            await disconnect(previous.attempt);
+          } catch (error) {
+            if ((await listUsbDevices(hdc)).some(device => device.id === previous.id)) throw error;
+          } finally {
+            event('ended', { attempt: previous.attempt, message: '已断开上一台设备' });
+          }
+        }
+        signal.throwIfAborted();
+        if (active || installation) throw new Error('请等待当前操作结束');
+        const attempt = --remoteAttempt;
+        const cancel = () => {
+          void Promise.resolve(disconnect(attempt)).catch(error => console.error(error.message));
+        };
+        signal.addEventListener('abort', cancel, { once: true });
+        event('mcp-session', { deviceId, attempt });
+        try {
+          await handlers.get('connect')(deviceId, attempt);
+          signal.throwIfAborted();
+          if (active?.attempt !== attempt || active.closing) throw new Error('投屏连接已结束');
+          return { deviceId, connected: true, screen: active.screen };
+        } catch (error) {
+          event('ended', { attempt, message: error.message });
+          throw error;
+        } finally {
+          signal.removeEventListener('abort', cancel);
+        }
+      } finally {
+        mcpConnecting = false;
       }
     },
     async disconnect() {
@@ -524,7 +542,7 @@ app.whenReady().then(() => {
   });
   window.loadFile(path.join(__dirname, 'index.html'));
   window.on('blur', () => {
-    active?.touch?.release();
+    active?.touchRecovery?.input?.release();
     void stopKeyboard(active).catch(error => console.error(error.message));
   });
   window.on('closed', () => {
