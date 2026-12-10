@@ -36,11 +36,13 @@ main { min-width: 0; min-height: 0; display: grid; grid-template-rows: minmax(0,
 #placeholder p { color: #a8b2ba; line-height: 1.65; margin: 9px 0 0; }
 canvas { display: block; touch-action: none; }
 canvas.touch-ready { cursor: crosshair; }
+canvas:focus-visible { outline: 1px solid #8ce2cd; outline-offset: -1px; }
 [hidden] { display: none !important; }
 nav { justify-content: center; flex-wrap: wrap; }
 .divider { width: 1px; height: 18px; margin: 0 4px; background: #39424a; }
 footer { color: #a8b2ba; font-size: 12px; padding: 12px 22px 15px; }
 footer #status { min-width: 0; overflow-wrap: anywhere; }
+footer .session-details { display: flex; align-items: center; gap: 5px 12px; flex-wrap: wrap; justify-content: flex-end; }
 footer #details { flex: none; font-variant-numeric: tabular-nums; }
 .visually-hidden {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;

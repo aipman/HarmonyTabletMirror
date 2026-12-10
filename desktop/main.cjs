@@ -5,11 +5,12 @@ const { existsSync } = require('node:fs');
 const path = require('node:path');
 const { listUsbDevices, UsbVideoSession } = require('./transport.cjs');
 const { loginHuawei, signAndInstall } = require('./sign-install.cjs');
-const { installCapture } = require('./install.cjs');
+const { installAndLaunchCapture } = require('./install.cjs');
 const { TouchInput } = require('./touch-input.cjs');
 const { LiveTouchSession } = require('./live-touch.cjs');
 const { minimumWindow, mirrorBounds } = require('./window-fit.cjs');
 const { sendControl } = require('./control.cjs');
+const { DeviceKeyboard, keyCodeFor } = require('./keyboard.cjs');
 
 const studio = process.env.DEVECO_HOME || '/Applications/DevEco-Studio.app/Contents';
 const devEcoHdc = path.join(studio, 'sdk/default/openharmony/toolchains/hdc');
@@ -57,6 +58,14 @@ handle('connect', async (id, attempt) => {
     throw new Error('请选择 USB 设备');
   }
   const current = { id, attempt, screen: null, session: null, closing: false, controlling: false };
+  current.keyboard = new DeviceKeyboard({
+    hdcPath: hdc, deviceId: id,
+    onError: error => {
+      if (active === current && !current.closing) {
+        event('keyboard-error', { attempt, message: error.message });
+      }
+    },
+  });
   active = current;
   try {
     const session = new UsbVideoSession({
@@ -83,7 +92,10 @@ handle('connect', async (id, attempt) => {
           return;
         }
         current.closing = true;
-        void stopTouch(current).catch(failure => console.error(failure.message)).finally(() => {
+        void Promise.allSettled([stopTouch(current), stopKeyboard(current)]).then(results => {
+          for (const result of results) {
+            if (result.status === 'rejected') console.error(result.reason.message);
+          }
           if (active === current) active = null;
           event('ended', { attempt, message: error?.message || '视频连接已结束' });
         });
@@ -162,7 +174,9 @@ handle('install-signed', async id => {
       filters: [{ name: '鸿蒙应用安装包', extensions: ['hap'] }],
     });
     if (result.canceled) return false;
-    await installCapture(hdc, id, result.filePaths[0]);
+    await installAndLaunchCapture(hdc, id, result.filePaths[0], {
+      onProgress: text => event('install-progress', text),
+    });
     return true;
   })();
   try {
@@ -206,6 +220,38 @@ function stopTouch(current) {
   return current.touchStop;
 }
 
+async function stopKeyboard(current) {
+  if (!current) return;
+  current.keyboardFocused = false;
+  if (window && !window.isDestroyed()) window.webContents.setIgnoreMenuShortcuts(false);
+  current.keyboard.release();
+  await current.keyboard.flush();
+}
+
+ipcMain.on('keyboard-focus', (request, attempt, focused) => {
+  const current = active;
+  if (!isTrusted(request) || current?.attempt !== attempt || current.closing ||
+      !current.screen || typeof focused !== 'boolean') return;
+  current.keyboardFocused = focused && window.isFocused();
+  if (!current.keyboardFocused) current.keyboard.release();
+  window.webContents.setIgnoreMenuShortcuts(current.keyboardFocused);
+});
+
+ipcMain.on('keyboard-input', (request, attempt, input) => {
+  const current = active;
+  if (!isTrusted(request) || current?.attempt !== attempt || !current.keyboardFocused ||
+      current.closing || !window.isFocused()) return;
+  if (input?.type !== 'keydown' && input?.type !== 'keyup') return;
+  if (input.type === 'keydown' && input.control === true && input.code === 'Escape') {
+    void stopKeyboard(current).catch(error => console.error(error.message));
+    event('keyboard-release-focus');
+    return;
+  }
+  if (keyCodeFor(input.code) == null) return;
+  if (input.type === 'keyup') current.keyboard.up(input.code);
+  else current.keyboard.down(input.code, input.repeat === true);
+});
+
 ipcMain.on('touch', (request, attempt, phase, x, y) => {
   const current = active;
   if (!isTrusted(request) || current?.attempt !== attempt || current.closing || !current.touch) return;
@@ -219,7 +265,7 @@ async function disconnect(attempt) {
   if (!current || (attempt !== undefined && current.attempt !== attempt)) return;
   current.closing = true;
   try {
-    const results = await Promise.allSettled([stopTouch(current), current.session?.stop()]);
+    const results = await Promise.allSettled([stopTouch(current), stopKeyboard(current), current.session?.stop()]);
     const failure = results.find(result => result.status === 'rejected');
     if (failure) throw failure.reason;
     if (current.cleanupError) throw current.cleanupError;
@@ -234,7 +280,7 @@ handle('control', async (attempt, action) => {
   if (!current?.screen || current.closing || current.attempt !== attempt || current.controlling) return;
   current.controlling = true;
   try {
-    await current.touch?.flush();
+    await Promise.all([current.touch?.flush(), current.keyboard.flush()]);
     if (current.closing) return;
     const { physicalWidth, physicalHeight } = current.screen;
     await sendControl(hdc, current.id, action, physicalWidth, physicalHeight);
@@ -261,8 +307,14 @@ app.whenReady().then(() => {
   window.on('page-title-updated', event => event.preventDefault());
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', event => event.preventDefault());
+  window.webContents.on('render-process-gone', () => {
+    void stopKeyboard(active).catch(error => console.error(error.message));
+  });
   window.loadFile(path.join(__dirname, 'index.html'));
-  window.on('blur', () => active?.touch?.release());
+  window.on('blur', () => {
+    active?.touch?.release();
+    void stopKeyboard(active).catch(error => console.error(error.message));
+  });
   window.on('closed', () => {
     window = null;
     app.quit();

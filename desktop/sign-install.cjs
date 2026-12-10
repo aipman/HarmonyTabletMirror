@@ -7,7 +7,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { promisify, stripVTControlCharacters } = require('node:util');
-const { installCapture } = require('./install.cjs');
+const { installAndLaunchCapture } = require('./install.cjs');
 
 const exec = promisify(execFile);
 
@@ -129,7 +129,7 @@ async function signAndInstall({
   run = runTool,
   login = browserLogin,
   sign = options => require('./hap-signing.cjs').signHap(options),
-  install = installCapture,
+  install = installAndLaunchCapture,
 } = {}) {
   const udid = await identifyTarget(hdc, id, run, false);
   const deviceFolder = path.join(state, createHash('sha256').update(udid).digest('hex'));
@@ -201,7 +201,7 @@ async function signAndInstall({
 
   if (await identifyTarget(hdc, id, run, false) !== udid) throw new Error('选中的设备已变化，已停止安装。');
   onProgress('正在通过 USB 安装到选中的设备…');
-  await install(hdc, id, cache);
+  await install(hdc, id, cache, { onProgress });
   return true;
 }
 

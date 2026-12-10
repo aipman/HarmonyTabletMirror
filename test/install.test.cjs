@@ -1,17 +1,17 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { installCapture, captureBundle } = require('../desktop/install.cjs');
+const { installCapture, installAndLaunchCapture, captureBundle } = require('../desktop/install.cjs');
 
 const hap = '/tmp/capture debug.hap';
 
-function fixture({ bundle = captureBundle, result = 'App install path:/tmp/capture debug.hap, queuesize:0, msg:install bundle successfully.\nAppMod finish', usb = true } = {}) {
+function fixture({ bundle = captureBundle, result = 'App install path:/tmp/capture debug.hap, queuesize:0, msg:install bundle successfully.\nAppMod finish', usb = true, launch = 'start ability successfully.' } = {}) {
   const commands = [];
   const run = async (file, args) => {
     commands.push([file, ...args]);
     if (file === '/usr/bin/unzip') {
       return { stdout: JSON.stringify({ app: { bundleName: bundle }, module: { name: 'entry' } }) };
     }
-    return { stdout: result };
+    return { stdout: args[2] === 'shell' ? launch : result };
   };
   const list = async () => usb ? [{ id: 'USB-1' }] : [];
   return { commands, run, list };
@@ -58,4 +58,47 @@ test('does not classify a signed filename as the reason for an unrelated failure
     result: '[Info]App install path:/tmp/capture-signed.hap msg:error: insufficient storage space.\nAppMod finish',
   });
   await assert.rejects(installCapture('hdc', 'USB-1', hap, dependencies), /HDC 未确认安装成功.*insufficient storage/);
+});
+
+
+test('opens the capture ability on the same USB target after installation is confirmed', async () => {
+  const dependencies = fixture();
+  const progress = [];
+  await installAndLaunchCapture('hdc', 'USB-1', hap, {
+    ...dependencies, onProgress: message => progress.push(message),
+  });
+  assert.deepEqual(dependencies.commands.slice(1), [
+    ['hdc', '-t', 'USB-1', 'install', '-r', hap],
+    ['hdc', '-t', 'USB-1', 'shell', 'aa', 'start', '-b', captureBundle, '-a', 'EntryAbility'],
+  ]);
+  assert.equal(progress.length, 1);
+  assert.match(progress[0], /已安装.*打开/);
+});
+
+test('leaves the capture ability stopped when installation fails', async () => {
+  const dependencies = fixture({ result: '[Fail] install sign verify failed' });
+  await assert.rejects(installAndLaunchCapture('hdc', 'USB-1', hap, dependencies), /签名校验失败/);
+  assert.equal(dependencies.commands.length, 2);
+});
+
+test('reports launch failure as an already installed capture application', async () => {
+  const dependencies = fixture({ launch: 'error: failed to start ability.' });
+  await assert.rejects(installAndLaunchCapture('hdc', 'USB-1', hap, dependencies), error => {
+    assert.equal(error.code, 'CAPTURE_LAUNCH_FAILED');
+    assert.match(error.message, /应用已安装.*未能自动打开/);
+    assert.match(error.message, /failed to start ability/);
+    return true;
+  });
+});
+
+test('keeps the completed installation when the USB device disconnects before launch', async () => {
+  const dependencies = fixture();
+  let scans = 0;
+  dependencies.list = async () => scans++ === 0 ? [{ id: 'USB-1' }] : [{ id: 'USB-2' }];
+  await assert.rejects(installAndLaunchCapture('hdc', 'USB-1', hap, dependencies), error => {
+    assert.equal(error.code, 'CAPTURE_LAUNCH_FAILED');
+    assert.match(error.message, /已安装.*USB/);
+    return true;
+  });
+  assert.equal(dependencies.commands.length, 2);
 });

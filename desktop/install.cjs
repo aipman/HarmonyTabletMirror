@@ -61,4 +61,31 @@ async function installCapture(hdc, id, file, { run = exec, list = listUsbDevices
   throw new Error(detail ? prefix + ' · ' + detail : prefix);
 }
 
-module.exports = { installCapture, captureBundle };
+async function installAndLaunchCapture(hdc, id, file, {
+  run = exec, list = listUsbDevices, onProgress = () => {},
+} = {}) {
+  await installCapture(hdc, id, file, { run, list });
+  onProgress('应用已安装，正在设备上打开…');
+
+  try {
+    if (!(await list(hdc)).some(device => device.id === id)) {
+      throw new Error('设备已断开 USB 或尚未授权');
+    }
+    const { stdout, stderr } = await run(hdc, [
+      '-t', id, 'shell', 'aa', 'start', '-b', captureBundle, '-a', 'EntryAbility',
+    ], { timeout: 8000, maxBuffer: 64 * 1024 });
+    const output = [stdout, stderr].filter(Boolean).join('\n').trim();
+    if (!/^\s*start ability successfully\.?\s*$/im.test(output) ||
+        /\[(?:fail(?:ure)?|error)\]|\b(?:failed|failure)\b|\berror\s*:/i.test(output)) {
+      throw new Error(output || 'HDC 未确认应用已打开');
+    }
+  } catch (cause) {
+    const detail = (cause.stderr?.trim() || cause.stdout?.trim() || cause.message || '').slice(-400);
+    const message = '应用已安装，但未能自动打开，请在设备上手动打开「鸿蒙USB投屏」';
+    const error = new Error(detail ? message + ' · ' + detail : message, { cause });
+    error.code = 'CAPTURE_LAUNCH_FAILED';
+    throw error;
+  }
+}
+
+module.exports = { installCapture, installAndLaunchCapture, captureBundle };

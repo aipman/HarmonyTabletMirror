@@ -12,6 +12,7 @@ const stage = document.querySelector('#stage');
 const placeholder = document.querySelector('#placeholder');
 const status = document.querySelector('#status');
 const details = document.querySelector('#details');
+const keyboardHint = document.querySelector('#keyboard-hint');
 const keys = Array.from(document.querySelectorAll('[data-key]'));
 const image = canvas.getContext('2d', { alpha: false });
 
@@ -32,8 +33,8 @@ function buttons() {
   install.disabled = device.disabled;
   installSigned.disabled = install.disabled;
   account.disabled = busy || installing || loggingIn;
-  account.textContent = loggingIn ? '等待授权…' : '华为账号';
-  install.textContent = installing ? '正在处理…' : '签名并安装';
+  account.textContent = loggingIn ? '等待授权…' : '华为账号签名授权';
+  install.textContent = installing ? '正在处理…' : '签名并安装投屏所需应用';
   refresh.disabled = busy || scanning || installing;
   connection.disabled = session?.stopping || (!busy && (scanning || installing || loggingIn || !device.value));
   connection.textContent = busy ? '断开' : '连接';
@@ -87,6 +88,7 @@ function clear(current, text) {
   placeholder.hidden = false;
   status.textContent = text;
   details.textContent = '';
+  keyboardHint.hidden = true;
   buttons();
 }
 
@@ -141,6 +143,7 @@ function draw(current, frame) {
       canvas.hidden = false;
       placeholder.hidden = true;
       status.textContent = connectedStatus(current);
+      updateKeyboardFocus();
       buttons();
     }
     details.textContent = 'H.264 · ' + canvas.width + ' × ' + canvas.height;
@@ -264,6 +267,7 @@ function pointerDistance(start, end) {
 
 canvas.addEventListener('pointerdown', event => {
   if (pointer || !session?.firstFrame || session.stopping || session.inputPending || event.button !== 0) return;
+  canvas.focus({ preventScroll: true });
   canvas.setPointerCapture(event.pointerId);
   const last = point(event);
   pointer = { id: event.pointerId, start: last, last, live: !!session.touchReady, moved: false };
@@ -287,6 +291,32 @@ canvas.addEventListener('pointermove', event => {
 for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
   canvas.addEventListener(type, releaseTouch);
 }
+function updateKeyboardFocus() {
+  const current = session;
+  if (!current?.firstFrame || current.stopping) return;
+  const focused = document.activeElement === canvas && document.hasFocus();
+  tablet.keyboardFocus(current.id, focused);
+  keyboardHint.hidden = false;
+  keyboardHint.textContent = focused ? '键盘控制中 · Ctrl + Esc 退出' : '点击画面使用键盘';
+}
+function forwardKeyboard(event) {
+  if (!session?.firstFrame || session.stopping || !document.hasFocus()) return;
+  event.preventDefault();
+  tablet.keyboardInput(session.id, {
+    type: event.type, code: event.code, control: event.ctrlKey, repeat: event.repeat,
+  });
+}
+canvas.addEventListener('keydown', forwardKeyboard);
+canvas.addEventListener('keyup', forwardKeyboard);
+canvas.addEventListener('focus', updateKeyboardFocus);
+canvas.addEventListener('blur', updateKeyboardFocus);
+window.addEventListener('focus', updateKeyboardFocus);
+window.addEventListener('blur', updateKeyboardFocus);
+tablet.keyboardReleaseFocus(() => connection.focus());
+tablet.keyboardError(({ attempt, message: detail }) => {
+  if (session?.id === attempt && !session.stopping) status.textContent = '键盘控制失败 · ' + detail;
+});
+
 window.addEventListener('blur', releaseTouch);
 for (const key of keys) key.addEventListener('click', () => void control({ kind: 'key', key: key.dataset.key }));
 account.addEventListener('click', async () => {
@@ -315,7 +345,7 @@ async function installApp(useSignedFile) {
   status.textContent = '正在准备投屏采集应用的安装…';
   try {
     const installed = await (useSignedFile ? tablet.installSigned(device.value) : tablet.install(device.value));
-    status.textContent = installed ? '安装成功，请在设备打开「鸿蒙USB投屏」并开启投屏' : previous;
+    status.textContent = installed ? '已安装并打开「鸿蒙USB投屏」，请在设备上开启投屏' : previous;
   } catch (error) {
     status.textContent = message(error);
   } finally {

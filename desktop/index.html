@@ -16,9 +16,9 @@
       <label for="device" class="visually-hidden">USB 鸿蒙设备</label>
       <select id="device" disabled><option value="">正在查找 USB 鸿蒙设备</option></select>
       <button id="refresh" type="button">刷新</button>
-      <button id="account" type="button">华为账号</button>
-      <button id="install-signed" type="button" disabled>安装已签名包</button>
-      <button id="install" type="button" disabled>签名并安装</button>
+      <button id="account" type="button">华为账号签名授权</button>
+      <button id="install-signed" type="button" disabled>安装hap包</button>
+      <button id="install" type="button" disabled>签名并安装投屏所需应用</button>
       <button id="connection" type="button" disabled>连接</button>
     </div>
   </header>
@@ -26,9 +26,9 @@
     <section id="stage" aria-label="设备画面">
       <div id="placeholder">
         <strong>等待设备画面</strong>
-        <p>用 USB 连接设备并开启调试。<br>首次使用请点击「签名并安装」，再在设备上开启投屏。</p>
+        <p>用 USB 连接设备并开启调试。<br>首次使用请点击「签名并安装投屏所需应用」，再在设备上开启投屏。</p>
       </div>
-      <canvas id="screen" aria-label="设备画面，可点击或拖动" hidden></canvas>
+      <canvas id="screen" tabindex="0" aria-label="设备画面，点击后可使用键盘，按 Control 加 Escape 退出键盘控制" hidden></canvas>
     </section>
     <nav aria-label="设备按键">
       <button type="button" data-key="back" disabled>返回</button>
@@ -42,7 +42,10 @@
   </main>
   <footer>
     <span id="status" role="status" aria-live="polite">正在查找 USB 鸿蒙设备…</span>
-    <span id="details"></span>
+    <div class="session-details">
+      <span id="keyboard-hint" hidden></span>
+      <span id="details"></span>
+    </div>
   </footer>
 </body>
 </html>
