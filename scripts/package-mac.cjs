@@ -24,6 +24,13 @@ function prepareAssets() {
     if (!/['"]?signingConfigs['"]?\s*:\s*\[\s*\]/.test(profile)) {
       throw new Error('Git 中的平板工程包含签名配置，无法作为无凭据的发布模板。');
     }
+    const pcVersion = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
+    const stringsFile = path.join(device, 'AppScope/resources/base/element/string.json');
+    const strings = JSON.parse(fs.readFileSync(stringsFile, 'utf8'));
+    const versionLabel = strings.string.find(item => item.name === 'pc_client_version');
+    if (!versionLabel) throw new Error('鸿蒙工程缺少对应 PC 端版本资源。');
+    versionLabel.value = '对应 PC 端版本 ' + pcVersion;
+    fs.writeFileSync(stringsFile, JSON.stringify(strings, null, 2) + '\n');
     fs.cpSync(device, path.join(staging, 'signing-project'), { recursive: true });
     execFileSync(path.join(device, 'build.sh'), [], {
       env: { ...process.env, DEVECO_HOME: studio }, stdio: 'inherit',

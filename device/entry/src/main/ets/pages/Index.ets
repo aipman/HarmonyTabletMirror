@@ -86,11 +86,13 @@ struct Index {
           Text($r('app.string.app_name'))
             .fontSize(31).fontWeight(FontWeight.Bold).fontColor('#142235').textAlign(TextAlign.Center)
           if (this.versionName) {
-            Text(`版本 ${this.versionName}`)
+            Text(`采集端版本 ${this.versionName}`)
               .fontSize(14).fontColor('#43576E')
           }
+          Text($r('app.string.pc_client_version'))
+            .fontSize(14).fontColor('#43576E')
         }
-        Text('通过 USB 连接 Mac。在电脑上连接后，请在设备上允许录屏。')
+        Text('通过 USB 连接计算机设备。在计算机上点击连接后，请在鸿蒙设备上允许录屏。')
           .fontSize(16).fontColor('#43576E').textAlign(TextAlign.Center)
         Button(this.active ? '停止投屏' : '开启投屏')
           .fontSize(17)
