@@ -9,13 +9,17 @@ const head = Buffer.from('_uitestkit_rpc_message_head_');
 const tail = Buffer.from('_uitestkit_rpc_message_tail_');
 const normal = '/system/bin/uitest\0start-daemon\0singleness\0';
 
-async function harness(t, initial = '', { otherForward = false, otherConnection = false } = {}) {
+async function harness(t, initial = '', {
+  otherForward = false, otherConnection = false, abstract = false, listenerDelay = 0,
+} = {}) {
   const calls = [];
   const requests = [];
   const clients = new Set();
   let proc = '';
   let startTime = '157';
   let forwarded = false;
+  let listenerChecks = 0;
+  const endpoint = abstract ? 'localabstract:uitest_socket' : 'tcp:8012';
   const server = net.createServer(socket => {
     clients.add(socket);
     socket.on('close', () => clients.delete(socket));
@@ -50,18 +54,18 @@ async function harness(t, initial = '', { otherForward = false, otherConnection 
     if (args.join(' ') === 'fport ls') {
       return [
         otherForward && 'USB123 tcp:49151 tcp:8012 [Forward]',
-        forwarded && `USB123 tcp:${port} tcp:8012 [Forward]`,
+        forwarded && `USB123 tcp:${port} ${endpoint} [Forward]`,
       ].filter(Boolean).join('\n');
     }
     const [target, id, command, arg, ...rest] = args;
     assert.deepEqual([target, id], ['-t', 'USB123']);
     if (command === 'fport') {
       if (arg === 'rm') {
-        assert.deepEqual(rest, [`tcp:${port}`, 'tcp:8012']);
+        assert.deepEqual(rest, [`tcp:${port}`, endpoint]);
         forwarded = false;
         return 'Remove forward ruler success';
       }
-      assert.deepEqual([arg, ...rest], [`tcp:${port}`, 'tcp:8012']);
+      assert.deepEqual([arg, ...rest], [`tcp:${port}`, endpoint]);
       forwarded = true;
       return 'Forwardport result:OK';
     }
@@ -69,11 +73,20 @@ async function harness(t, initial = '', { otherForward = false, otherConnection 
       if (arg === 'pidof') return [initial && '40522', proc && '597'].filter(Boolean).join(' ');
       if (arg === 'ls') return '/data/local/tmp/agent.so';
       if (arg === 'param') return '1';
-      if (arg === 'netstat') return [
-        'Proto Recv-Q Send-Q Local Address Foreign Address State',
-        'tcp 0 0 0.0.0.0:8012 0.0.0.0:* LISTEN',
-        otherConnection && 'tcp 0 0 127.0.0.1:8012 127.0.0.1:44011 ESTABLISHED',
-      ].filter(Boolean).join('\n');
+      if (arg === 'netstat') {
+        if (++listenerChecks <= listenerDelay) return '';
+        if (abstract) {
+          return [
+            'unix  2      [ ACC ]     STREAM     LISTENING     15957671 @uitest_socket',
+            otherConnection && 'unix  2      [ ]     STREAM     CONNECTED     15957711 @uitest_socket',
+          ].filter(Boolean).join('\n');
+        }
+        return [
+          'Proto Recv-Q Send-Q Local Address Foreign Address State',
+          'tcp 0 0 0.0.0.0:8012 0.0.0.0:* LISTEN',
+          otherConnection && 'tcp 0 0 127.0.0.1:8012 127.0.0.1:44011 ESTABLISHED',
+        ].filter(Boolean).join('\n');
+      }
       if (arg === 'uitest') {
         assert.deepEqual(rest, ['start-daemon', 'singleness']);
         proc = normal;
@@ -154,4 +167,22 @@ test('starts separate control beside a DevEco video-only extension and only stop
   await session.start();
   await session.stop();
   assert.deepEqual(calls.filter(args => args.includes('kill')).map(args => args.at(-1)), ['597']);
+});
+
+test('waits for the device UiTest abstract socket and forwards it instead of TCP 8012', async t => {
+  const { calls, requests, session } = await harness(t, '', { abstract: true, listenerDelay: 2 });
+  await session.start();
+  await session.stop();
+  assert.equal(requests[0].params.api, 'Driver.create');
+  assert.equal(calls.filter(args => args.includes('netstat')).length, 3);
+  assert.equal(calls.filter(args => args.includes('localabstract:uitest_socket')).length, 2);
+});
+
+test('does not borrow an abstract UiTest already connected or forwarded through TCP', async t => {
+  for (const condition of [{ otherForward: true }, { otherConnection: true }]) {
+    const { calls, requests, session } = await harness(t, normal, { ...condition, abstract: true });
+    await assert.rejects(session.start(), /占用/);
+    assert.equal(requests.length, 0);
+    assert.ok(calls.every(args => !args.includes('kill') && !args.includes('rm')));
+  }
 });
