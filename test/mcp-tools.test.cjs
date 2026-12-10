@@ -1,0 +1,153 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const { createMcpTools } = require('../desktop/mcp-tools.cjs');
+const { z } = require('zod');
+
+function fixture(overrides = {}) {
+  const calls = [];
+  const files = [];
+  const actions = new Proxy({}, {
+    get(_target, name) {
+      if (name in overrides) return overrides[name];
+      return async (...args) => {
+        calls.push([name, ...args]);
+        if (name === 'capture') {
+          return {
+            data: Buffer.from('image bytes'),
+            mime: args[0].kind === 'frame' ? 'image/jpeg' : 'video/webm',
+            width: 1024, height: 640,
+          };
+        }
+        if (name === 'listDevices') return { devices: [{ id: 'USB-12', label: 'Harmony' }], activeDeviceId: null };
+      };
+    },
+  });
+  const artifacts = {
+    url: 'http://127.0.0.1:18720/mcp',
+    uploadUrl: 'http://127.0.0.1:18720/uploads',
+    token: 'SECRET_SESSION_TOKEN',
+    async addArtifact({ name, mime, data }) {
+      files.push({ name, mime, data });
+      return { name, mime, bytes: data.length, uri: 'hmt://artifacts/test',
+        url: 'http://127.0.0.1:18720/artifacts/test' };
+    },
+    async readUpload(id) {
+      calls.push(['readUpload', id]);
+      if (id !== 'upload-42') throw new Error('上传已失效');
+      return { path: '/tmp/staged-package.hap', name: 'demo.hap' };
+    },
+  };
+  const declarations = new Map(createMcpTools(actions, artifacts).map(d => [d.name, d]));
+  const invoke = (name, input = {}, extra) => {
+    const tool = declarations.get(name);
+    assert.ok(tool, 'missing tool ' + name);
+    return tool.handler(z.object(tool.inputSchema).strict().parse(input), extra);
+  };
+  return { declarations, invoke, calls, files };
+}
+
+test('help gives the normal device workflow and skill is downloadable without embedding authorization', async () => {
+  const { invoke, files } = fixture();
+  const help = await invoke('help');
+  const overview = JSON.stringify(help);
+  assert.match(overview, /list_devices/);
+  assert.match(overview, /download_skill/);
+  assert.doesNotMatch(overview, /SECRET_SESSION_TOKEN/);
+  const downloaded = await invoke('download_skill');
+  assert.equal(files[0].name, 'SKILL.md');
+  const skill = files[0].data.toString('utf8');
+  assert.match(skill, /^---\nname: harmony-mirror-mcp\ndescription: Use when /);
+  assert.match(skill, /capture_frame/);
+  assert.match(skill, /record_video/);
+  assert.match(skill, /resources\/read/);
+  assert.match(skill, /uploadId/);
+  assert.match(skill, /Authorization/);
+  assert.doesNotMatch(skill, /SECRET_SESSION_TOKEN|\/Users\//);
+  assert.equal(downloaded.content.at(-1).type, 'resource_link');
+  assert.equal(downloaded.content.at(-1).uri, 'hmt://artifacts/test');
+});
+
+test('screenshot has compact default arguments, inline image, and a retrievable artifact', async () => {
+  const { invoke, calls } = fixture();
+  const result = await invoke('capture_frame', { grayscale: true });
+  assert.deepEqual(calls, [['capture', { kind: 'frame', quality: 'compressed', grayscale: true }, undefined]]);
+  assert.equal(result.structuredContent.width, 1024);
+  assert.equal(result.structuredContent.height, 640);
+  assert.ok(result.content.some(content => content.type === 'image' && content.mimeType === 'image/jpeg'));
+  assert.ok(result.content.some(content => content.type === 'resource_link'));
+});
+
+test('large screenshots and recordings use resources without embedding binary payloads', async () => {
+  const { invoke, calls, files } = fixture();
+  const large = fixture({
+    async capture() {
+      return { data: Buffer.alloc(1024 * 1024 + 1), mime: 'image/png', width: 2000, height: 1000 };
+    },
+  });
+  const screenshot = await large.invoke('capture_frame', { quality: 'original' });
+  assert.equal(screenshot.content.filter(content => content.type === 'image').length, 0);
+  assert.ok(screenshot.content.some(content => content.type === 'resource_link'));
+  const video = await invoke('record_video', { quality: 'original', grayscale: true, durationSeconds: 2.5 });
+  assert.deepEqual(calls, [['capture', { kind: 'video', quality: 'original', grayscale: true, durationSeconds: 2.5 }, undefined]]);
+  assert.equal(files[0].mime, 'video/webm');
+  assert.ok(files[0].name.endsWith('.webm'));
+  assert.ok(video.content.some(content => content.type === 'resource_link'));
+  assert.ok(video.content.every(content => content.type !== 'image'));
+});
+
+test('dispatches connected device, touch, and keyboard operations with exact normalized arguments', async () => {
+  const { invoke, calls } = fixture();
+  assert.deepEqual((await invoke('list_devices')).structuredContent.devices, [{ id: 'USB-12', label: 'Harmony' }]);
+  await invoke('connect', { deviceId: 'USB-12' });
+  await invoke('tap', { x: 0, y: 1 });
+  await invoke('long_press', { x: 0.25, y: 0.5 });
+  const swipe = { points: [{ x: 0.1, y: 0.8 }, { x: 0.1, y: 0.2 }], durationMs: 300 };
+  await invoke('swipe', swipe);
+  await invoke('keyboard', { keys: ['ShiftLeft', 'KeyA'] });
+  await invoke('system_key', { key: 'home' });
+  await invoke('disconnect');
+  assert.deepEqual(calls, [['listDevices'], ['connect', 'USB-12'], ['tap', { x: 0, y: 1 }, undefined],
+    ['longPress', { x: 0.25, y: 0.5, durationMs: 600 }, undefined], ['swipe', swipe, undefined], ['keyboard', { keys: ['ShiftLeft', 'KeyA'], repeat: 1 }, undefined], ['systemKey', 'home'], ['disconnect']]);
+});
+
+test('accepts authorized upload handles and keeps local paths out of tool replies', async () => {
+  const { invoke, calls } = fixture();
+  const result = await invoke('install_hap', { deviceId: 'USB-12', uploadId: 'upload-42' });
+  assert.deepEqual(calls, [['readUpload', 'upload-42'], ['installHap', 'USB-12', '/tmp/staged-package.hap']]);
+  assert.match(JSON.stringify(result), /demo\.hap/);
+  assert.doesNotMatch(JSON.stringify(result), /\/tmp\/staged-package/);
+  const expired = await invoke('install_hap', { deviceId: 'USB-12', uploadId: 'expired' });
+  assert.equal(expired.isError, true);
+  assert.match(expired.content[0].text, /上传已失效/);
+  await invoke('sign_install_capture', { deviceId: 'USB-12' });
+  await invoke('authorize_huawei');
+  assert.deepEqual(calls.slice(-2), [['signInstallCapture', 'USB-12'], ['authorizeHuawei']]);
+});
+
+test('rejects bad coordinates, unsupported keys, long captures, and arbitrary file paths', () => {
+  const { invoke, calls } = fixture();
+  assert.throws(() => invoke('tap', { x: 1.1, y: 0 }));
+  assert.throws(() => invoke('swipe', { points: [{ x: 0, y: 0 }], durationMs: 30 }));
+  assert.throws(() => invoke('long_press', { x: 0.25, y: 0.5, durationMs: 349 }));
+  assert.throws(() => invoke('record_video', { durationSeconds: 61 }));
+  assert.throws(() => invoke('keyboard', { keys: ['Unsupported'] }));
+  assert.throws(() => invoke('connect', { deviceId: 'USB-12; shell' }));
+  assert.throws(() => invoke('install_hap', { deviceId: 'USB-12', uploadId: '/tmp/demo.hap' }));
+  assert.equal(calls.length, 0);
+});
+
+
+test('passes the MCP request cancellation signal to capture and simulated input', async () => {
+  const { invoke, calls } = fixture();
+  const { signal } = new AbortController();
+  const extra = { signal };
+  await invoke('record_video', { durationSeconds: 1 }, extra);
+  await invoke('tap', { x: 0, y: 1 }, extra);
+  await invoke('long_press', { x: 0, y: 1 }, extra);
+  await invoke('swipe', { points: [{ x: 0, y: 1 }, { x: 1, y: 0 }] }, extra);
+  await invoke('keyboard', { keys: ['KeyA'] }, extra);
+  assert.deepEqual(calls.map(([method, _input, forwarded]) => [method, forwarded === signal]),
+    [['capture', true], ['tap', true], ['longPress', true], ['swipe', true], ['keyboard', true]]);
+});

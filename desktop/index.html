@@ -8,6 +8,8 @@
   <link rel="stylesheet" href="style.css">
   <script defer src="avc.js"></script>
   <script defer src="renderer.js"></script>
+  <script defer src="capture-renderer.js"></script>
+  <script defer src="mcp-panel.js"></script>
 </head>
 <body>
   <header>
@@ -45,6 +47,17 @@
     <div class="session-details">
       <span id="keyboard-hint" hidden></span>
       <span id="details"></span>
+      <div class="mcp-panel">
+        <label class="mcp-toggle"><input type="checkbox" id="mcp-enabled">启用 MCP 服务</label>
+        <div id="mcp-options" hidden>
+          <label for="mcp-network">网卡</label>
+          <select id="mcp-network"></select>
+          <label for="mcp-port">端口</label>
+          <input id="mcp-port" type="number" min="1" max="65535" step="1" value="38765">
+          <button type="button" id="mcp-copy" disabled>一键复制提示词接入 Agent</button>
+        </div>
+        <span id="mcp-status" role="status" aria-live="polite"></span>
+      </div>
     </div>
   </footer>
 </body>

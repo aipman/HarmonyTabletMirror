@@ -113,3 +113,10 @@ test('reports device lock after installation without surfacing misleading develo
     return error.code === 'CAPTURE_LAUNCH_FAILED';
   });
 });
+
+test('the staged HAP installer accepts another application while retaining the selected USB target', async () => {
+  const { installHap } = require('../desktop/install.cjs');
+  const dependencies = fixture({ bundle: 'com.example.anotherapp' });
+  await installHap('hdc', 'USB-1', hap, dependencies);
+  assert.deepEqual(dependencies.commands.at(-1), ['hdc', '-t', 'USB-1', 'install', '-r', hap]);
+});

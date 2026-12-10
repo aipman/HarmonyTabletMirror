@@ -8,6 +8,13 @@ function observe(name, listener) {
 
 contextBridge.exposeInMainWorld('tablet', {
   version: () => ipcRenderer.invoke('version'),
+  mcpConfig: () => ipcRenderer.invoke('mcp-config'),
+  mcpChange: config => ipcRenderer.invoke('mcp-change', config),
+  mcpCopy: () => ipcRenderer.invoke('mcp-copy'),
+  mcpSession: listener => observe('mcp-session', listener),
+  captureRequest: listener => observe('capture-request', listener),
+  captureCancel: listener => observe('capture-cancel', listener),
+  captureResult: (id, result) => ipcRenderer.send('capture-result', id, result),
   devices: () => ipcRenderer.invoke('devices'),
   loginHuawei: () => ipcRenderer.invoke('huawei-login'),
   install: id => ipcRenderer.invoke('install', id),

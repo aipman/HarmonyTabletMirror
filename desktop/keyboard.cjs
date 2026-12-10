@@ -73,10 +73,7 @@ class DeviceKeyboard {
     this.#queue = this.#queue.then(async () => {
       try {
         if (generation !== this.#generation) return;
-        // uinput pairs downs and ups within a single command invocation.
-        const down = chord.flatMap(value => ['-d', String(value)]);
-        const up = chord.toReversed().flatMap(value => ['-u', String(value)]);
-        await this.#command('-K', ...down, ...up);
+        await this.#sendChord(chord);
       } catch (error) {
         this.onError(error);
       } finally {
@@ -98,6 +95,21 @@ class DeviceKeyboard {
 
   flush() {
     return this.#queue;
+  }
+
+  chord(codes) {
+    const chord = codes.map(keyCodeFor);
+    if (!chord.length || chord.includes(null) || new Set(chord).size !== chord.length) {
+      throw new Error('请使用有效且互不重复的物理按键代码');
+    }
+    return this.#sendChord(chord);
+  }
+
+  #sendChord(chord) {
+    // uinput pairs downs and ups within a single command invocation.
+    const down = chord.flatMap(value => ['-d', String(value)]);
+    const up = chord.toReversed().flatMap(value => ['-u', String(value)]);
+    return this.#command('-K', ...down, ...up);
   }
 
   async #command(...args) {

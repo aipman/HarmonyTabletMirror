@@ -8,9 +8,11 @@ const { listUsbDevices } = require('./transport.cjs');
 const exec = promisify(execFile);
 const captureBundle = 'com.harmonytabletmirror.capture';
 
-async function installCapture(hdc, id, file, { run = exec, list = listUsbDevices } = {}) {
+async function installHap(hdc, id, file, {
+  run = exec, list = listUsbDevices, captureOnly = false,
+} = {}) {
   if (!path.isAbsolute(file) || path.extname(file).toLowerCase() !== '.hap') {
-    throw new Error('请选择投屏采集应用的 HAP 安装包');
+    throw new Error('请选择有效的 HAP 安装包');
   }
   if (/(?:^|[-_.])unsigned(?:[-_.]|$)/i.test(path.basename(file))) {
     throw new Error('该 HAP 尚未签名。请在 DevEco Studio 配置调试签名，并重新构建');
@@ -24,7 +26,10 @@ async function installCapture(hdc, id, file, { run = exec, list = listUsbDevices
   } catch (error) {
     throw new Error('无法读取 HAP 模块信息，请选择有效的投屏采集应用安装包', { cause: error });
   }
-  if (descriptor?.app?.bundleName !== captureBundle || descriptor.module?.name !== 'entry') {
+  if (typeof descriptor?.app?.bundleName !== 'string' || !descriptor.module?.name) {
+    throw new Error('HAP 缺少应用包名或模块信息');
+  }
+  if (captureOnly && (descriptor.app.bundleName !== captureBundle || descriptor.module.name !== 'entry')) {
     throw new Error('请选择本工具箱对应的投屏采集应用 HAP');
   }
   if (!(await list(hdc)).some(device => device.id === id)) {
@@ -61,6 +66,10 @@ async function installCapture(hdc, id, file, { run = exec, list = listUsbDevices
   throw new Error(detail ? prefix + ' · ' + detail : prefix);
 }
 
+function installCapture(hdc, id, file, options = {}) {
+  return installHap(hdc, id, file, { ...options, captureOnly: true });
+}
+
 async function installAndLaunchCapture(hdc, id, file, {
   run = exec, list = listUsbDevices, onProgress = () => {},
 } = {}) {
@@ -92,4 +101,4 @@ async function installAndLaunchCapture(hdc, id, file, {
   }
 }
 
-module.exports = { installCapture, installAndLaunchCapture, captureBundle };
+module.exports = { installCapture, installHap, installAndLaunchCapture, captureBundle };

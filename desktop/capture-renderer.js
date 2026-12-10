@@ -1,0 +1,134 @@
+'use strict';
+
+(() => {
+  const source = document.querySelector('#screen');
+  const active = new Map();
+  const maxVideoBytes = 64 * 1024 * 1024;
+
+  function isAvailable() {
+    return !source.hidden && source.width > 0 && source.height > 0;
+  }
+
+  function surfaceFor({ kind, quality, grayscale }) {
+    if (!isAvailable()) throw new Error('请先连接设备并等待投屏画面');
+    const surface = document.createElement('canvas');
+    const limit = kind === 'video' ? 960 : 1024;
+    const scale = quality === 'compressed' ? Math.min(1, limit / Math.max(source.width, source.height)) : 1;
+    surface.width = Math.max(1, Math.round(source.width * scale));
+    surface.height = Math.max(1, Math.round(source.height * scale));
+    const context = surface.getContext('2d', { alpha: false });
+    if (!context) throw new Error('无法初始化画面采集');
+    if (grayscale) context.filter = 'grayscale(1)';
+    return { surface, draw: () => context.drawImage(source, 0, 0, surface.width, surface.height) };
+  }
+
+  async function captureFrame(surface, request) {
+    const mime = request.quality === 'compressed' ? 'image/jpeg' : 'image/png';
+    const blob = await new Promise(resolve => surface.toBlob(resolve, mime, 0.72));
+    if (!blob) throw new Error('截图编码失败');
+    return blob;
+  }
+
+  function captureVideo({ surface, draw }, request, signal) {
+    const supported = ['video/webm;codecs=vp8', 'video/webm;codecs=vp9', 'video/webm']
+      .find(type => MediaRecorder.isTypeSupported(type));
+    if (!supported) throw new Error('当前系统无法录制 WebM 视频');
+    const sourceWidth = source.width;
+    const sourceHeight = source.height;
+    const low = request.quality === 'compressed';
+    const fps = low ? 15 : 30;
+    const stream = surface.captureStream(fps);
+    let recorder;
+    try {
+      recorder = new MediaRecorder(stream, {
+        mimeType: supported,
+        videoBitsPerSecond: low ? 1_200_000 : 6_000_000,
+      });
+    } catch (error) {
+      for (const track of stream.getTracks()) track.stop();
+      throw error;
+    }
+
+    return new Promise((resolve, reject) => {
+      const chunks = [];
+      let bytes = 0;
+      let finished = false;
+      let interval;
+      let timeout;
+      const complete = (error, blob) => {
+        if (finished) return;
+        finished = true;
+        clearInterval(interval);
+        clearTimeout(timeout);
+        signal.removeEventListener('abort', onAbort);
+        for (const track of stream.getTracks()) track.stop();
+        if (error) reject(error);
+        else resolve(blob);
+      };
+      const abort = error => {
+        if (recorder.state !== 'inactive') {
+          try { recorder.stop(); } catch { /* Track cleanup also stops recording. */ }
+        }
+        complete(error);
+      };
+      const onAbort = () => abort(new Error('采集请求已取消'));
+
+      recorder.addEventListener('dataavailable', event => {
+        if (finished || !event.data.size) return;
+        bytes += event.data.size;
+        if (bytes > maxVideoBytes) {
+          abort(new Error('录像过大，请缩短时长或使用压缩画质'));
+          return;
+        }
+        chunks.push(event.data);
+      });
+      recorder.addEventListener('error', () => abort(new Error('录像编码失败')));
+      recorder.addEventListener('stop', () => {
+        if (!bytes) complete(new Error('没有录制到投屏画面'));
+        else complete(null, new Blob(chunks, { type: 'video/webm' }));
+      });
+      signal.addEventListener('abort', onAbort, { once: true });
+
+      try {
+        recorder.start(500);
+        draw();
+        interval = setInterval(() => {
+          if (!isAvailable() || source.width !== sourceWidth || source.height !== sourceHeight) {
+            abort(new Error('投屏连接或画面尺寸在录像期间发生变化'));
+          } else {
+            draw();
+          }
+        }, 1000 / fps);
+        timeout = setTimeout(() => {
+          clearInterval(interval);
+          if (recorder.state === 'recording') recorder.stop();
+        }, request.durationSeconds * 1000);
+      } catch (error) {
+        abort(error);
+      }
+    });
+  }
+
+  tablet.captureRequest(async ({ id, request }) => {
+    const controller = new AbortController();
+    active.set(id, controller);
+    try {
+      const drawing = surfaceFor(request);
+      const { surface, draw } = drawing;
+      draw();
+      const blob = request.kind === 'video'
+        ? await captureVideo(drawing, request, controller.signal)
+        : await captureFrame(surface, request);
+      const data = new Uint8Array(await blob.arrayBuffer());
+      if (!controller.signal.aborted) {
+        tablet.captureResult(id, { data, mime: blob.type, width: surface.width, height: surface.height });
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) tablet.captureResult(id, { error: error.message });
+    } finally {
+      active.delete(id);
+    }
+  });
+
+  tablet.captureCancel(id => active.get(id)?.abort());
+})();

@@ -124,6 +124,17 @@ async function start() {
   }
 }
 
+tablet.mcpSession(({ deviceId, attempt }) => {
+  if (session) return;
+  if (![...device.options].some(option => option.value === deviceId)) {
+    device.add(new Option(deviceId, deviceId));
+  }
+  device.value = deviceId;
+  session = { id: attempt, screen: null, decoder: null, sps: null, pps: null, firstFrame: false };
+  status.textContent = '正在通过 MCP 连接。请在设备上允许屏幕共享…';
+  buttons();
+});
+
 function connectedStatus(current) {
   if (current.touchError) return '兼容点击 · 实时触控未就绪 · ' + current.touchError;
   return current.touchReady ? '投屏中 · USB · 实时触控' : '投屏中 · 正在连接实时触控…';

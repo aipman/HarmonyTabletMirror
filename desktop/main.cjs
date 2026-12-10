@@ -1,11 +1,13 @@
 'use strict';
 
-const { app, BrowserWindow, dialog, ipcMain, screen: desktopScreen } = require('electron');
+const { app, BrowserWindow, clipboard, dialog, ipcMain, screen: desktopScreen } = require('electron');
 const { existsSync } = require('node:fs');
 const path = require('node:path');
+const { networkInterfaces } = require('node:os');
+const { setTimeout: delay } = require('node:timers/promises');
 const { listUsbDevices, UsbVideoSession } = require('./transport.cjs');
 const { loginHuawei, signAndInstall } = require('./sign-install.cjs');
-const { installAndLaunchCapture } = require('./install.cjs');
+const { installAndLaunchCapture, installHap } = require('./install.cjs');
 const { TouchInput } = require('./touch-input.cjs');
 const { LiveTouchSession } = require('./live-touch.cjs');
 const { minimumWindow, mirrorBounds } = require('./window-fit.cjs');
@@ -21,6 +23,11 @@ let installation;
 let accountLogin;
 let browserAuth;
 let quitting = false;
+let mcp;
+let mcpChange;
+let mcpPreference = { host: '127.0.0.1', port: 38765 };
+let remoteAttempt = 0;
+const handlers = new Map();
 
 // Reuse the previous app's signing and account state after changing its display name.
 if (!app.commandLine.hasSwitch('user-data-dir')) {
@@ -39,6 +46,7 @@ function isTrusted(request) {
 }
 
 function handle(name, handler) {
+  handlers.set(name, handler);
   ipcMain.handle(name, (request, ...args) => {
     if (!isTrusted(request)) {
       throw new Error('无效的客户端请求');
@@ -240,7 +248,7 @@ ipcMain.on('keyboard-focus', (request, attempt, focused) => {
 ipcMain.on('keyboard-input', (request, attempt, input) => {
   const current = active;
   if (!isTrusted(request) || current?.attempt !== attempt || !current.keyboardFocused ||
-      current.closing || !window.isFocused()) return;
+      current.agentInput || current.closing || !window.isFocused()) return;
   if (input?.type !== 'keydown' && input?.type !== 'keyup') return;
   if (input.type === 'keydown' && input.control === true && input.code === 'Escape') {
     void stopKeyboard(current).catch(error => console.error(error.message));
@@ -254,7 +262,7 @@ ipcMain.on('keyboard-input', (request, attempt, input) => {
 
 ipcMain.on('touch', (request, attempt, phase, x, y) => {
   const current = active;
-  if (!isTrusted(request) || current?.attempt !== attempt || current.closing || !current.touch) return;
+  if (!isTrusted(request) || current?.attempt !== attempt || current.agentInput || current.closing || !current.touch) return;
   if (![x, y].every(value => Number.isFinite(value) && value >= 0 && value <= 1)) return;
   const { physicalWidth, physicalHeight } = current.screen;
   current.touch.push(phase, Math.round(x * (physicalWidth - 1)), Math.round(y * (physicalHeight - 1)));
@@ -277,7 +285,7 @@ handle('disconnect', disconnect);
 
 handle('control', async (attempt, action) => {
   const current = active;
-  if (!current?.screen || current.closing || current.attempt !== attempt || current.controlling) return;
+  if (!current?.screen || current.closing || current.attempt !== attempt || current.controlling || current.agentInput) return;
   current.controlling = true;
   try {
     await Promise.all([current.touch?.flush(), current.keyboard.flush()]);
@@ -287,6 +295,209 @@ handle('control', async (attempt, action) => {
   } finally {
     current.controlling = false;
   }
+});
+
+function networkOptions() {
+  const output = [{ address: '127.0.0.1', label: '本机回环 · 127.0.0.1' }];
+  const seen = new Set([output[0].address]);
+  for (const [name, addresses] of Object.entries(networkInterfaces())) {
+    for (const item of addresses || []) {
+      if (item.internal || item.family !== 'IPv4' || seen.has(item.address)) continue;
+      output.push({ address: item.address, label: `${name} · ${item.address}` });
+      seen.add(item.address);
+    }
+  }
+  return output;
+}
+
+function mcpConfig() {
+  return {
+    networks: networkOptions(),
+    enabled: !!mcp,
+    host: mcp?.server.host || mcpPreference.host,
+    port: mcp?.server.port || mcpPreference.port,
+  };
+}
+
+function activeInput() {
+  if (!active?.screen || active.closing) throw new Error('请先连接 USB 投屏并在设备上允许录屏');
+  if (active.agentInput || active.controlling || active.touch?.pressed) {
+    throw new Error('设备正在处理其他输入，请稍后重试');
+  }
+  return active;
+}
+
+async function runAgentInput(operation) {
+  const current = activeInput();
+  current.agentInput = true;
+  try {
+    await Promise.all([current.touch?.flush(), current.keyboard.flush()]);
+    if (active !== current || current.closing) throw new Error('投屏连接已断开');
+    return await operation(current);
+  } finally {
+    current.agentInput = false;
+  }
+}
+
+function remotePoint(screen, point) {
+  return [
+    Math.round(point.x * (screen.physicalWidth - 1)),
+    Math.round(point.y * (screen.physicalHeight - 1)),
+  ];
+}
+
+async function remoteGesture(current, points, durationMs, signal) {
+  if (signal.aborted) throw new Error('触控操作已取消');
+  if (!current.touch || current.touchStop) {
+    if (points.length > 2) throw new Error('多点轨迹需要实时触控。请检查设备上的 UiTest 组件并重连');
+    const [start, end] = points;
+    const action = end
+      ? { kind: 'swipe', x: start.x, y: start.y, endX: end.x, endY: end.y, duration: durationMs }
+      : { kind: durationMs ? 'longPress' : 'tap', x: start.x, y: start.y };
+    await sendControl(hdc, current.id, action, current.screen.physicalWidth, current.screen.physicalHeight);
+    return;
+  }
+  let last = remotePoint(current.screen, points[0]);
+  try {
+    await current.live.send('down', ...last);
+    if (points.length === 1) {
+      if (durationMs) await delay(durationMs, undefined, { signal });
+      return;
+    }
+    const start = performance.now();
+    const segmentMs = durationMs / (points.length - 1);
+    const steps = Math.max(1, Math.ceil(segmentMs / 32));
+    for (let index = 1; index < points.length; index++) {
+      const from = points[index - 1];
+      const to = points[index];
+      for (let step = 1; step <= steps; step++) {
+        const fraction = step / steps;
+        const scheduled = start + segmentMs * (index - 1 + fraction);
+        await delay(Math.max(0, scheduled - performance.now()), undefined, { signal });
+        if (active !== current || current.closing) throw new Error('投屏连接已断开');
+        last = remotePoint(current.screen, {
+          x: from.x + (to.x - from.x) * fraction,
+          y: from.y + (to.y - from.y) * fraction,
+        });
+        await current.live.send('move', ...last);
+      }
+    }
+  } finally {
+    await current.live.send('up', ...last).catch(error => {
+      if (!current.closing) throw error;
+    });
+  }
+}
+
+function mcpActions(serviceSignal) {
+  const signalFor = request => request ? AbortSignal.any([serviceSignal, request]) : serviceSignal;
+  return {
+    listDevices: async () => ({ devices: await listUsbDevices(hdc), activeDeviceId: active?.id ?? null }),
+    async connect(deviceId) {
+      if (active?.id === deviceId && !active.closing) return { deviceId, connected: true };
+      if (active) throw new Error('已有投屏会话，请先断开');
+      const attempt = --remoteAttempt;
+      event('mcp-session', { deviceId, attempt });
+      try {
+        await handlers.get('connect')(deviceId, attempt);
+        if (active?.attempt !== attempt || active.closing) throw new Error('投屏连接已结束');
+        return { deviceId, connected: true, screen: active.screen };
+      } catch (error) {
+        event('ended', { attempt, message: error.message });
+        throw error;
+      }
+    },
+    async disconnect() {
+      const attempt = active?.attempt;
+      try {
+        await disconnect(attempt);
+      } finally {
+        if (attempt !== undefined) event('ended', { attempt, message: '已断开' });
+      }
+      return { disconnected: true };
+    },
+    async capture(request, requestSignal) {
+      if (!active?.screen || active.closing || !window || window.isDestroyed()) throw new Error('请先连接投屏');
+      return require('./capture.cjs').requestCapture(window.webContents, request, { signal: signalFor(requestSignal) });
+    },
+    tap: (point, requestSignal) => runAgentInput(current => remoteGesture(current, [point], 0, signalFor(requestSignal))),
+    longPress: ({ x, y, durationMs }, requestSignal) => runAgentInput(current =>
+      remoteGesture(current, [{ x, y }], durationMs, signalFor(requestSignal))),
+    swipe: ({ points, durationMs }, requestSignal) => runAgentInput(current =>
+      remoteGesture(current, points, durationMs, signalFor(requestSignal))),
+    keyboard: ({ keys, repeat }, requestSignal) => runAgentInput(async current => {
+      const signal = signalFor(requestSignal);
+      for (let index = 0; index < repeat; index++) {
+        if (active !== current || current.closing || signal.aborted) throw new Error('键盘操作已取消');
+        await current.keyboard.chord(keys);
+      }
+    }),
+    systemKey: key => runAgentInput(current => sendControl(
+      hdc, current.id, { kind: 'key', key }, current.screen.physicalWidth, current.screen.physicalHeight,
+    )),
+    async installHap(deviceId, file) {
+      if (installation || accountLogin) throw new Error('请等待当前安装或账号操作完成');
+      installation = installHap(hdc, deviceId, file);
+      try {
+        await installation;
+        return { deviceId, installed: true };
+      } finally {
+        installation = null;
+      }
+    },
+    signInstallCapture: deviceId => handlers.get('install')(deviceId),
+    authorizeHuawei: () => handlers.get('huawei-login')(),
+  };
+}
+
+async function configureMcp({ enabled, host, port }) {
+  if (enabled && (!networkOptions().some(item => item.address === host) ||
+      !Number.isInteger(port) || port < 1 || port > 65535)) {
+    throw new Error('请选择本机网卡，并输入 1–65535 的端口');
+  }
+  if (mcp && enabled && mcp.server.host === host && mcp.server.port === port) return mcpConfig();
+  const previous = mcp;
+  if (enabled) {
+    const controller = new AbortController();
+    const { startMcpServer } = require('./mcp-server.cjs');
+    const { createMcpTools } = require('./mcp-tools.cjs');
+    const server = await startMcpServer({
+      host, port, tools: artifacts => createMcpTools(mcpActions(controller.signal), artifacts),
+    });
+    mcp = { server, controller };
+    mcpPreference = { host, port };
+  } else {
+    mcp = null;
+  }
+  if (previous) {
+    previous.controller.abort();
+    await previous.server.close();
+  }
+  return mcpConfig();
+}
+
+handle('mcp-config', mcpConfig);
+handle('mcp-change', async config => {
+  if (mcpChange) throw new Error('正在调整 MCP 服务');
+  mcpChange = configureMcp(config);
+  try {
+    return await mcpChange;
+  } finally {
+    mcpChange = null;
+  }
+});
+handle('mcp-copy', () => {
+  if (!mcp) throw new Error('请先启用 MCP 服务');
+  const { url, token } = mcp.server;
+  const settings = JSON.stringify({
+    mcpServers: { harmony_device: { type: 'http', url, headers: { Authorization: 'Bearer ' + token } } },
+  }, null, 2);
+  clipboard.writeText([
+    '请把下面的 Streamable HTTP MCP 服务接入当前 Agent 客户端。若配置格式不同，请保留同一个 URL 和 Authorization 请求头。',
+    settings,
+    '连接后先调用 help 查看用法，再调用 download_skill 下载 SKILL.md 并读取。只操作我明确选定的 USB 鸿蒙设备。',
+    '接入配置中的 Bearer 令牌允许控制设备和读取画面，请仅在这个 Agent 客户端使用。',
+  ].join('\n\n'));
 });
 
 app.whenReady().then(() => {
@@ -302,6 +513,7 @@ app.whenReady().then(() => {
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
+      backgroundThrottling: false,
     },
   });
   window.on('page-title-updated', event => event.preventDefault());
@@ -322,11 +534,15 @@ app.whenReady().then(() => {
 });
 
 app.on('before-quit', event => {
-  if (quitting || (!active && !installation && !accountLogin)) return;
+  if (quitting || (!active && !installation && !accountLogin && !mcp && !mcpChange)) return;
   event.preventDefault();
   quitting = true;
   browserAuth?.abort();
-  Promise.allSettled([disconnect(), installation, accountLogin]).then(results => {
+  const closeMcp = async () => {
+    await mcpChange?.catch(() => {});
+    await configureMcp({ enabled: false });
+  };
+  Promise.allSettled([disconnect(), installation, accountLogin, closeMcp()]).then(results => {
     for (const result of results) {
       if (result.status === 'rejected') console.error(result.reason.message);
     }

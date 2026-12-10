@@ -55,3 +55,17 @@ footer #details { flex: none; font-variant-numeric: tabular-nums; }
   main { padding: 10px 12px 0; gap: 8px; }
   button, select { padding-inline: 8px; }
 }
+
+footer { flex-wrap: wrap; }
+footer .session-details { margin-left: auto; }
+.mcp-panel, #mcp-options, .mcp-toggle {
+  display: flex; align-items: center; gap: 5px; flex-wrap: wrap; justify-content: flex-end;
+}
+.mcp-toggle { white-space: nowrap; }
+#mcp-network, #mcp-port, #mcp-copy { font: inherit; min-height: 27px; padding: 3px 7px; }
+#mcp-network { min-width: 0; max-width: 200px; }
+#mcp-port {
+  width: 6em; border-radius: 6px; color: inherit; background: #232a30; border: 1px solid #36404a;
+}
+#mcp-status { overflow-wrap: anywhere; }
+#mcp-status:empty { display: none; }

@@ -11,6 +11,8 @@ class TouchInput {
     this.onError = onError;
   }
 
+  get pressed() { return this.#position !== null; }
+
   push(phase, x, y) {
     if (this.#failed || !['down', 'move', 'up'].includes(phase)) return;
     if (phase === 'down') {

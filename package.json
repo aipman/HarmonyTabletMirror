@@ -1,7 +1,7 @@
 {
   "name": "harmony-tablet-mirror",
   "productName": "鸿蒙高性能投屏",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "private": true,
   "description": "通过 USB 投屏和控制鸿蒙平板",
   "main": "desktop/main.cjs",
@@ -14,5 +14,9 @@
   "devDependencies": {
     "@electron/packager": "20.3.1",
     "electron": "45.7.0"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "zod": "4.6.7"
   }
 }
