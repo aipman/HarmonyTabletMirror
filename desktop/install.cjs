@@ -80,9 +80,13 @@ async function installAndLaunchCapture(hdc, id, file, {
       throw new Error(output || 'HDC 未确认应用已打开');
     }
   } catch (cause) {
-    const detail = (cause.stderr?.trim() || cause.stdout?.trim() || cause.message || '').slice(-400);
-    const message = '应用已安装，但未能自动打开，请在设备上手动打开「鸿蒙USB投屏」';
-    const error = new Error(detail ? message + ' · ' + detail : message, { cause });
+    const response = cause.stderr?.trim() || cause.stdout?.trim() || cause.message || '';
+    const locked = /\b10106102\b|screen is locked/i.test(response);
+    const message = locked
+      ? '应用已安装。请解锁设备，然后打开「鸿蒙USB投屏」'
+      : '应用已安装，但未能自动打开，请在设备上手动打开「鸿蒙USB投屏」';
+    const detail = response.slice(-400);
+    const error = new Error(!locked && detail ? message + ' · ' + detail : message, { cause });
     error.code = 'CAPTURE_LAUNCH_FAILED';
     throw error;
   }

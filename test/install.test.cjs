@@ -102,3 +102,14 @@ test('keeps the completed installation when the USB device disconnects before la
   });
   assert.equal(dependencies.commands.length, 2);
 });
+
+test('reports device lock after installation without surfacing misleading developer-mode advice', async () => {
+  const dependencies = fixture({
+    launch: 'error: failed to start ability. Error Code:10106102 The device screen is locked. Try turning off developer mode.',
+  });
+  await assert.rejects(installAndLaunchCapture('hdc', 'USB-1', hap, dependencies), error => {
+    assert.match(error.message, /已安装.*请解锁设备/);
+    assert.doesNotMatch(error.message, /turning off developer mode/);
+    return error.code === 'CAPTURE_LAUNCH_FAILED';
+  });
+});
