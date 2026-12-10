@@ -1,13 +1,10 @@
 'use strict';
 
-const { execFile } = require('node:child_process');
 const { createHash, randomUUID } = require('node:crypto');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { promisify } = require('node:util');
-
-const exec = promisify(execFile);
+const { readZipEntry } = require('./host-tools.cjs');
 const agent = '/data/local/tmp/agent.so';
 const missing = /no such file or directory/i;
 
@@ -73,7 +70,7 @@ async function loadOfficialAgent(studio, spec) {
     });
     for (const name of entries.filter(name => /^hosScrcpy-.*\.jar$/i.test(name)).sort()) {
       const archive = path.join(directory, name);
-      const { stdout } = await exec('/usr/bin/unzip', ['-p', archive, spec.name], {
+      const { stdout } = await readZipEntry(archive, spec.name, {
         encoding: 'buffer', timeout: 5000, maxBuffer: 4 * 1024 * 1024,
       }).catch(() => ({}));
       if (stdout && digest(stdout) === spec.digest) return stdout;

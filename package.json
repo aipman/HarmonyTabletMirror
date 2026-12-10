@@ -1,15 +1,16 @@
 {
   "name": "harmony-tablet-mirror",
   "productName": "鸿蒙高性能投屏",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "private": true,
-  "description": "通过 USB 投屏和控制鸿蒙平板",
+  "description": "通过 USB 投屏和控制鸿蒙设备",
   "main": "desktop/main.cjs",
   "scripts": {
     "start": "electron .",
     "test": "node --test test/*.test.cjs",
-    "prepare:signing": "node scripts/package-mac.cjs --assets-only",
-    "package:mac": "node scripts/package-mac.cjs"
+    "prepare:signing": "node scripts/package-desktop.cjs --assets-only",
+    "package:mac": "node scripts/package-desktop.cjs",
+    "package:win": "node scripts/package-desktop.cjs --win-x64"
   },
   "devDependencies": {
     "@electron/packager": "20.3.1",

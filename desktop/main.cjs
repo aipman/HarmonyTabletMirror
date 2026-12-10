@@ -13,10 +13,9 @@ const { LiveTouchSession } = require('./live-touch.cjs');
 const { minimumWindow, mirrorBounds } = require('./window-fit.cjs');
 const { sendControl } = require('./control.cjs');
 const { DeviceKeyboard, keyCodeFor } = require('./keyboard.cjs');
+const { devEcoPaths } = require('./host-tools.cjs');
 
-const studio = process.env.DEVECO_HOME || '/Applications/DevEco-Studio.app/Contents';
-const devEcoHdc = path.join(studio, 'sdk/default/openharmony/toolchains/hdc');
-const hdc = process.env.HDC_PATH || (existsSync(devEcoHdc) ? devEcoHdc : 'hdc');
+const { studio, devEcoHdc, hdc } = devEcoPaths();
 let window;
 let active;
 let installation;
@@ -534,6 +533,7 @@ app.whenReady().then(() => {
       backgroundThrottling: false,
     },
   });
+  if (process.platform === 'win32') window.removeMenu();
   window.on('page-title-updated', event => event.preventDefault());
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', event => event.preventDefault());

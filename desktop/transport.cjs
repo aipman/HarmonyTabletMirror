@@ -13,7 +13,7 @@ const HANDSHAKE_TIMEOUT_MS = 30_000;
 
 async function runHdc(hdcPath, args) {
   try {
-    const { stdout } = await exec(hdcPath, args, { timeout: 5000, maxBuffer: 1024 * 1024 });
+    const { stdout } = await exec(hdcPath, args, { timeout: 5000, maxBuffer: 1024 * 1024, windowsHide: true });
     return stdout.trim();
   } catch (error) {
     if (error.code === 'ENOENT') {

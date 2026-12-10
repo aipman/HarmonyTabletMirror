@@ -74,6 +74,7 @@ async function sendControl(hdcPath, deviceId, action, physicalWidth, physicalHei
   try {
     output = await exec(hdcPath, ['-t', deviceId, 'shell', ...command], {
       timeout: 15000,
+      windowsHide: true,
       maxBuffer: 64 * 1024,
     });
   } catch (error) {

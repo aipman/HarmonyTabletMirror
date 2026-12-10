@@ -130,6 +130,22 @@ if (process.argv[3] === 'status') {
   assert.equal(await fs.readFile(JSON.parse(receipt), 'utf8'), 'authorized');
 });
 
+test('runs the Windows npm CLI entry with DevEco Node and preserves each argument', async t => {
+  const f = await fixture(t);
+  const { accountStatus } = require('../desktop/sign-install.cjs');
+  const cli = path.join(f.base, 'npm path', 'devecocli.cmd');
+  const studio = path.join(f.base, 'DevEco Studio');
+  const entry = path.join(path.dirname(cli), 'node_modules', '@deveco', 'deveco-cli', 'dist', 'cli.js');
+  assert.equal(await accountStatus({ cli, studio, platform: 'win32' }, {
+    async run(executable, args, options) {
+      assert.equal(executable, path.join(studio, 'tools', 'node', 'node.exe'));
+      assert.deepEqual(args, [entry, 'auth', 'status']);
+      assert.equal(options.env.DEVECO_CLI_STUDIO_PATH, studio);
+      return 'Current user: test';
+    },
+  }), true);
+});
+
 test('reuses a matching local IDE profile without rotating the team certificate', async t => {
   const f = await fixture(t);
   const localProject = f.options.template;

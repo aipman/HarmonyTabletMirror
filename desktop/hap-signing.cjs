@@ -10,12 +10,66 @@ const { captureBundle } = require('./install.cjs');
 
 const exec = promisify(execFile);
 
+// The bridge contains code only. Signing arguments arrive on stdin, with each
+// UTF-8 value encoded on its own line to preserve Windows paths and passwords.
+const windowsSigner = `
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.SignatureException;
+import java.util.Base64;
+
+import com.ohos.hapsigntool.HapSignTool;
+import org.bouncycastle.cert.X509CertificateHolder;
+import org.bouncycastle.cms.CMSSignedData;
+import org.bouncycastle.cms.SignerInformation;
+import org.bouncycastle.cms.jcajce.JcaSimpleSignerInfoVerifierBuilder;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+
+class HmtSigner {
+    public static void main(String[] args) throws Exception {
+        if ("sign-app".equals(args[0])) {
+            var decoder = Base64.getDecoder();
+            try (var input = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8))) {
+                HapSignTool.main(input.lines()
+                    .map(line -> new String(decoder.decode(line), StandardCharsets.UTF_8))
+                    .toArray(String[]::new));
+            }
+            return;
+        }
+        if (!"verify-profile".equals(args[0])) {
+            throw new IllegalArgumentException("Unknown signing operation");
+        }
+        var signed = new CMSSignedData(Files.readAllBytes(Path.of(args[1])));
+        var signers = signed.getSignerInfos().getSigners();
+        if (signers.isEmpty() || signed.getSignedContent() == null) {
+            throw new IOException("No signed profile content");
+        }
+        var verifier = new JcaSimpleSignerInfoVerifierBuilder().setProvider(new BouncyCastleProvider());
+        var certificates = signed.getCertificates().getMatches(null);
+        for (SignerInformation signer : signers) {
+            X509CertificateHolder certificate = certificates.stream()
+                .filter(signer.getSID()::match)
+                .findFirst()
+                .orElseThrow(() -> new SignatureException("Missing profile signer certificate"));
+            if (!signer.verify(verifier.build(certificate))) {
+                throw new SignatureException("Invalid profile signature");
+            }
+        }
+        signed.getSignedContent().write(System.out);
+    }
+}
+`;
+
 /*
  * Run inside DevEco's bundled Node, where the Java signing tool and Hvigor's
  * password decoder are available. The script is passed inline so it also works
  * when Electron packages the application inside an ASAR archive.
  */
-function runSigner(studio, project, input, output, udid, expectedBundle) {
+function runSigner(studio, project, input, output, udid, expectedBundle, java, jar, bridge) {
   const { spawnSync } = require('node:child_process');
   const { readFileSync, statSync } = require('node:fs');
   const path = require('node:path');
@@ -39,9 +93,10 @@ function runSigner(studio, project, input, output, udid, expectedBundle) {
 
     stage = 3;
     const profileFile = path.resolve(project, profile);
-    const verified = spawnSync('/usr/bin/openssl', [
-      'cms', '-verify', '-noverify', '-inform', 'DER', '-in', profileFile,
-    ], { encoding: 'utf8', timeout: 5000, maxBuffer: 4 * 1024 * 1024 });
+    const verifyOptions = { encoding: 'utf8', timeout: bridge ? 20_000 : 5000, maxBuffer: 4 * 1024 * 1024, windowsHide: true };
+    const verified = bridge
+      ? spawnSync(java, ['--class-path', jar, bridge, 'verify-profile', profileFile], verifyOptions)
+      : spawnSync('/usr/bin/openssl', ['cms', '-verify', '-noverify', '-inform', 'DER', '-in', profileFile], verifyOptions);
     if (verified.status !== 0) return fail();
     const profileData = JSON.parse(verified.stdout);
     if (profileData.type !== 'debug') return fail();
@@ -62,19 +117,18 @@ function runSigner(studio, project, input, output, udid, expectedBundle) {
     const keyPwd = DecipherUtil.decryptPwd(keyDirectory, keyPassword, 'keyPassword');
 
     stage = 7;
-    const java = path.join(studio, 'jbr/Contents/Home/bin/java');
-    const jar = path.join(studio, 'sdk/default/openharmony/toolchains/lib/hap-sign-tool.jar');
     const args = [
-      '-jar', jar, 'sign-app', '-mode', 'localSign',
+      'sign-app', '-mode', 'localSign',
       '-keystoreFile', keystoreFile, '-keystorePwd', storePwd, '-keyAlias', keyAlias, '-keyPwd', keyPwd,
       '-signAlg', signAlg, '-profileFile', profileFile, '-appCertFile', path.resolve(project, certpath),
       '-inFile', input, '-outFile', output,
     ];
-    // Java's argfile syntax accepts quoted arguments and backslash escapes. Pass
-    // it through a pipe so passwords appear in neither command lines nor files.
-    const argfile = args.map(value => JSON.stringify(value)).join('\n') + '\n';
-    const result = spawnSync(java, ['@/dev/stdin'], {
-      input: argfile, stdio: ['pipe', 'ignore', 'ignore'], timeout: 60_000,
+    const launcher = bridge ? ['--class-path', jar, bridge, 'sign-app'] : ['@/dev/stdin'];
+    const signerInput = bridge
+      ? args.map(value => Buffer.from(value, 'utf8').toString('base64')).join('\n') + '\n'
+      : ['-jar', jar, ...args].map(value => JSON.stringify(value)).join('\n') + '\n';
+    const result = spawnSync(java, launcher, {
+      input: signerInput, stdio: ['pipe', 'ignore', 'ignore'], timeout: 60_000, windowsHide: true,
     });
     if (result.status !== 0) return fail();
 
@@ -97,14 +151,14 @@ const statusMessages = {
   9: '调试 Profile 已过期，请重新生成签名',
 };
 
-async function signHap({ studio, project, input, output, udid }) {
+async function signHap({ studio, project, input, output, udid }, { windows = process.platform === 'win32' } = {}) {
   if (typeof udid !== 'string' || !/^[a-zA-Z0-9-]{4,128}$/.test(udid)) {
     throw new Error('无法确认所选 USB 设备的 UDID');
   }
   const work = await fs.mkdtemp(path.join(os.tmpdir(), 'hmt-hap-signing-'));
   try {
-    const node = path.join(studio, 'tools/node/bin/node');
-    const java = path.join(studio, 'jbr/Contents/Home/bin/java');
+    const node = path.join(studio, windows ? 'tools/node/node.exe' : 'tools/node/bin/node');
+    const java = path.join(studio, windows ? 'jbr/bin/java.exe' : 'jbr/Contents/Home/bin/java');
     const jar = path.join(studio, 'sdk/default/openharmony/toolchains/lib/hap-sign-tool.jar');
     try {
       await Promise.all([
@@ -119,7 +173,9 @@ async function signHap({ studio, project, input, output, udid }) {
     // Hvigor usually resolves this dependency from its own project cache.
     const namespace = path.join(work, '@ohos');
     await fs.mkdir(namespace);
-    await fs.symlink(path.join(studio, 'tools/hvigor/hvigor'), path.join(namespace, 'hvigor'), 'dir');
+    await fs.symlink(path.join(studio, 'tools/hvigor/hvigor'), path.join(namespace, 'hvigor'), windows ? 'junction' : 'dir');
+    const bridge = windows ? path.join(work, 'HmtSigner.java') : '';
+    if (bridge) await fs.writeFile(bridge, windowsSigner);
     const staged = path.join(work, 'capture-signed.hap');
     const env = { ...process.env, NODE_PATH: work };
     for (const variable of ['NODE_OPTIONS', 'JAVA_TOOL_OPTIONS', '_JAVA_OPTIONS', 'JDK_JAVA_OPTIONS']) {
@@ -129,8 +185,8 @@ async function signHap({ studio, project, input, output, udid }) {
     try {
       result = await exec(node, [
         '-e', `(${runSigner.toString()})(...process.argv.slice(1))`, '--',
-        studio, project, path.resolve(input), staged, udid, captureBundle,
-      ], { env, cwd: work, maxBuffer: 128 * 1024, timeout: 75_000 });
+        studio, project, path.resolve(input), staged, udid, captureBundle, java, jar, bridge,
+      ], { env, cwd: work, maxBuffer: 128 * 1024, timeout: windows ? 90_000 : 75_000, windowsHide: true });
     } catch (error) {
       // Some DevEco failures contain signing paths or data. Expose only the stage.
       const failure = new Error(statusMessages[error.code] || '无法运行 DevEco Studio 的 HAP 签名工具');

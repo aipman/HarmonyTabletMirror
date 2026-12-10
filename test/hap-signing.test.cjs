@@ -13,7 +13,7 @@ const exec = promisify(execFile);
 const bundleName = 'com.harmonytabletmirror.capture';
 const nextDay = Math.floor(Date.now() / 1000) + 86_400;
 
-async function fixture(t, { type = 'debug', profileBundle = bundleName, devices = ['USB-UDID'], end = nextDay } = {}) {
+async function fixture(t, { type = 'debug', profileBundle = bundleName, devices = ['USB-UDID'], end = nextDay, windows = false } = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'hap-signing-check-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const studio = path.join(root, 'DevEco Home');
@@ -22,13 +22,14 @@ async function fixture(t, { type = 'debug', profileBundle = bundleName, devices 
   const output = path.join(root, 'signed capture.hap');
   const profile = path.join(project, 'debug.p7b');
   const plugin = path.join(studio, 'tools/hvigor/hvigor-ohos-plugin');
-  const vm = path.join(studio, 'jbr/Contents/Home/bin/java');
+  const vm = path.join(studio, windows ? 'jbr/bin/java.exe' : 'jbr/Contents/Home/bin/java');
+  const node = path.join(studio, windows ? 'tools/node/node.exe' : 'tools/node/bin/node');
   const jar = path.join(studio, 'sdk/default/openharmony/toolchains/lib/hap-sign-tool.jar');
-  for (const dir of [project, path.dirname(vm), path.dirname(jar), path.join(studio, 'tools/node/bin'),
+  for (const dir of [project, path.dirname(vm), path.dirname(jar), path.dirname(node),
     path.join(studio, 'tools/hvigor/hvigor'), path.join(plugin, 'node_modules/json5'), path.join(plugin, 'src/utils')]) {
     await fs.mkdir(dir, { recursive: true });
   }
-  await fs.symlink(process.execPath, path.join(studio, 'tools/node/bin/node'));
+  await fs.symlink(process.execPath, node);
   await fs.writeFile(jar, 'fake official jar');
   await fs.writeFile(path.join(plugin, 'node_modules/json5/index.js'), 'exports.parse = JSON.parse;');
   await fs.writeFile(path.join(plugin, 'src/utils/decipher-util.js'), `
@@ -38,14 +39,25 @@ async function fixture(t, { type = 'debug', profileBundle = bundleName, devices 
       },
     };
   `);
-  const header = String.raw`const blocks = require('node:fs').readFileSync(0, 'utf8').trim().split('\n').map(JSON.parse);
-if (process.argv[2] !== '@/dev/stdin' || blocks[2] !== 'sign-app') process.exit(8);
+  const launcher = windows ? String.raw`const fs = require('node:fs');
+if (process.argv[2] !== '--class-path' || !fs.readFileSync(process.argv[4], 'utf8').includes('HmtSigner')) process.exit(8);
+if (process.argv[5] === 'verify-profile') {
+  const { execFileSync } = require('node:child_process');
+  process.stdout.write(execFileSync('/usr/bin/openssl', ['cms', '-verify', '-noverify', '-inform', 'DER', '-in', process.argv[6]], { stdio: ['ignore', 'pipe', 'ignore'] }));
+  process.exit(0);
+}
+if (process.argv[5] !== 'sign-app' || process.argv.length !== 6) process.exit(8);
+const blocks = fs.readFileSync(0, 'utf8').trim().split('\n').map(line => Buffer.from(line, 'base64').toString('utf8'));
+` : String.raw`const fs = require('node:fs');
+const blocks = fs.readFileSync(0, 'utf8').trim().split('\n').map(JSON.parse).slice(2);
+if (process.argv[2] !== '@/dev/stdin') process.exit(8);
+`;
+  const signing = String.raw`if (blocks[0] !== 'sign-app') process.exit(8);
 const get = key => blocks[blocks.indexOf(key)+1];
 if (get('-mode') !== 'localSign' || get('-keyPwd') !== 'key pass' || get('-keystorePwd') !== 'store pass') process.exit(9);
-const fs = require('node:fs');
 fs.writeFileSync(get('-outFile'), 'signed content: ' + fs.readFileSync(get('-inFile'), 'utf8'));
 `;
-  await fs.writeFile(vm, '#!' + process.execPath + '\n' + header, { mode: 0o700 });
+  await fs.writeFile(vm, '#!' + process.execPath + '\n' + launcher + signing, { mode: 0o700 });
   await fs.writeFile(input, 'exact carried bytes');
   const cert = path.join(project, 'debug.cer');
   const key = path.join(project, 'temporary.key');
@@ -80,6 +92,12 @@ test('signs the carried HAP with a debug profile for the selected USB device', a
   assert.deepEqual(await signHap(options), { expiresAt: nextDay * 1000 });
   assert.equal(await fs.readFile(options.output, 'utf8'), 'signed content: exact carried bytes');
   assert.equal(await fs.readFile(options.input, 'utf8'), 'exact carried bytes');
+});
+
+test('uses the Windows tool layout and pipes signing arguments without exposing passwords in the Java command line', async t => {
+  const options = await fixture(t, { windows: true });
+  assert.deepEqual(await signHap(options, { windows: true }), { expiresAt: nextDay * 1000 });
+  assert.equal(await fs.readFile(options.output, 'utf8'), 'signed content: exact carried bytes');
 });
 
 test('requires the selected device to be registered in the debug profile', async t => {

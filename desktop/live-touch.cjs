@@ -6,6 +6,7 @@ const net = require('node:net');
 const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
 const { promisify } = require('node:util');
+const { windowsSystemTool } = require('./host-tools.cjs');
 
 const exec = promisify(execFile);
 const host = '127.0.0.1';
@@ -21,7 +22,7 @@ const maximumReply = 64 * 1024;
 const operations = { down: 'touchDown', move: 'touchMove', up: 'touchUp' };
 
 async function runHdc(hdcPath, args) {
-  const { stdout, stderr } = await exec(hdcPath, args, { timeout: 5000, maxBuffer: 128 * 1024 });
+  const { stdout, stderr } = await exec(hdcPath, args, { timeout: 5000, maxBuffer: 128 * 1024, windowsHide: true });
   const output = [stdout, stderr].filter(Boolean).join('\n').trim();
   if (/\[(?:fail|error)\]|permission denied/i.test(output)) throw new Error(output.slice(-500));
   return output;
@@ -36,6 +37,19 @@ async function reserveLocalPort() {
 }
 
 async function hasLoopbackClient(port) {
+  if (process.platform === 'win32') {
+    try {
+      const { stdout } = await exec(windowsSystemTool('netstat.exe'), ['-n', '-p', 'tcp'], {
+        timeout: 3000, maxBuffer: 1024 * 1024, windowsHide: true,
+      });
+      return stdout.split(/\r?\n/).some(line => {
+        const [protocol, local, , state] = line.trim().split(/\s+/);
+        return protocol === 'TCP' && local?.endsWith(`:${port}`) && state !== 'TIME_WAIT';
+      });
+    } catch (error) {
+      throw new Error('无法确认已有触控转发是否空闲', { cause: error });
+    }
+  }
   try {
     const { stdout } = await exec('/usr/sbin/lsof', [
       '-nP', `-iTCP:${port}`, '-sTCP:ESTABLISHED',

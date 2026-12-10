@@ -4,6 +4,7 @@ const { execFile } = require('node:child_process');
 const path = require('node:path');
 const { promisify } = require('node:util');
 const { listUsbDevices } = require('./transport.cjs');
+const { readZipEntry } = require('./host-tools.cjs');
 
 const exec = promisify(execFile);
 const captureBundle = 'com.harmonytabletmirror.capture';
@@ -19,8 +20,8 @@ async function installHap(hdc, id, file, {
   }
   let descriptor;
   try {
-    const { stdout } = await run('/usr/bin/unzip', ['-p', file, 'module.json'], {
-      timeout: 8000, maxBuffer: 256 * 1024,
+    const { stdout } = await readZipEntry(file, 'module.json', {
+      run, timeout: 8000, maxBuffer: 256 * 1024,
     });
     descriptor = JSON.parse(stdout);
   } catch (error) {
@@ -40,7 +41,7 @@ async function installHap(hdc, id, file, {
   let completed = false;
   try {
     const { stdout, stderr } = await run(hdc, ['-t', id, 'install', '-r', file], {
-      timeout: 90_000, maxBuffer: 256 * 1024,
+      timeout: 90_000, maxBuffer: 256 * 1024, windowsHide: true,
     });
     output = [stdout, stderr].filter(Boolean).join('\n');
     completed = true;
@@ -82,7 +83,7 @@ async function installAndLaunchCapture(hdc, id, file, {
     }
     const { stdout, stderr } = await run(hdc, [
       '-t', id, 'shell', 'aa', 'start', '-b', captureBundle, '-a', 'EntryAbility',
-    ], { timeout: 8000, maxBuffer: 64 * 1024 });
+    ], { timeout: 8000, maxBuffer: 64 * 1024, windowsHide: true });
     const output = [stdout, stderr].filter(Boolean).join('\n').trim();
     if (!/^\s*start ability successfully\.?\s*$/im.test(output) ||
         /\[(?:fail(?:ure)?|error)\]|\b(?:failed|failure)\b|\berror\s*:/i.test(output)) {

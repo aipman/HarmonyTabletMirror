@@ -9,6 +9,7 @@ const root = path.resolve(__dirname, '..');
 const dist = path.join(root, 'dist');
 const assets = path.join(dist, 'signing-assets');
 const studio = process.env.DEVECO_HOME || '/Applications/DevEco-Studio.app/Contents';
+const windows = process.argv.includes('--win-x64');
 
 function prepareAssets() {
   fs.mkdirSync(dist, { recursive: true });
@@ -50,12 +51,22 @@ async function main() {
   if (process.argv.includes('--assets-only')) return;
   const { packager } = await import('@electron/packager');
   const outputs = await packager({
-    dir: root, out: dist, platform: 'darwin', arch: process.arch,
-    appBundleId: 'com.harmonytabletmirror.mac', executableName: 'HarmonyTabletMirror',
+    dir: root, out: dist, platform: windows ? 'win32' : 'darwin', arch: windows ? 'x64' : process.arch,
+    executableName: 'HarmonyTabletMirror',
+    ...(windows ? { name: 'HarmonyTabletMirror', win32metadata: { ProductName: '鸿蒙高性能投屏' } }
+      : { appBundleId: 'com.harmonytabletmirror.mac' }),
     asar: true, overwrite: true, extraResource: assets,
     ignore: /^\/(?:device|test|scripts|dist|\.git)(?:\/|$)/,
   });
   for (const output of outputs) process.stdout.write(output + '\n');
+  if (windows) {
+    const { version } = require('../package.json');
+    const archive = path.join(dist, `HarmonyTabletMirror-${version}-windows-x64.zip`);
+    fs.copyFileSync(path.join(root, '使用说明.txt'), path.join(outputs[0], '使用说明.txt'));
+    fs.rmSync(archive, { force: true });
+    execFileSync('/usr/bin/ditto', ['-c', '-k', '--norsrc', '--keepParent', outputs[0], archive]);
+    process.stdout.write(archive + '\n');
+  }
 }
 
 main().catch(error => {
