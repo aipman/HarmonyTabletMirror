@@ -10,14 +10,14 @@ const tail = Buffer.from('_uitestkit_rpc_message_tail_');
 const normal = '/system/bin/uitest\0start-daemon\0singleness\0';
 
 async function harness(t, initial = '', {
-  otherForward = false, otherConnection = false, abstract = false, listenerDelay = 0,
+  otherForward = false, existingForward = false, localConnection = false, otherConnection = false, abstract = false, listenerDelay = 0,
 } = {}) {
   const calls = [];
   const requests = [];
   const clients = new Set();
   let proc = '';
   let startTime = '157';
-  let forwarded = false;
+  let forwarded = existingForward;
   let listenerChecks = 0;
   const endpoint = abstract ? 'localabstract:uitest_socket' : 'tcp:8012';
   const server = net.createServer(socket => {
@@ -104,7 +104,7 @@ async function harness(t, initial = '', {
     assert.fail('unexpected command ' + args.join(' '));
   };
   const session = new LiveTouchSession({ hdcPath: '/fake/hdc', deviceId: 'USB123' },
-    { run, reservePort: async () => port, delay: async () => {} });
+    { run, reservePort: async () => port, delay: async () => {}, hasLocalClient: async candidate => localConnection || (otherForward && candidate === 49151) });
   return { calls, requests, session, setStartTime(time) { startTime = time; } };
 }
 
@@ -185,4 +185,26 @@ test('does not borrow an abstract UiTest already connected or forwarded through 
     assert.equal(requests.length, 0);
     assert.ok(calls.every(args => !args.includes('kill') && !args.includes('rm')));
   }
+});
+
+
+test('reattaches an idle matching HDC forward without claiming its ownership', async t => {
+  for (const abstract of [false, true]) {
+    const { calls, requests, session } = await harness(t, normal, { existingForward: true, abstract });
+    await session.start();
+    await session.send('down', 100, 100);
+    await session.send('move', 120, 140);
+    await session.send('up', 120, 140);
+    await session.stop();
+    assert.deepEqual(requests.map(request => request.params.api), ['Driver.create', 'touchDown', 'touchMove', 'touchUp']);
+    assert.ok(calls.every(args => !args.includes('-t') || !args.includes('fport')));
+    assert.ok(calls.every(args => !args.includes('kill')));
+  }
+});
+
+test('protects a matching forward while a local client is connected', async t => {
+  const { calls, requests, session } = await harness(t, normal, { existingForward: true, localConnection: true });
+  await assert.rejects(session.start(), /占用/);
+  assert.equal(requests.length, 0);
+  assert.ok(calls.every(args => !args.includes('kill') && !args.includes('rm')));
 });

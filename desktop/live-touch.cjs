@@ -36,6 +36,18 @@ async function reserveLocalPort() {
   return port;
 }
 
+async function hasLoopbackClient(port) {
+  try {
+    const { stdout } = await exec('/usr/sbin/lsof', [
+      '-nP', `-iTCP:${port}`, '-sTCP:ESTABLISHED',
+    ], { timeout: 2000, maxBuffer: 64 * 1024 });
+    return Boolean(stdout.trim());
+  } catch (error) {
+    if (error.code === 1 && !error.stdout?.trim() && !error.stderr?.trim()) return false;
+    throw new Error('无法确认已有触控转发是否空闲');
+  }
+}
+
 function encode(method, params) {
   let id;
   do {
@@ -155,6 +167,7 @@ class LiveTouchSession {
   #run;
   #delay;
   #reservePort;
+  #hasLocalClient;
   #setup;
   #ending;
   #closed = false;
@@ -166,12 +179,15 @@ class LiveTouchSession {
   #gesture;
   #lastTouch;
 
-  constructor({ hdcPath, deviceId }, { run = runHdc, reservePort = reserveLocalPort, delay: pause = delay } = {}) {
+  constructor({ hdcPath, deviceId }, {
+    run = runHdc, reservePort = reserveLocalPort, delay: pause = delay, hasLocalClient = hasLoopbackClient,
+  } = {}) {
     if (!/^[a-zA-Z0-9][\w.-]{0,159}$/.test(deviceId)) throw new Error('USB 设备标识无效');
     this.#hdcPath = hdcPath;
     this.#deviceId = deviceId;
     this.#run = run;
     this.#reservePort = reservePort;
+    this.#hasLocalClient = hasLocalClient;
     this.#delay = pause;
   }
 
@@ -322,13 +338,23 @@ class LiveTouchSession {
     return matches.length === 1 && matches[0][0] === this.#deviceId && matches[0][2] === this.#endpoint;
   }
 
-  async #connect() {
-    if (await this.#shell('ls', agent) !== agent) {
-      throw new Error('设备缺少 Hypium UiTest 组件，请先使用 DevEco Testing 在该设备运行一次 UI 测试');
+  async #reuseForward(rules) {
+    const [[device, local, remote]] = rules;
+    const port = Number(/^tcp:(\d+)$/.exec(local)?.[1]);
+    if (rules.length !== 1 || device !== this.#deviceId || remote !== this.#endpoint ||
+        !Number.isInteger(port) || port < 1 || port > 65535) {
+      throw new Error('实时触控端口已被其他客户端占用，请关闭后重连');
     }
-    await this.#startDaemon();
-    this.#endpoint = await this.#findIdleListener();
-    this.#checkOpen();
+    this.#port = port;
+    // A leftover rule can listen locally even after the app that created it has exited.
+    // Reuse only an exact, idle rule and leave it in place when this session closes.
+    if (!this.#ownsForward(await this.#localForwards()) ||
+        await this.#findIdleListener() !== this.#endpoint || await this.#hasLocalClient(port)) {
+      throw new Error('实时触控端口已被其他客户端占用，请关闭后重连');
+    }
+  }
+
+  async #createForward() {
     this.#port = await this.#reservePort();
     const forwards = await this.#forwardRules();
     if (forwards.some(rule => this.#conflictsWithForward(rule))) {
@@ -344,6 +370,22 @@ class LiveTouchSession {
     }
     if (current.some(rule => rule[1] !== this.#localEndpoint && this.#conflictsWithForward(rule))) {
       throw new Error('实时触控端口被其他客户端占用，请关闭后重连');
+    }
+    this.#checkOpen();
+  }
+
+  async #connect() {
+    if (await this.#shell('ls', agent) !== agent) {
+      throw new Error('设备缺少 Hypium UiTest 组件，请先使用 DevEco Testing 在该设备运行一次 UI 测试');
+    }
+    await this.#startDaemon();
+    this.#endpoint = await this.#findIdleListener();
+    this.#checkOpen();
+    const existing = (await this.#forwardRules()).filter(rule => this.#conflictsWithForward(rule));
+    if (existing.length) {
+      await this.#reuseForward(existing);
+    } else {
+      await this.#createForward();
     }
     this.#checkOpen();
     this.#rpc = await openRpc(this.#port);
