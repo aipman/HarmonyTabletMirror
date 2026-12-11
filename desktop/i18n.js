@@ -2,6 +2,8 @@
 
 (() => {
   const english = {
+    '自动签名需要 HAP 签名运行时。请使用内置签名运行时的客户端，或安装 DevEco Studio。已有签名 HAP 可用「安装hap包」直接安装。':
+      'Automatic signing requires the HAP signing runtime. Use a package that includes it or install DevEco Studio. Use Install signed HAP if you already have a signed package.',
     '鸿蒙高性能投屏': 'HarmonyTabletMirror',
     'USB 鸿蒙设备': 'HarmonyOS USB device',
     '正在查找 USB 鸿蒙设备': 'Looking for HarmonyOS USB devices',

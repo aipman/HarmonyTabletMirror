@@ -58,3 +58,14 @@ test('selects a bundled signing runtime when present without requiring DEVECO_HO
   const options = { platform: 'win32', resourcesPath, env: {}, exists: file => file === marker };
   assert.equal(devEcoPaths(options).studio, portable);
 });
+
+test('recognizes the native Command Line Tools layout in the Windows package', () => {
+  const resourcesPath = 'D:\\投屏\\resources';
+  const clt = resourcesPath + '\\deveco-runtime';
+  const hdc = clt + '\\sdk\\default\\openharmony\\toolchains\\hdc.exe';
+  const files = new Set([clt + '\\version.txt', hdc]);
+  const options = { platform: 'win32', resourcesPath, env: {}, exists: file => files.has(file) };
+  assert.equal(devEcoPaths(options).clt, clt);
+  assert.equal(devEcoPaths(options).hdc, hdc);
+  assert.equal(devEcoPaths({ ...options, env: { DEVECO_HOME: 'D:\\Studio' } }).clt, undefined);
+});

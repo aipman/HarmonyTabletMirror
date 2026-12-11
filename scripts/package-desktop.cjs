@@ -180,6 +180,7 @@ function stageDevEcoCli(scratch) {
 }
 
 function stageSigningRuntime(scratch, hdc) {
+  if (process.env.HMT_DEVECO_CLT_DIR) return stageCommandLineSigningRuntime(scratch, hdc);
   const source = path.join(platformTools, 'deveco-runtime');
   if (!fs.existsSync(source)) return undefined;
   const contents = windows ? source : path.join(source, 'Contents');
@@ -206,6 +207,37 @@ function stageSigningRuntime(scratch, hdc) {
   const sdkTools = path.join(target, toolchains);
   fs.cpSync(hdc, sdkTools, { recursive: true });
   return destination;
+}
+
+function stageCommandLineSigningRuntime(scratch, hdc) {
+  const source = path.resolve(process.env.HMT_DEVECO_CLT_DIR);
+  if (!process.env.HMT_DEVECO_JAVA_HOME) {
+    throw new Error('请用 HMT_DEVECO_JAVA_HOME 指定目标平台的 Java 运行时。');
+  }
+  const java = path.resolve(process.env.HMT_DEVECO_JAVA_HOME);
+  const javaRoot = windows ? 'jbr' : 'jbr/Contents/Home';
+  const toolchains = 'sdk/default/openharmony/toolchains';
+  const signer = `${toolchains}/lib/hap-sign-tool.jar`;
+  const metadata = 'sdk/default/sdk-pkg.json';
+  const permissions = `${toolchains}/lib/PermissionDefinitions.json`;
+  assertTargetBinary(path.join(source, windows ? 'tool/node/node.exe' : 'tool/node/bin/node'));
+  assertTargetBinary(path.join(java, windows ? 'bin/java.exe' : 'bin/java'));
+  for (const file of ['version.txt', 'ohpm/bin/pm-cli.js', 'hvigor/bin/hvigorw.js',
+    'hvigor/hvigor-ohos-plugin/src/utils/decipher-util.js', signer, metadata, permissions]) {
+    if (!fs.existsSync(path.join(source, file))) throw new Error(`Command Line Tools 缺少 ${file}`);
+  }
+  const target = path.join(scratch, 'deveco-runtime');
+  const copyOptions = {
+    recursive: true, verbatimSymlinks: true,
+    filter: item => !/\.(?:p12|p7b|cer|csr)$/i.test(item),
+  };
+  for (const entry of ['version.txt', 'LICENSE.txt', 'NOTICE.txt', 'tool/node', 'ohpm', 'hvigor', signer, metadata, permissions]) {
+    const input = path.join(source, entry);
+    if (fs.existsSync(input)) fs.cpSync(input, path.join(target, entry), copyOptions);
+  }
+  fs.cpSync(java, path.join(target, javaRoot), copyOptions);
+  fs.cpSync(hdc, path.join(target, toolchains), copyOptions);
+  return target;
 }
 
 async function packageDesktop(extraResource) {

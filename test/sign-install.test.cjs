@@ -160,6 +160,40 @@ test('finds the bundled Windows CLI and can run it before DevEco Studio is insta
   assert.equal(await accountStatus({ studio: path.join(base, 'missing studio'), platform: 'win32', resourcesPath }), true);
 });
 
+test('runs the Windows signing CLI with the bundled Command Line Tools and Java', async t => {
+  const f = await fixture(t);
+  const clt = path.join(f.base, 'command-line-tools');
+  const resourcesPath = f.base;
+  const node = path.join(clt, 'tool', 'node', 'node.exe');
+  const javaHome = path.join(clt, 'jbr');
+  const java = path.join(javaHome, 'bin', 'java.exe');
+  const jar = path.join(clt, 'sdk/default/openharmony/toolchains/lib/hap-sign-tool.jar');
+  const plugin = path.join(clt, 'hvigor/hvigor-ohos-plugin/src/utils/decipher-util.js');
+  for (const file of [node, java, jar, plugin]) {
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, '', { mode: 0o700 });
+  }
+  const { signingTools } = require('../desktop/hap-signing.cjs');
+  const toolset = await signingTools(f.options.studio, true, clt);
+  assert.equal(toolset.java, java);
+  assert.equal(toolset.node, node);
+  assert.equal(toolset.jar, jar);
+  const entry = path.join(resourcesPath, 'deveco-cli/node_modules/@deveco/deveco-cli/dist/cli.js');
+  await fs.mkdir(path.dirname(entry), { recursive: true });
+  await fs.writeFile(entry, '');
+  const { accountStatus } = require('../desktop/sign-install.cjs');
+  assert.equal(await accountStatus({ studio: f.options.studio, clt, resourcesPath, platform: 'win32' }, {
+    async run(executable, args, { env }) {
+      assert.equal(executable, process.execPath);
+      assert.deepEqual(args, [entry, 'auth', 'status']);
+      assert.equal(env.DEVECO_CLI_CLT_PATH, clt);
+      assert.equal(env.DEVECO_CLI_STUDIO_PATH, undefined);
+      assert.equal(env.JAVA_HOME, javaHome);
+      return 'Current user: test';
+    },
+  }), true);
+});
+
 test('runs the macOS bundled DevEco CLI through the app runtime without a script interpreter on PATH', async t => {
   const { base } = await fixture(t);
   const { accountStatus } = require('../desktop/sign-install.cjs');

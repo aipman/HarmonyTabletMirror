@@ -38,3 +38,5 @@ Run `npm ci` using Node.js 22.12 or later. Place each platform's HDC, USB librar
 - On Windows, copy the current `dist/signing-assets` into place and run `npm run package:win`.
 
 To include the DevEco signing runtime, supply the matching `deveco-runtime` directory for your build target. Use the Studio root layout on Windows and place the Studio contents under `Contents` on macOS. Local signing materials stay on the build machine.
+
+You can also set `HMT_DEVECO_CLT_DIR` to the matching Huawei Command Line Tools and `HMT_DEVECO_JAVA_HOME` to a Java 21 runtime when building the package. On Windows the Java runtime needs the `jdk.compiler` module. The app locates the bundled runtime automatically.

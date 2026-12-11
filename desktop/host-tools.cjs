@@ -13,6 +13,8 @@ function devEcoPaths({ platform = process.platform, env = process.env, exists = 
   const windows = platform === 'win32';
   const paths = windows ? path.win32 : path.posix;
   const runtimeDir = resourcesPath && paths.join(resourcesPath, 'deveco-runtime');
+  const portableClt = runtimeDir && exists(paths.join(runtimeDir, 'version.txt')) ? runtimeDir : undefined;
+  const clt = env.DEVECO_CLI_CLT_PATH || (!env.DEVECO_HOME && portableClt) || undefined;
   const portableStudio = platform === 'darwin' && runtimeDir ? paths.join(runtimeDir, 'Contents') : runtimeDir;
   const studioMarker = windows ? 'product-info.json' : 'Info.plist';
   let studio = env.DEVECO_HOME || (portableStudio && exists(paths.join(portableStudio, studioMarker)) ? portableStudio : undefined);
@@ -27,7 +29,7 @@ function devEcoPaths({ platform = process.platform, env = process.env, exists = 
   studio ||= '/Applications/DevEco-Studio.app/Contents';
   const bundledFiles = windows ? windowsHdcFiles : (platform === 'darwin' ? macHdcFiles : null);
   const binary = bundledFiles?.[0] || 'hdc';
-  const sdk = paths.join(studio, 'sdk', 'default');
+  const sdk = paths.join(clt || studio, 'sdk', 'default');
   const candidates = ['openharmony', 'hms', 'HarmonyOS']
     .map(name => paths.join(sdk, name, 'toolchains', binary));
   const sdkHdc = candidates.find(exists);
@@ -36,8 +38,25 @@ function devEcoPaths({ platform = process.platform, env = process.env, exists = 
     ? paths.join(bundledDirectory, binary) : undefined;
   return {
     studio,
+    ...(clt ? { clt } : {}),
     devEcoHdc: bundledHdc || sdkHdc || candidates[0],
     hdc: env.HDC_PATH || bundledHdc || sdkHdc || binary,
+  };
+}
+
+function signingLayout(studio, windows, clt, env = process.env, exists = existsSync) {
+  const root = clt || studio;
+  const nodeHome = path.join(root, clt ? 'tool/node' : 'tools/node');
+  const bundledJava = path.join(root, windows ? 'jbr' : 'jbr/Contents/Home');
+  const javaBinary = windows ? 'bin/java.exe' : 'bin/java';
+  const javaHome = clt && !exists(path.join(bundledJava, javaBinary)) && env.JAVA_HOME
+    ? env.JAVA_HOME : bundledJava;
+  const hvigor = path.join(root, clt ? 'hvigor' : 'tools/hvigor');
+  return {
+    javaHome, hvigor,
+    node: path.join(nodeHome, windows ? 'node.exe' : 'bin/node'),
+    java: path.join(javaHome, javaBinary),
+    jar: path.join(root, 'sdk/default/openharmony/toolchains/lib/hap-sign-tool.jar'),
   };
 }
 
@@ -52,4 +71,4 @@ function readZipEntry(archive, entry, { run = exec, ...options } = {}) {
   return run(command, args, { ...options, windowsHide: true });
 }
 
-module.exports = { devEcoPaths, readZipEntry, macHdcFiles, windowsHdcFiles, windowsSystemTool };
+module.exports = { devEcoPaths, signingLayout, readZipEntry, macHdcFiles, windowsHdcFiles, windowsSystemTool };

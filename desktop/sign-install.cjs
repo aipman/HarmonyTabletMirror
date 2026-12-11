@@ -8,6 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { promisify, stripVTControlCharacters } = require('node:util');
 const { installAndLaunchCapture } = require('./install.cjs');
+const { signingLayout } = require('./host-tools.cjs');
 
 const exec = promisify(execFile);
 
@@ -41,10 +42,10 @@ function cliPath(platform, resourcesPath) {
   return installed.find(file => existsSync(file)) || 'devecocli';
 }
 
-function cliInvocation(file, args, studio, platform, resourcesPath) {
-  const toolPaths = platform === 'win32'
-    ? [path.join(studio, 'tools', 'node')]
-    : [path.join(studio, 'tools/node/bin'), '/opt/homebrew/bin', '/usr/local/bin'];
+function cliInvocation(file, args, studio, platform, resourcesPath, clt) {
+  const { node, java, javaHome } = signingLayout(studio, platform === 'win32', clt);
+  const toolPaths = [path.dirname(node)];
+  if (platform !== 'win32') toolPaths.push('/opt/homebrew/bin', '/usr/local/bin');
   const env = {
     ...process.env,
     DEVECO_CLI_STUDIO_PATH: studio,
@@ -52,12 +53,16 @@ function cliInvocation(file, args, studio, platform, resourcesPath) {
     DEVECO_CLI_DISABLE_UPDATE: 'all',
     PATH: [...toolPaths, process.env.PATH].filter(Boolean).join(path.delimiter),
   };
+  if (clt) {
+    delete env.DEVECO_CLI_STUDIO_PATH;
+    env.DEVECO_CLI_CLT_PATH = clt;
+    if (existsSync(java)) env.JAVA_HOME = javaHome;
+  }
   if (platform === 'win32' && path.basename(file).toLowerCase() === 'devecocli.cmd') {
     file = npmCliEntry(path.dirname(file));
   }
   if (/\.js$/i.test(file)) {
-    const studioNode = path.join(toolPaths[0], platform === 'win32' ? 'node.exe' : 'node');
-    if (file !== bundledCliEntry(resourcesPath) && existsSync(studioNode)) return [studioNode, [file, ...args], env];
+    if (file !== bundledCliEntry(resourcesPath) && existsSync(node)) return [node, [file, ...args], env];
     if (process.versions.electron) env.ELECTRON_RUN_AS_NODE = '1';
     return [process.execPath, [file, ...args], env];
   }
@@ -104,9 +109,9 @@ function cliError(error) {
   return error;
 }
 
-async function accountStatus({ studio, platform = process.platform, resourcesPath, cli = cliPath(platform, resourcesPath) }, { run = runTool } = {}) {
+async function accountStatus({ studio, clt, platform = process.platform, resourcesPath, cli = cliPath(platform, resourcesPath) }, { run = runTool } = {}) {
   try {
-    const [file, args, env] = cliInvocation(cli, ['auth', 'status'], studio, platform, resourcesPath);
+    const [file, args, env] = cliInvocation(cli, ['auth', 'status'], studio, platform, resourcesPath, clt);
     const result = await run(file, args, { env });
     return /(?:Current user|当前用户)\s*[:：]/i.test(result);
   } catch (error) {
@@ -116,11 +121,11 @@ async function accountStatus({ studio, platform = process.platform, resourcesPat
 }
 
 async function loginHuawei(options, { run = runTool, login = browserLogin } = {}) {
-  const { studio, platform = process.platform } = options;
+  const { studio, clt, platform = process.platform } = options;
   const cli = options.cli || cliPath(platform, options.resourcesPath);
   if (await accountStatus({ ...options, cli }, { run })) return;
   try {
-    const [file, args, env] = cliInvocation(cli, ['auth', 'login'], studio, platform, options.resourcesPath);
+    const [file, args, env] = cliInvocation(cli, ['auth', 'login'], studio, platform, options.resourcesPath, clt);
     await login(file, args, { env, cwd: options.cwd, signal: options.signal });
     if (!await accountStatus({ ...options, cli }, { run })) {
       throw new Error('登录未完成');
@@ -164,13 +169,13 @@ async function identifyTarget(hdc, id, run, requireOnlyPhysicalDevice) {
 }
 
 async function signAndInstall({
-  input, template, state, studio, platform = process.platform, resourcesPath, cli = cliPath(platform, resourcesPath),
+  input, template, state, studio, clt, platform = process.platform, resourcesPath, cli = cliPath(platform, resourcesPath),
   hdc, id, localProject, signal, onProgress = () => {},
   authorizeGeneration = async () => false,
 }, {
   run = runTool,
   login = browserLogin,
-  checkSigningTools = () => require('./hap-signing.cjs').signingTools(studio, platform === 'win32'),
+  checkSigningTools = () => require('./hap-signing.cjs').signingTools(studio, platform === 'win32', clt),
   sign = options => require('./hap-signing.cjs').signHap(options),
   install = installAndLaunchCapture,
 } = {}) {
@@ -187,14 +192,14 @@ async function signAndInstall({
     if (await identifyTarget(hdc, id, run, true) !== udid) throw new Error('选中的设备已变化。');
     await checkSigningTools();
     onProgress('请在浏览器完成华为账号授权…');
-    await loginHuawei({ cli, studio, platform, resourcesPath, signal }, { run, login });
+    await loginHuawei({ cli, studio, clt, platform, resourcesPath, signal }, { run, login });
     if (!await authorizeGeneration()) return false;
     if (await identifyTarget(hdc, id, run, true) !== udid) throw new Error('选中的设备已变化。');
 
     onProgress('正在为选中的设备生成调试签名材料…');
     if (!existsSync(project)) await fs.cp(template, project, { recursive: true, errorOnExist: true, force: false });
     try {
-      const [file, args, env] = cliInvocation(cli, ['signature', 'generate', '--product', 'default'], studio, platform, resourcesPath);
+      const [file, args, env] = cliInvocation(cli, ['signature', 'generate', '--product', 'default'], studio, platform, resourcesPath, clt);
       await run(file, args, {
         cwd: project, env, timeout: 180_000,
       });
@@ -212,7 +217,7 @@ async function signAndInstall({
     const temporary = path.join(deviceFolder, randomUUID() + '.hap');
     const signOriginal = signingProject => {
       onProgress('正在签署随软件提供的 HAP…');
-      return sign({ studio, project: signingProject, input, output: temporary, udid });
+      return sign({ studio, clt, project: signingProject, input, output: temporary, udid });
     };
     try {
       let result;

@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { promisify } = require('node:util');
 const { captureBundle } = require('./install.cjs');
+const { signingLayout } = require('./host-tools.cjs');
 
 const exec = promisify(execFile);
 
@@ -69,11 +70,11 @@ class HmtSigner {
  * password decoder are available. The script is passed inline so it also works
  * when Electron packages the application inside an ASAR archive.
  */
-function runSigner(studio, project, input, output, udid, expectedBundle, java, jar, bridge) {
+function runSigner(hvigor, project, input, output, udid, expectedBundle, java, jar, bridge) {
   const { spawnSync } = require('node:child_process');
   const { readFileSync, statSync } = require('node:fs');
   const path = require('node:path');
-  const plugin = path.join(studio, 'tools/hvigor/hvigor-ohos-plugin');
+  const plugin = path.join(hvigor, 'hvigor-ohos-plugin');
   let stage = 2;
   function fail(code = stage) {
     process.exitCode = code;
@@ -151,33 +152,32 @@ const statusMessages = {
   9: '调试 Profile 已过期，请重新生成签名',
 };
 
-async function signingTools(studio, windows) {
-  const node = path.join(studio, windows ? 'tools/node/node.exe' : 'tools/node/bin/node');
-  const java = path.join(studio, windows ? 'jbr/bin/java.exe' : 'jbr/Contents/Home/bin/java');
-  const jar = path.join(studio, 'sdk/default/openharmony/toolchains/lib/hap-sign-tool.jar');
+async function signingTools(studio, windows, clt) {
+  const { node, java, jar, hvigor } = signingLayout(studio, windows, clt);
   try {
     await Promise.all([
       fs.access(node, constants.X_OK),
       fs.access(java, constants.X_OK),
       fs.access(jar, constants.R_OK),
+      fs.access(path.join(hvigor, 'hvigor-ohos-plugin/src/utils/decipher-util.js'), constants.R_OK),
     ]);
   } catch {
-    throw new Error('自动签名需要 DevEco Studio 的 HAP 签名工具。请安装 DevEco Studio 或设置 DEVECO_HOME。已有签名 HAP 可用「安装hap包」直接安装。');
+    throw new Error('自动签名需要 HAP 签名运行时。请使用内置签名运行时的客户端，或安装 DevEco Studio。已有签名 HAP 可用「安装hap包」直接安装。');
   }
-  return { node, java, jar };
+  return { node, java, jar, hvigor };
 }
 
-async function signHap({ studio, project, input, output, udid }, { windows = process.platform === 'win32' } = {}) {
+async function signHap({ studio, clt, project, input, output, udid }, { windows = process.platform === 'win32' } = {}) {
   if (typeof udid !== 'string' || !/^[a-zA-Z0-9-]{4,128}$/.test(udid)) {
     throw new Error('无法确认所选 USB 设备的 UDID');
   }
-  const { node, java, jar } = await signingTools(studio, windows);
+  const { node, java, jar, hvigor } = await signingTools(studio, windows, clt);
   const work = await fs.mkdtemp(path.join(os.tmpdir(), 'hmt-hap-signing-'));
   try {
     // Hvigor usually resolves this dependency from its own project cache.
     const namespace = path.join(work, '@ohos');
     await fs.mkdir(namespace);
-    await fs.symlink(path.join(studio, 'tools/hvigor/hvigor'), path.join(namespace, 'hvigor'), windows ? 'junction' : 'dir');
+    await fs.symlink(path.join(hvigor, 'hvigor'), path.join(namespace, 'hvigor'), windows ? 'junction' : 'dir');
     const bridge = windows ? path.join(work, 'HmtSigner.java') : '';
     if (bridge) await fs.writeFile(bridge, windowsSigner);
     const staged = path.join(work, 'capture-signed.hap');
@@ -189,7 +189,7 @@ async function signHap({ studio, project, input, output, udid }, { windows = pro
     try {
       result = await exec(node, [
         '-e', `(${runSigner.toString()})(...process.argv.slice(1))`, '--',
-        studio, project, path.resolve(input), staged, udid, captureBundle, java, jar, bridge,
+        hvigor, project, path.resolve(input), staged, udid, captureBundle, java, jar, bridge,
       ], { env, cwd: work, maxBuffer: 128 * 1024, timeout: windows ? 90_000 : 75_000, windowsHide: true });
     } catch (error) {
       // Some DevEco failures contain signing paths or data. Expose only the stage.
