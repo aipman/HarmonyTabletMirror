@@ -1,7 +1,7 @@
 {
   "string": [
     { "name": "app_name", "value": "鸿蒙USB投屏" },
-    { "name": "pc_client_version", "value": "对应 PC 端版本 0.1.21" },
+    { "name": "pc_client_version", "value": "对应 PC 端版本 0.1.22" },
     { "name": "capture_version", "value": "采集端版本 %1$s" },
     { "name": "capture_instructions", "value": "通过 USB 连接电脑。在电脑上点击「连接」后，请在鸿蒙设备上允许录屏。" },
     { "name": "capture_start", "value": "开启投屏" },

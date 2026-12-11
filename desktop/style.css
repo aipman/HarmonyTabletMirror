@@ -25,8 +25,13 @@ button:focus-visible, select:focus-visible { outline: 2px solid #8ce2cd; outline
 button:disabled, select:disabled { opacity: .5; }
 #connection { background: #a1efd7; border-color: #a1efd7; color: #0d241d; font-weight: 650; }
 #connection:not(:disabled):hover { background: #c4f9e9; }
-main { min-width: 0; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto; padding: 16px 20px 0; gap: 12px; }
+main {
+  min-width: 0; min-height: 0; display: grid;
+  grid-template: 'library mirror' minmax(0, 1fr) 'library keys' auto / clamp(150px, 21vw, 248px) minmax(0, 1fr);
+  padding: 16px 20px 0; gap: 12px;
+}
 #stage {
+  grid-area: mirror;
   min-width: 0; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center; overflow: hidden;
   background: #07090b; border: 1px solid #252b30; border-radius: 10px;
@@ -38,7 +43,7 @@ canvas { display: block; touch-action: none; }
 canvas.touch-ready { cursor: crosshair; }
 canvas:focus-visible { outline: 1px solid #8ce2cd; outline-offset: -1px; }
 [hidden] { display: none !important; }
-nav { justify-content: center; flex-wrap: wrap; }
+nav { grid-area: keys; justify-content: center; flex-wrap: wrap; }
 .divider { width: 1px; height: 18px; margin: 0 4px; background: #39424a; }
 footer { color: #a8b2ba; font-size: 12px; padding: 12px 22px 15px; }
 footer #status { min-width: 0; overflow-wrap: anywhere; }
@@ -69,6 +74,14 @@ footer .session-details { margin-left: auto; }
 }
 #mcp-status { overflow-wrap: anywhere; }
 #mcp-status:empty { display: none; }
+.agent-activity {
+  display: flex; flex: 1 0 100%; min-width: 0; align-items: baseline;
+  gap: 6px 10px; flex-wrap: wrap; padding-bottom: 7px; border-bottom: 1px solid #252b30;
+}
+.agent-activity > span:first-child { color: #c4cfd5; font-weight: 600; }
+#mcp-activity { overflow-wrap: anywhere; }
+#mcp-activity[data-status="running"] { color: #a1efd7; }
+#mcp-activity[data-status="failed"] { color: #ffc2af; }
 
 #view-panel {
   width: min(1170px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); padding: 20px;
@@ -83,11 +96,13 @@ footer .session-details { margin-left: auto; }
   gap: 10px 16px; align-content: start;
 }
 .view-selection { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.view-selection h3, .view-library h3 { font-size: 14px; margin: 0; overflow-wrap: anywhere; }
-.view-library { display: grid; align-content: start; gap: 10px; min-width: 0; }
+.view-selection h3, .view-library h2 { font-size: 14px; margin: 0; overflow-wrap: anywhere; }
+.view-library { grid-area: library; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 8px; min-width: 0; min-height: 0; }
+.view-library-heading { display: flex; justify-content: space-between; align-items: center; gap: 4px 8px; flex-wrap: wrap; }
+.view-library-heading button { min-height: 28px; font-size: 12px; padding-inline: 8px; }
 #view-tree {
   background: #14181c; border: 1px solid #36404a; border-radius: 8px; padding: 5px;
-  min-height: 110px; max-height: 46dvh; overflow: auto;
+  min-height: 0; overflow: auto; scrollbar-gutter: stable;
 }
 #view-tree p { margin: 6px 8px; color: #a8b2ba; font-size: 13px; }
 #view-tree details > div { margin-inline-start: 11px; padding-inline-start: 5px; border-inline-start: 1px solid #36404a; }
@@ -98,7 +113,12 @@ footer .session-details { margin-left: auto; }
 #view-tree button { border: 0; background: transparent; font-size: 13px; }
 #view-tree button:hover, #view-tree summary:hover { background: #232a30; }
 #view-tree button[aria-current="true"] { background: #234139; color: #c4f9e9; font-weight: 600; }
-.view-organize { display: grid; gap: 8px; }
+.view-leaf-targets { margin: 2px 0 6px; padding-inline-start: 24px; color: #c4cfd5; font-size: 12px; overflow-wrap: anywhere; }
+.view-leaf-targets li { padding-block: 2px; }
+.view-current-tag { display: block; color: #a1efd7; font-size: 10px; margin-top: 2px; }
+#view-sidebar-status { color: #ffc2af; font-size: 12px; margin: 0; overflow-wrap: anywhere; }
+#view-sidebar-status:empty { display: none; }
+.view-organize { display: grid; align-content: start; gap: 8px; }
 .view-group-actions button { flex: 1 1 auto; font-size: 13px; padding-inline: 6px; }
 .view-preview, .view-controls { display: grid; gap: 9px; align-content: start; }
 .view-controls { min-inline-size: 0; margin: 0; padding: 0; border: 0; }

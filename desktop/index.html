@@ -27,6 +27,14 @@
     </div>
   </header>
   <main>
+    <aside class="view-library" aria-labelledby="view-library-heading">
+      <div class="view-library-heading">
+        <h2 id="view-library-heading" data-i18n>视图库</h2>
+        <button type="button" id="view-open" data-i18n>管理视图</button>
+      </div>
+      <div id="view-tree"></div>
+      <p id="view-sidebar-status" role="status"></p>
+    </aside>
     <section id="stage" aria-label="设备画面" data-i18n-aria>
       <div id="placeholder">
         <strong data-i18n>等待设备画面</strong>
@@ -42,10 +50,13 @@
       <button type="button" data-key="volumeDown" disabled data-i18n>音量 −</button>
       <button type="button" data-key="volumeUp" disabled data-i18n>音量 +</button>
       <button type="button" data-key="power" disabled data-i18n>电源</button>
-      <button type="button" id="view-open" data-i18n>视图识别</button>
     </nav>
   </main>
   <footer>
+    <div class="agent-activity">
+      <span data-i18n>Agent 活动</span>
+      <span id="mcp-activity" role="status" aria-live="polite" data-i18n>暂无命令</span>
+    </div>
     <span id="status" role="status" aria-live="polite" data-i18n>正在查找 USB 鸿蒙设备…</span>
     <div class="session-details">
       <span id="keyboard-hint" hidden></span>
@@ -69,10 +80,7 @@
       <form method="dialog"><button type="submit" data-i18n>关闭</button></form>
     </div>
     <div class="view-layout">
-      <aside class="view-library" aria-labelledby="view-library-heading">
-        <h3 id="view-library-heading" data-i18n>视图库</h3>
-        <div id="view-tree"></div>
-        <div class="view-organize">
+      <div class="view-organize">
           <label><span data-i18n>应用标识</span><input id="view-app" maxlength="120" autocomplete="off" list="view-apps"></label>
           <datalist id="view-apps"></datalist>
           <label><span data-i18n>视图组</span><select id="view-group"></select></label>
@@ -85,8 +93,7 @@
             <button type="button" id="view-create" data-i18n>登记视图</button>
             <button type="button" id="view-create-group" data-i18n>新建分组</button>
           </div>
-        </div>
-      </aside>
+      </div>
       <div class="view-workspace">
         <div class="view-selection">
           <h3 id="view-selection" data-i18n>请选择视图</h3>

@@ -10,6 +10,7 @@ const path = require('node:path');
 const { pipeline } = require('node:stream/promises');
 const { McpServer, ResourceTemplate } = require('@modelcontextprotocol/sdk/server/mcp.js');
 const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/server/streamableHttp.js');
+const { isInitializeRequest } = require('@modelcontextprotocol/sdk/types.js');
 const { version } = require('../package.json');
 
 const mcpBodyLimit = 1024 * 1024;
@@ -18,6 +19,7 @@ const artifactLimit = 128 * 1024 * 1024;
 const inlineLimit = 8 * 1024 * 1024;
 const storageLimit = 512 * 1024 * 1024;
 const fileLimit = 64;
+const agentLimit = 128;
 const lifetime = 30 * 60 * 1000;
 const identifier = /^[a-f0-9-]{36}$/;
 const resourceRoot = 'harmony-mirror://artifacts';
@@ -91,7 +93,7 @@ function checkRequest(req, hosts, origins, expected) {
   }
 }
 
-async function startMcpServer({ host, port, tools }) {
+async function startMcpServer({ host, port, tools, onActivity }) {
   if (!isIPv4(host) || host === '0.0.0.0') throw new Error('请选择一个具体 IPv4 网卡地址');
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('MCP 端口号无效');
   if (typeof tools !== 'function') throw new Error('MCP 工具定义无效');
@@ -100,6 +102,7 @@ async function startMcpServer({ host, port, tools }) {
   const expected = Buffer.from('Bearer ' + token);
   const artifacts = new Map();
   const uploads = new Map();
+  const agents = new Map();
   let storage = 0;
   let pendingFiles = 0;
   let pendingUploads = 0;
@@ -125,6 +128,10 @@ async function startMcpServer({ host, port, tools }) {
   }
 
   async function clearExpired() {
+    const now = Date.now();
+    for (const [id, agent] of agents) {
+      if (agent.expiresAt <= now) agents.delete(id);
+    }
     for (const files of [artifacts, uploads]) {
       for (const [id, item] of files) {
         if (item.expiresAt > Date.now()) continue;
@@ -133,6 +140,29 @@ async function startMcpServer({ host, port, tools }) {
         await fs.rm(item.path, { force: true }).catch(() => {});
       }
     }
+  }
+
+  function reportActivity(entry) {
+    try { onActivity?.({ ...entry, at: Date.now() }); }
+    catch (error) { console.error('Unable to report MCP activity:', error.message); }
+  }
+
+  function getAgent(req, res, value) {
+    const sessionId = req.headers['mcp-session-id'];
+    const session = agents.get(sessionId);
+    if (session && session.expiresAt > Date.now()) {
+      session.expiresAt = Date.now() + lifetime;
+      return session.name;
+    }
+    if (isInitializeRequest(value)) {
+      const name = value.params.clientInfo.name.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/gu, '').slice(0, 80).trim();
+      if (agents.size >= agentLimit) agents.delete(agents.keys().next().value);
+      const id = randomUUID();
+      agents.set(id, { name, expiresAt: Date.now() + lifetime });
+      res.setHeader('Mcp-Session-Id', id);
+      return name;
+    }
+    return '';
   }
 
   function findFile(files, id, message) {
@@ -257,8 +287,13 @@ async function startMcpServer({ host, port, tools }) {
   }
 
   async function mcpRequest(req, res) {
+    if (req.method === 'DELETE') {
+      agents.delete(req.headers['mcp-session-id']);
+      res.writeHead(204).end();
+      return;
+    }
     if (req.method !== 'POST') {
-      res.setHeader('allow', 'POST');
+      res.setHeader('allow', 'POST, DELETE');
       return json(res, 405, { jsonrpc: '2.0', id: null, error: { code: -32000, message: 'Method not allowed' } });
     }
     if (activeMcp >= 8) throw new HttpError(429, 'MCP 请求过多，请稍后重试');
@@ -269,8 +304,21 @@ async function startMcpServer({ host, port, tools }) {
     const connectionEnded = new Promise(resolve => { finish = resolve; });
     const disconnect = () => { finish(); };
     try {
+      const value = await readJson(req);
+      const agent = getAgent(req, res, value);
       for (const { name, description, inputSchema, handler } of definitions) {
-        server.registerTool(name, { description, inputSchema }, handler);
+        server.registerTool(name, { description, inputSchema }, async (args, extra) => {
+          const entry = { id: randomUUID(), agent, command: name };
+          reportActivity({ ...entry, status: 'running' });
+          let status = 'failed';
+          try {
+            const result = await handler(args, extra);
+            status = result?.isError ? 'failed' : 'completed';
+            return result;
+          } finally {
+            reportActivity({ ...entry, status });
+          }
+        });
       }
       server.registerResource('artifact', new ResourceTemplate(resourceRoot + '/{id}', {
         list: async () => ({ resources: [...artifacts.values()]
@@ -287,7 +335,6 @@ async function startMcpServer({ host, port, tools }) {
           ...(item.mime.startsWith('text/') ? { text: data.toString('utf8') } : { blob: data.toString('base64') }),
         }] };
       });
-      const value = await readJson(req);
       res.once('close', disconnect);
       await server.connect(transport);
       if (res.destroyed) return;

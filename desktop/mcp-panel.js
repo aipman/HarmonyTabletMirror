@@ -6,6 +6,17 @@ const mcpNetwork = document.querySelector('#mcp-network');
 const mcpPort = document.querySelector('#mcp-port');
 const mcpCopy = document.querySelector('#mcp-copy');
 const mcpStatus = document.querySelector('#mcp-status');
+const mcpActivity = document.querySelector('#mcp-activity');
+const runningCommands = new Map();
+const activityLabels = { running: '执行中', completed: '已完成', failed: '调用失败' };
+
+tablet.mcpActivity(entry => {
+  if (entry.status === 'running') runningCommands.set(entry.id, entry);
+  else runningCommands.delete(entry.id);
+  const latest = [...runningCommands.values()].at(-1) ?? entry;
+  mcpActivity.textContent = [latest.agent || t('未命名 Agent'), latest.command, t(activityLabels[latest.status])].join(' · ');
+  mcpActivity.dataset.status = latest.status;
+});
 let mcpBusy = false;
 let mcpRunning = false;
 

@@ -3,6 +3,14 @@
 (() => {
   const english = {
     '视图库': 'View library',
+    '管理视图': 'Manage views',
+    'Agent 活动': 'Agent activity',
+    '暂无命令': 'No commands yet',
+    '未命名 Agent': 'Unnamed agent',
+    '执行中': 'Running',
+    '已完成': 'Completed',
+    '调用失败': 'Failed',
+    '最近识别的视图': 'Last recognized view',
     '视图组': 'View group',
     '未分组': 'Ungrouped',
     '请选择视图': 'Select a view',

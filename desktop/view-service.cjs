@@ -1,7 +1,6 @@
 'use strict';
 
 const { randomUUID } = require('node:crypto');
-const fs = require('node:fs/promises');
 const path = require('node:path');
 const { Worker } = require('node:worker_threads');
 const { viewSchemas, visionError } = require('./view-contract.cjs');
@@ -12,7 +11,6 @@ const maxFrameBytes = 40 * 1024 * 1024;
 const maxBatchBytes = 72 * 1024 * 1024;
 const maxViewsPerApp = 64;
 const maxFeaturesPerView = 64;
-const version = 1;
 
 function signalCheck(signal) {
   if (signal?.aborted) throw visionError('CANCELLED', '视图操作已取消');
@@ -80,25 +78,25 @@ function createMatcher() {
   return { run, close };
 }
 
-function createViewService({ file, capture, isCurrent = () => true, onChanged }) {
+function createViewService({ file, legacyFile, capture, isCurrent = () => true, onChanged, onRecognized }) {
   const references = new Map();
   const matcher = createMatcher();
   let database;
+  let persistence;
   let writeTail = Promise.resolve();
   let closed = false;
 
   function store() {
-    database ??= (file ? fs.readFile(file, 'utf8').then(JSON.parse).catch(error => {
-      if (error.code === 'ENOENT') return { version, views: [], links: [] };
+    database ??= (file
+      ? require('./view-store.cjs').openViewStore(file, legacyFile).then(backend => {
+        persistence = backend;
+        return backend.read();
+      })
+      : Promise.resolve({ views: [], links: [], groups: [] })
+    ).catch(error => {
+      if (error.code === 'STORE_VERSION') throw error;
+      console.error('Unable to read the view library:', error.message);
       throw visionError('STORE_READ_FAILED', '无法读取本地视图库');
-    }) : Promise.resolve({ version, views: [], links: [] })).then(data => {
-      if (data?.version !== version || !Array.isArray(data.views) || !Array.isArray(data.links)) {
-        throw visionError('STORE_VERSION', '视图库版本不受支持');
-      }
-      if (data.groups !== undefined && !Array.isArray(data.groups)) {
-        throw visionError('STORE_VERSION', '视图库版本不受支持');
-      }
-      return { ...data, groups: data.groups ?? [] };
     });
     return database;
   }
@@ -108,19 +106,12 @@ function createViewService({ file, capture, isCurrent = () => true, onChanged })
       signalCheck(signal);
       const data = structuredClone(await store());
       const value = change(data);
-      if (file) {
-        const temporary = file + '.' + randomUUID() + '.tmp';
-        try {
-          await fs.mkdir(path.dirname(file), { recursive: true });
-          await fs.writeFile(temporary, JSON.stringify(data), { flag: 'wx', mode: 0o600 });
-          signalCheck(signal);
-          await fs.rename(temporary, file);
-        } catch (error) {
-          if (error.code === 'CANCELLED') throw error;
-          throw visionError('STORE_WRITE_FAILED', '无法保存本地视图库');
-        } finally {
-          await fs.rm(temporary, { force: true }).catch(() => {});
-        }
+      signalCheck(signal);
+      try {
+        persistence?.save(data);
+      } catch (error) {
+        console.error('Unable to save the view library:', error.message);
+        throw visionError('STORE_WRITE_FAILED', '无法保存本地视图库');
       }
       database = Promise.resolve(data);
       try {
@@ -164,8 +155,25 @@ function createViewService({ file, capture, isCurrent = () => true, onChanged })
     return feature;
   }
 
+  function targetsFor(view) {
+    const targets = new Map();
+    for (const feature of view.features) {
+      if (!feature.targetId) continue;
+      if (!targets.has(feature.targetId)) targets.set(feature.targetId, []);
+      targets.get(feature.targetId).push(feature);
+    }
+    return [...targets].map(([targetId, features]) => {
+      const states = [...new Set(features.map(feature => feature.state).filter(Boolean))];
+      const required = features.filter(feature => feature.role === 'required');
+      if (required.length !== 1 || required[0].searchRegion) return { targetId, states };
+      const { region, aspect } = required[0];
+      const { x, y, width, height } = region;
+      return { targetId, states, aspect, region, point: { x: x + width / 2, y: y + height / 2 } };
+    });
+  }
+
   function describeView(view) {
-    return { ...view, groupId: view.groupId ?? null, features: view.features.map(publicFeature) };
+    return { ...view, groupId: view.groupId ?? null, features: view.features.map(publicFeature), targets: targetsFor(view) };
   }
 
   function holdFrame(frame) {
@@ -237,6 +245,9 @@ function createViewService({ file, capture, isCurrent = () => true, onChanged })
     const result = await matcher.run(operation, { ...args, frame }, signal);
     if (!isCurrent(frame)) throw visionError('SESSION_CHANGED', '投屏会话或画面方向已变化，请重新识别');
     const { frameId, capturedAt, width, height } = frame;
+    const recognized = operation === 'recognize' ? result : result.observed ?? { status: 'matched', viewId: args.viewId };
+    try { onRecognized?.({ status: recognized.status, viewId: recognized.viewId, frameId, capturedAt }); }
+    catch (error) { console.error('Unable to report the recognized view:', error.message); }
     return { frameId, capturedAt, width, height, ...result, elapsedMs: performance.now() - start };
   }
 
@@ -261,8 +272,9 @@ function createViewService({ file, capture, isCurrent = () => true, onChanged })
         return apps.get(appId);
       };
       for (const { appId, groupId, name } of data.groups) appFor(appId).groups.push({ groupId, name });
-      for (const { appId, viewId, name, groupId } of data.views) {
-        appFor(appId).views.push({ viewId, name, groupId: groupId ?? null });
+      for (const view of data.views) {
+        const { appId, viewId, name, groupId } = view;
+        appFor(appId).views.push({ viewId, name, groupId: groupId ?? null, targets: targetsFor(view) });
       }
       return { apps: [...apps.values()] };
     },
@@ -397,6 +409,8 @@ function createViewService({ file, capture, isCurrent = () => true, onChanged })
     closed = true;
     await matcher.close();
     await writeTail;
+    await database?.catch(() => {});
+    persistence?.close();
     references.clear();
   }
 

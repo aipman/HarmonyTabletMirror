@@ -400,8 +400,10 @@ async function captureActive(request, signal) {
 
 function visualViews() {
   viewService ??= require('./view-service.cjs').createViewService({
-    file: path.join(app.getPath('userData'), 'visual-views.json'),
+    file: path.join(app.getPath('userData'), 'visual-views.sqlite'),
+    legacyFile: path.join(app.getPath('userData'), 'visual-views.json'),
     onChanged: () => event('view-library-changed'),
+    onRecognized: result => event('view-recognized', result),
     capture: signal => captureActive({ kind: 'pixels' }, signal),
     isCurrent: frame => active && !active.closing && active.viewSessionId === frame.sessionId && active.screenId === frame.screenId,
   });
@@ -522,6 +524,7 @@ async function configureMcp({ enabled, host, port }) {
     const { createMcpTools } = require('./mcp-tools.cjs');
     const server = await startMcpServer({
       host, port, tools: artifacts => createMcpTools(mcpActions(controller.signal), artifacts, locale),
+      onActivity: activity => event('mcp-activity', activity),
     });
     mcp = { server, controller };
     mcpPreference = { host, port };

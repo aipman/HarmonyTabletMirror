@@ -30,7 +30,7 @@ description: Use when an agent needs to inspect or operate a USB-connected Harmo
 1. 调用 `list_feature_algorithms` 查看参数。用 `capture_frame` 保存彩色参考帧和独立测试帧，再调用 `create_view`（如 `{"appId":"game","name":"每日打卡"}`）。
 2. 用 `create_view_feature` 登记必要的视图证据。示例结构为 `{"viewId":"<ID>","frameRef":"<artifact.uri>","feature":{"kind":"template","region":{"x":0.05,"y":0.12,"width":0.15,"height":0.1},"role":"required"}}`。以实际截图框选，区域以设备画面归一化宽高表示。
 3. 为按钮特征指定 `targetId`，可选填 `state`，例如同一目标的 `ready` 和 `done`。按钮可移动时加 `searchRegion`。文字特征提供 `params.expectedText`，默认整行匹配。`textMode: "sparse"` 可用来扫描短词。用 `probe_view_features` 对比标注为 `expected: true` 或 `false` 的样本，再用 `test_view_feature` 独立复测。
-4. 操作前调用 `recognize_view`。需要按钮时用 `locate_view_target`，传 `viewId`、`targetId`。可加 `sameRowAs` 将查找限制在另一目标所在行。确认 `matched` 和预期状态后，将结果的 `point` 传给 `tap`。操作后重新识别核对结果。出现 `ambiguous` 或 `unrecognized` 时，重新取帧或补充区分特征。
+4. 操作前调用 `recognize_view`。用 `get_view_details` 读取 `view.targets` 中的按钮。目标带 `point` 时，在同一视图和画面比例下可直接点击保存的位置。布局有变化、需要确认按钮状态或目标缺少 `point` 时，再传 `viewId`、`targetId` 调用 `locate_view_target`。可加 `sameRowAs` 将查找限制在另一目标所在行。操作后重新识别核对结果，出现 `ambiguous` 或 `unrecognized` 时等画面稳定后重试。
 
 `list_views` 查询已登记特征，`set_view_feature_role` 更新必要、辅助或待验证角色。`link_views` 记录同一应用内的跳转，配合 `recognize_view.previousViewId` 优先比较相关视图。
 

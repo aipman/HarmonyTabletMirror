@@ -7,9 +7,9 @@ const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
 const { StreamableHTTPClientTransport } = require('@modelcontextprotocol/sdk/client/streamableHttp.js');
 const { z } = require('zod');
 
-async function fixture(t) {
+async function fixture(t, onActivity) {
   const server = await startMcpServer({
-    host: '127.0.0.1', port: 0,
+    host: '127.0.0.1', port: 0, onActivity,
     tools: api => [{
       name: 'artifact_test',
       description: 'Example download',
@@ -23,6 +23,28 @@ async function fixture(t) {
   t.after(() => server.close());
   return server;
 }
+
+test('attributes live tool activity to the initializing MCP client', async t => {
+  const activity = [];
+  const server = await fixture(t, entry => activity.push(entry));
+  const clients = await Promise.all(['navigation-agent', 'setup-agent'].map(async name => {
+    const client = new Client({ name, version: '1.0.0' });
+    t.after(() => client.close());
+    await client.connect(new StreamableHTTPClientTransport(new URL(server.url), {
+      requestInit: { headers: authenticated(server) },
+    }));
+    return client;
+  }));
+  await Promise.all(clients.map(client => client.callTool({ name: 'artifact_test', arguments: { body: 'private' } })));
+  for (const agent of ['navigation-agent', 'setup-agent']) {
+    const events = activity.filter(entry => entry.agent === agent);
+    assert.deepEqual(events.map(entry => [entry.command, entry.status]), [
+      ['artifact_test', 'running'], ['artifact_test', 'completed'],
+    ]);
+    assert.equal(events[0].id, events[1].id);
+  }
+  assert.ok(activity.every(entry => !JSON.stringify(entry).includes('private')));
+});
 
 function authenticated(server, headers = {}) {
   return { authorization: 'Bearer ' + server.token, ...headers };

@@ -40,6 +40,12 @@ With the desktop app running, call the view library from the release directory:
 
 Use `./hmt-view` on macOS or `npm run view -- list_view_library` when running from source. The CLI connects to the local desktop app and uses the same view command names and arguments as MCP. `capture_view_reference` gets a CLI `frameRef` for registration or testing.
 
+## Move the view library
+
+The desktop client stores its view library in `visual-views.sqlite` in its user data folder. On first access after upgrading, it imports the older `visual-views.json` with view IDs, target positions, and transitions intact. It keeps the original JSON as a backup.
+
+Quit the desktop client on both computers before copying `visual-views.sqlite` into the destination client's user data folder. The default folders are `%APPDATA%\鸿蒙高性能投屏` on Windows and `~/Library/Application Support/鸿蒙高性能投屏` on macOS. Installations upgraded from the previous product name can still use the neighboring `鸿蒙平板投屏` folder. Back up any existing database at the destination.
+
 ## Build the packages
 
 Run `npm ci` using Node.js 22.12 or later. Place each platform's HDC, USB library, and notice from the [OpenHarmony SDK](https://repo.huaweicloud.com/openharmony/os/6.1-Release/) in its target directory under `dist/host-tools`. Use `win32-x64/hdc`, `darwin-arm64/hdc`, or `darwin-x64/hdc`. Download the [HOScrcpy SDK JAR](https://gitcode.com/OpenHarmonyToolkitsPlaza/HOScrcpy/releases/download/v1.0.16-beta/hosScrcpy-1.0.18-beta.jar) to `dist/host-tools/hosScrcpy-1.0.18-beta.jar`.

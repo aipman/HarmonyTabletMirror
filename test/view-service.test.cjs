@@ -6,6 +6,42 @@ const { mkdtemp, rm, writeFile } = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 
+test('migrates the JSON view library once into a portable SQLite file', async t => {
+  const { createViewService } = require('../desktop/view-service.cjs');
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'hmt-sqlite-test-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = path.join(directory, 'visual-views.sqlite');
+  const legacyFile = path.join(directory, 'visual-views.json');
+  const view = { appId: 'game', name: 'Menu', viewId: 'menu', features: [{
+    featureId: 'saved-button', targetId: 'Open', role: 'required', kind: 'template',
+    region: { x: 0.125, y: 0.25, width: 0.25, height: 0.25 }, aspect: 2,
+  }] };
+  await writeFile(legacyFile, JSON.stringify({ version: 1, views: [view], links: [] }));
+  const locations = [];
+  const initial = createViewService({ file, legacyFile, onRecognized: result => locations.push(result) });
+  try {
+    const migrated = await initial.call('getViewDetails', { viewId: 'menu' });
+    assert.equal(migrated.view.name, 'Menu');
+    assert.deepEqual(migrated.view.targets[0].point, { x: 0.25, y: 0.375 });
+    await initial.call('createView', { appId: 'game', name: 'Home' });
+  } finally {
+    await initial.close();
+  }
+  const { readFile, copyFile } = require('node:fs/promises');
+  assert.equal((await readFile(file)).subarray(0, 15).toString(), 'SQLite format 3');
+  const exported = path.join(directory, 'moved.sqlite');
+  await copyFile(file, exported);
+  const reopened = createViewService({ file: exported, legacyFile, capture: async () => frame(10, 'live'),
+    onRecognized: result => locations.push(result) });
+  try {
+    assert.deepEqual((await reopened.call('listViews', { appId: 'game' })).views.map(item => item.name), ['Menu', 'Home']);
+    await reopened.call('recognizeView', { appId: 'game' });
+    assert.equal(locations[0].status, 'unrecognized');
+  } finally {
+    await reopened.close();
+  }
+});
+
 const region = { x: 0.1, y: 0.2, width: 0.15, height: 0.2 };
 const searchRegion = { x: 0, y: 0, width: 1, height: 1 };
 
@@ -25,13 +61,17 @@ function frame(blockX, frameId) {
 test('locates a relocated visual button and reuses definitions after restart', async t => {
   const { createViewService } = require('../desktop/view-service.cjs');
   const directory = await mkdtemp(path.join(os.tmpdir(), 'hmt-view-test-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  const file = path.join(directory, 'views.json');
+  let reopened;
+  const file = path.join(directory, 'views.sqlite');
   const reference = frame(10, 'reference');
   let live = frame(58, 'live');
   const options = { file, capture: async () => live };
   const service = createViewService(options);
-  t.after(() => service.close());
+  t.after(async () => {
+    await reopened?.close();
+    await service.close();
+    await rm(directory, { recursive: true, force: true });
+  });
   const { viewId } = await service.call('createView', { appId: 'game', name: 'Daily' });
   const feature = {
     region, searchRegion, kind: 'color', params: { color: '#f00000' }, role: 'required',
@@ -41,8 +81,7 @@ test('locates a relocated visual button and reuses definitions after restart', a
   await service.call('createViewFeature', {
     viewId, frameRef: 'reference', feature: { ...feature, targetId: 'claim', state: 'ready' },
   }, context);
-  const reopened = createViewService(options);
-  t.after(() => reopened.close());
+  reopened = createViewService(options);
   const result = await reopened.call('locateViewTarget', { viewId, targetId: 'claim' });
   assert.equal(result.status, 'matched');
   assert.equal(result.frameId, 'live');
@@ -109,23 +148,27 @@ test('does not choose an arbitrary button when two matches appear in the search 
 test('loads legacy views into the library and keeps view IDs and links when moving them between groups', async t => {
   const { createViewService } = require('../desktop/view-service.cjs');
   const directory = await mkdtemp(path.join(os.tmpdir(), 'hmt-view-tree-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  const file = path.join(directory, 'views.json');
+  let reopened;
+  const file = path.join(directory, 'views.sqlite');
+  const legacyFile = path.join(directory, 'views.json');
   const legacy = { appId: '绝对演绎', name: '每日打卡', viewId: 'daily', features: [] };
-  await writeFile(file, JSON.stringify({ version: 1, views: [legacy], links: [] }));
+  await writeFile(legacyFile, JSON.stringify({ version: 1, views: [legacy], links: [] }));
   let changes = 0;
-  const service = createViewService({ file, onChanged: () => { changes++; } });
-  t.after(() => service.close());
+  const service = createViewService({ file, legacyFile, onChanged: () => { changes++; } });
+  t.after(async () => {
+    await reopened?.close();
+    await service.close();
+    await rm(directory, { recursive: true, force: true });
+  });
   const first = await service.call('listViewLibrary', {});
-  assert.deepEqual(first.apps[0].views, [{ viewId: 'daily', name: '每日打卡', groupId: null }]);
+  assert.deepEqual(first.apps[0].views, [{ viewId: 'daily', name: '每日打卡', groupId: null, targets: [] }]);
   const { groupId } = await service.call('createViewGroup', { appId: legacy.appId, name: '日常' });
   const { viewId: home } = await service.call('createView', { appId: legacy.appId, name: '主页', groupId });
   await service.call('linkViews', { fromViewId: home, toViewId: 'daily' });
   await service.call('moveView', { viewId: 'daily', groupId });
   const other = await service.call('createViewGroup', { appId: 'other', name: '日常' });
   await assert.rejects(service.call('moveView', { viewId: 'daily', groupId: other.groupId }), { code: 'INVALID_ARGUMENT' });
-  const reopened = createViewService({ file });
-  t.after(() => reopened.close());
+  reopened = createViewService({ file });
   const persisted = await reopened.call('getViewDetails', { viewId: 'daily' });
   assert.equal(persisted.view.groupId, groupId);
   assert.equal(persisted.links[0].fromViewId, home);
@@ -143,5 +186,5 @@ test('removing a view group preserves its views and moves them to ungrouped', as
   await service.call('removeViewGroup', { groupId });
   const { apps } = await service.call('listViewLibrary', {});
   assert.deepEqual(apps[0].groups, []);
-  assert.deepEqual(apps[0].views, [{ viewId, name: 'Home', groupId: null }]);
+  assert.deepEqual(apps[0].views, [{ viewId, name: 'Home', groupId: null, targets: [] }]);
 });

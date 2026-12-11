@@ -11,6 +11,7 @@
   let reference;
   let apps = [];
   let details;
+  let recognizedView;
   let dragging;
   let pending = false;
   let refreshRequested = false;
@@ -122,8 +123,18 @@
 
   function markSelectedView() {
     for (const button of element('tree').querySelectorAll('[data-view-id]')) {
-      if (button.dataset.viewId === selected()?.viewId) button.setAttribute('aria-current', 'true');
+      const chosen = button.dataset.viewId === selected()?.viewId;
+      if (chosen) button.setAttribute('aria-current', 'true');
       else button.removeAttribute('aria-current');
+      const targets = button.nextElementSibling;
+      if (targets) targets.hidden = !chosen;
+      const recognized = button.dataset.viewId === recognizedView;
+      button.querySelector('.view-current-tag').hidden = !recognized;
+      if (recognized) {
+        for (let parent = button.closest('details'); parent; parent = parent.parentElement.closest('details')) {
+          parent.open = true;
+        }
+      }
     }
   }
 
@@ -148,6 +159,7 @@
 
   function renderTree() {
     const tree = element('tree');
+    const scrollTop = tree.scrollTop;
     const open = new Map([...tree.querySelectorAll('details')].map(item => [item.dataset.branch, item.open]));
     const focusedView = document.activeElement?.dataset.viewId;
     const nodes = apps.map(app => {
@@ -161,7 +173,26 @@
           button.textContent = view.name;
           button.dataset.viewId = view.viewId;
           button.addEventListener('click', run(() => showView(view.viewId)));
-          leaves.append(button);
+          const latest = document.createElement('span');
+          latest.className = 'view-current-tag';
+          latest.textContent = t('最近识别的视图');
+          latest.hidden = true;
+          button.append(latest);
+          const leaf = document.createElement('div');
+          leaf.className = 'view-leaf';
+          leaf.append(button);
+          if (view.targets?.length) {
+            const targets = document.createElement('ul');
+            targets.className = 'view-leaf-targets';
+            targets.hidden = true;
+            for (const target of view.targets) {
+              const item = document.createElement('li');
+              item.textContent = target.targetId;
+              targets.append(item);
+            }
+            leaf.append(targets);
+          }
+          leaves.append(leaf);
         }
         if (!leaves.childElementCount && group.groupId === null) continue;
         if (!leaves.childElementCount) {
@@ -181,6 +212,7 @@
       tree.replaceChildren(empty);
     }
     markSelectedView();
+    tree.scrollTop = scrollTop;
     if (focusedView) {
       [...tree.querySelectorAll('[data-view-id]')].find(item => item.dataset.viewId === focusedView)?.focus({ preventScroll: true });
     }
@@ -196,15 +228,10 @@
     refreshFeatures(preserveFeature ? value('feature') : '');
     const targetList = element('target-list');
     targetList.replaceChildren();
-    const targets = new Map();
-    for (const feature of view?.features ?? []) {
-      if (!feature.targetId) continue;
-      if (!targets.has(feature.targetId)) targets.set(feature.targetId, new Set());
-      if (feature.state) targets.get(feature.targetId).add(feature.state);
-    }
-    for (const [targetId, states] of targets) {
+    for (const { targetId, states, point } of view?.targets ?? []) {
       const item = document.createElement('li');
-      item.textContent = [targetId, ...states].join(' · ');
+      item.textContent = [targetId, ...states,
+        point && [number(point.x), number(point.y)].join(', ')].filter(Boolean).join(' · ');
       targetList.append(item);
     }
     element('targets').hidden = !targetList.childElementCount;
@@ -281,7 +308,6 @@
   }
 
   function requestRefresh() {
-    if (!panel.open) return;
     if (pending) refreshRequested = true;
     else void run(() => refresh(), true)();
   }
@@ -290,13 +316,14 @@
     return async () => {
       if (pending) return;
       pending = true;
-      if (!quiet) element('status').textContent = t('正在处理…');
+      const status = element(panel.open ? 'status' : 'sidebar-status');
+      if (!quiet) status.textContent = t('正在处理…');
       try {
         const message = await task();
-        if (!quiet) element('status').textContent = message || '';
+        status.textContent = quiet ? '' : message || '';
       } catch (error) {
         const text = error.message.replace(/^Error invoking remote method '[^']+': Error: /, '');
-        element('status').textContent = hmtI18n.localizeDiagnostic(locale, text);
+        status.textContent = hmtI18n.localizeDiagnostic(locale, text);
       } finally {
         pending = false;
         if (refreshRequested) {
@@ -313,6 +340,10 @@
     await refresh();
   }));
   tablet.viewLibraryChanged(requestRefresh);
+  tablet.viewRecognized(result => {
+    recognizedView = result.status === 'matched' ? result.viewId : undefined;
+    markSelectedView();
+  });
   element('app').addEventListener('change', () => useContext(value('app'), null));
   element('group').addEventListener('change', updateGroupActions);
   element('move-group').addEventListener('change', () => {
@@ -412,4 +443,5 @@
     const result = await call('locateViewTarget', { viewId: selected()?.viewId, targetId });
     return resultText(result);
   }));
+  requestRefresh();
 })();
