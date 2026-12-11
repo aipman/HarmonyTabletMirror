@@ -7,7 +7,7 @@ const path = require('node:path');
 const historyLimit = 300;
 const resultFields = [
   'status', 'code', 'reason', 'viewName', 'viewType', 'name', 'targetId', 'role', 'state',
-  'viewId', 'featureId', 'groupId', 'width', 'height', 'retryAfterMs', 'elapsedMs', 'score', 'ok',
+  'viewId', 'featureId', 'featureKind', 'groupId', 'width', 'height', 'retryAfterMs', 'elapsedMs', 'score', 'threshold', 'ok',
 ];
 
 function safeText(value) {
@@ -23,6 +23,13 @@ function summarizeActivity(value) {
     const field = data[key];
     if (typeof field === 'string') result[key] = safeText(field);
     else if (typeof field === 'boolean' || Number.isFinite(field)) result[key] = field;
+  }
+  if (data.matchFeature) {
+    const { featureId, kind, score, threshold } = data.matchFeature;
+    if (typeof featureId === 'string') result.featureId = safeText(featureId);
+    if (typeof kind === 'string') result.featureKind = safeText(kind);
+    if (Number.isFinite(score)) result.score = score;
+    if (Number.isFinite(threshold)) result.threshold = threshold;
   }
   for (const key of ['apps', 'views', 'targets', 'devices', 'links', 'results']) {
     if (Array.isArray(data[key])) result[key] = data[key].length;

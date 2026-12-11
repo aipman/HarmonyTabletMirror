@@ -29,6 +29,8 @@ Games and custom interfaces can be recognized directly from mirrored pixels. Col
 
 Call `recognize_view` first. If it matches a `"loading"` or `"logo"` view, wait for `retryAfterMs` and recognize again. Normal transitions can be handled using the text results alone. Use `capture_frame` for a persistent miss, an ambiguous result, or a new visual feature that needs a reference. Register actual loading and logo screens with stable local evidence such as a title or icon.
 
+On a match, `matchFeature` identifies the feature used for the highlighted region and reports its `kind`, `score`, and configured `threshold`. Set `diagnostics: true` to inspect each feature's type and match result.
+
 Save observations as you go. Register each new screen immediately with `create_view`, setting its name, `viewType`, and short `description`. Call `update_view` as you learn more. Use `create_view_feature` for each identified button, state, or distinguishing feature, with `role: "draft"` while validation is pending. Reuse the same `artifact.uri` for items visible in the same frame. Use `set_view_feature_role` after retesting and call `link_views` as soon as a transition is confirmed. Each write updates the desktop tree.
 
 1. Call `list_feature_algorithms` for parameters. After registering the view, use `capture_frame` for one color reference. Capture independent samples when testing.

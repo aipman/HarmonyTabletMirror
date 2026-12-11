@@ -256,6 +256,7 @@ function createViewService({ file, legacyFile, capture, isCurrent = () => true, 
     } : {};
     try {
       onRecognized?.({ status: recognized?.status, viewId: recognized?.viewId, bounds: recognized?.bounds,
+        matchFeature: recognized?.matchFeature,
         frameId, capturedAt, ...metadata });
     }
     catch (error) { console.error('Unable to report the recognized view:', error.message); }
@@ -387,7 +388,8 @@ function createViewService({ file, legacyFile, capture, isCurrent = () => true, 
     async testViewFeature({ featureId, frameRef }, context) {
       const feature = getFeature(await store(), featureId);
       const [frame] = await loadFrames([frameRef], context);
-      return { featureId, frameId: frame.frameId, ...await matcher.run('test', { frame, feature }, context.signal) };
+      return { featureId, frameId: frame.frameId, kind: feature.kind, threshold: feature.params.threshold,
+        ...await matcher.run('test', { frame, feature }, context.signal) };
     },
     setViewFeatureRole({ featureId, role }, { signal }) {
       return update(data => {

@@ -6,7 +6,7 @@
   const canvas = element('sample');
   const context = canvas.getContext('2d');
   const preset = new Map();
-  const labels = { color: '颜色', template: '图像模板匹配', contour: '边缘／轮廓匹配', text: '文字识别' };
+  const labels = hmtI18n.viewFeatureLabels;
   let image;
   let reference;
   let apps = [];
@@ -120,6 +120,11 @@
     if ([...element('group').options].some(item => item.value === groupId)) element('group').value = groupId;
     updateGroupActions();
     element('recognize').disabled = !value('app');
+    syncQuickRecognition();
+  }
+
+  function syncQuickRecognition() {
+    element('quick-recognize').disabled = pending || !activeApp()?.views.length;
   }
 
   function markSelectedView() {
@@ -308,11 +313,13 @@
     const statuses = {
       matched: '已匹配', unrecognized: '未识别', miss: '未匹配', ambiguous: '匹配有歧义', unavailable: '无法判断',
     };
+    const match = result.matchFeature ?? result;
     const info = [
       t(statuses[result.status] ?? '视图操作完成。'),
-      result.viewId && activeApp()?.views.find(view => view.viewId === result.viewId)?.name,
+      result.viewName ?? activeApp()?.views.find(view => view.viewId === result.viewId)?.name,
       result.state, result.point && [number(result.point.x), number(result.point.y)].join(', '),
-      Number.isFinite(result.score) && Math.round(result.score * 100) + '%',
+      recognitionFeatureText(match),
+      Number.isFinite(match.threshold) && t('阈值 {score}%', { score: Math.round(match.threshold * 100) }),
     ];
     return info.filter(Boolean).join(' · ');
   }
@@ -326,16 +333,22 @@
     return async () => {
       if (pending) return;
       pending = true;
+      syncQuickRecognition();
       const status = element(panel.open ? 'status' : 'sidebar-status');
-      if (!quiet) status.textContent = t('正在处理…');
+      if (!quiet) {
+        delete status.dataset.error;
+        status.textContent = t('正在处理…');
+      }
       try {
         const message = await task();
-        status.textContent = quiet ? '' : message || '';
+        if (!quiet) status.textContent = message || '';
       } catch (error) {
+        status.dataset.error = 'true';
         const text = error.message.replace(/^Error invoking remote method '[^']+': Error: /, '');
         status.textContent = hmtI18n.localizeDiagnostic(locale, text);
       } finally {
         pending = false;
+        syncQuickRecognition();
         if (refreshRequested) {
           refreshRequested = false;
           requestRefresh();
@@ -451,11 +464,13 @@
     await refresh();
     return t('特征已保存');
   }));
-  element('recognize').addEventListener('click', run(async () => {
+  const recognize = run(async () => {
     const result = await call('recognizeView', { appId: value('app'), previousViewId: selected()?.viewId });
     if (result.viewId) await showView(result.viewId);
     return resultText(result);
-  }));
+  });
+  element('recognize').addEventListener('click', recognize);
+  element('quick-recognize').addEventListener('click', recognize);
   element('locate').addEventListener('click', run(async () => {
     const targetId = value('target') || feature()?.targetId;
     const result = await call('locateViewTarget', { viewId: selected()?.viewId, targetId });

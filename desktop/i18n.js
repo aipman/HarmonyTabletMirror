@@ -1,6 +1,7 @@
 'use strict';
 
 (() => {
+  const viewFeatureLabels = { color: '颜色', template: '图像模板匹配', contour: '边缘／轮廓匹配', text: '文字识别' };
   const english = {
     '视图库': 'View library',
     '管理视图': 'Manage views',
@@ -365,6 +366,8 @@
     '边缘／轮廓匹配': 'Edge / contour',
     '文字识别': 'Text (OCR)',
     '已匹配': 'Matched',
+    '匹配度 {score}%': 'Match {score}%',
+    '阈值 {score}%': 'Threshold {score}%',
     '未识别': 'Unrecognized',
     '未匹配': 'No match',
     '匹配有歧义': 'Ambiguous match',
@@ -453,7 +456,7 @@
     return t(message);
   }
 
-  const i18n = { chooseLocale, translator, localizeDiagnostic };
+  const i18n = { chooseLocale, translator, localizeDiagnostic, viewFeatureLabels };
   if (typeof module === 'object' && module.exports) module.exports = i18n;
   else globalThis.hmtI18n = i18n;
 })();

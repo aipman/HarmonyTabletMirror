@@ -32,7 +32,7 @@ async function evaluate(frame, compare, features, restrict) {
   if (!required.length) return { status: 'unrecognized', evidence };
   for (const item of required) {
     const result = await compare(item, restrict);
-    evidence.push({ featureId: item.featureId, ...result });
+    evidence.push({ featureId: item.featureId, kind: item.kind, threshold: item.params.threshold, ...result });
     if (result.status !== 'matched') {
       return { status: result.status === 'ambiguous' ? 'ambiguous' : 'unrecognized', evidence };
     }
@@ -42,12 +42,13 @@ async function evaluate(frame, compare, features, restrict) {
   const auxiliary = relevant.filter(feature => feature.role === 'support');
   for (const item of auxiliary) {
     const result = await compare(item, restrict);
-    evidence.push({ featureId: item.featureId, ...result });
+    evidence.push({ featureId: item.featureId, kind: item.kind, threshold: item.params.threshold, ...result });
     if (result.status === 'matched') support++;
   }
-  const bounds = evidence.slice(0, required.length).map(result => result.bounds).reduce((a, b) =>
-    a.width * a.height <= b.width * b.height ? a : b);
-  return { status: 'matched', bounds, evidence, support };
+  const area = ({ bounds }) => bounds.width * bounds.height;
+  const anchor = evidence.slice(0, required.length).reduce((a, b) => area(a) <= area(b) ? a : b);
+  const { bounds, featureId, kind, score, threshold } = anchor;
+  return { status: 'matched', bounds, matchFeature: { featureId, kind, score, threshold }, evidence, support };
 }
 
 async function recognize(frame, compare, views, diagnostics = false) {
@@ -57,14 +58,18 @@ async function recognize(frame, compare, views, diagnostics = false) {
   for (const view of views) {
     const result = await evaluate(frame, compare, view.features.filter(item => !item.targetId));
     if (diagnostics) details.push({ viewId: view.viewId, ...result });
-    if (result.status === 'matched') matches.push({ viewId: view.viewId, bounds: result.bounds, support: result.support });
+    if (result.status === 'matched') {
+      const { bounds, matchFeature, support } = result;
+      matches.push({ viewId: view.viewId, bounds, matchFeature, support });
+    }
     if (result.status === 'ambiguous') uncertain.push(view.viewId);
   }
   matches.sort((a, b) => b.support - a.support);
   const [first, next] = matches;
   let conclusion;
   if (first && !uncertain.length && (!next || first.support > next.support)) {
-    conclusion = { status: 'matched', viewId: first.viewId, bounds: first.bounds };
+    const { viewId, bounds, matchFeature } = first;
+    conclusion = { status: 'matched', viewId, bounds, matchFeature };
   } else if (first || uncertain.length) {
     conclusion = { status: 'ambiguous', candidates: [...matches.map(item => item.viewId), ...uncertain] };
   } else {
@@ -89,7 +94,7 @@ async function locate(frame, compare, view, targetId, restrict) {
       const bounds = result.evidence.filter(item => features.some(f => f.featureId === item.featureId && f.role === 'required'))
         .map(item => item.bounds);
       if (bounds.some(box => separate(box, result.bounds))) ambiguous.push(state);
-      else matches.push({ state, bounds: result.bounds });
+      else matches.push({ state, bounds: result.bounds, matchFeature: result.matchFeature });
     }
     if (result.status === 'ambiguous') ambiguous.push(state);
   }

@@ -94,6 +94,7 @@ function drawRecognition() {
   recognitionOutline.style.top = canvas.offsetTop + y * canvas.offsetHeight + 'px';
   recognitionOutline.style.width = width * canvas.offsetWidth + 'px';
   recognitionOutline.style.height = height * canvas.offsetHeight + 'px';
+  recognitionOutline.dataset.align = x + width / 2 > 0.5 ? 'end' : 'start';
 }
 
 function clearRecognition() {
@@ -101,9 +102,19 @@ function clearRecognition() {
   drawRecognition();
 }
 
+function recognitionFeatureText(feature) {
+  const label = hmtI18n.viewFeatureLabels[feature?.kind];
+  const score = feature?.score;
+  return [
+    label && t(label),
+    Number.isFinite(score) && t('匹配度 {score}%', { score: Math.round(score * 100) }),
+  ].filter(Boolean).join(' · ');
+}
+
 tablet.viewRecognized(result => {
   recognizedBounds = result.status === 'matched' ? result.bounds : undefined;
-  recognitionOutline.firstElementChild.textContent = result.viewName ?? '';
+  recognitionOutline.firstElementChild.textContent = [result.viewName, recognitionFeatureText(result.matchFeature)]
+    .filter(Boolean).join(' · ');
   drawRecognition();
 });
 tablet.activityChanged(entry => {

@@ -53,18 +53,27 @@ test('returns a lightweight wait result and a highlight region for a registered 
   t.after(() => service.close());
   const { viewId } = await service.call('createView', { appId: 'game', name: 'Loading' });
   await service.call('updateView', { viewId, viewType: 'loading', description: 'Transition before home' });
-  await service.call('createViewFeature', { viewId, frameRef: 'reference',
+  const template = await service.call('createViewFeature', { viewId, frameRef: 'reference',
+    feature: { kind: 'template', region: { x: 0.06, y: 0.14, width: 0.25, height: 0.3 }, role: 'required' },
+  }, { readFrame: async () => sample });
+  const color = await service.call('createViewFeature', { viewId, frameRef: 'reference',
     feature: { kind: 'color', region, role: 'required' },
   }, { readFrame: async () => sample });
-  const result = await service.call('recognizeView', { appId: 'game' });
+  const result = await service.call('recognizeView', { appId: 'game', diagnostics: true });
   assert.equal(result.status, 'matched');
   assert.equal(result.viewType, 'loading');
   assert.equal(result.viewName, 'Loading');
   assert.ok(result.retryAfterMs >= 250);
   assert.deepEqual(result.bounds, region);
+  assert.equal(result.matchFeature.featureId, color.featureId);
+  assert.equal(result.matchFeature.kind, 'color');
+  assert.equal(result.matchFeature.threshold, color.params.threshold);
+  assert.ok(result.matchFeature.score >= result.matchFeature.threshold);
+  assert.equal(result.diagnostics[0].evidence.find(item => item.featureId === template.featureId).kind, 'template');
   assert.equal(result.image, undefined);
   assert.equal(result.artifact, undefined);
   assert.deepEqual(events[0].bounds, result.bounds);
+  assert.deepEqual(events[0].matchFeature, result.matchFeature);
   assert.equal((await service.call('getViewDetails', { viewId })).view.description, 'Transition before home');
 });
 

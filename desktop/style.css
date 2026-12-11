@@ -51,10 +51,11 @@ nav { grid-area: keys; justify-content: center; flex-wrap: wrap; }
   border: 2px solid #a1efd7; border-radius: 4px; box-shadow: 0 0 0 1px #101316;
 }
 #recognition-outline span {
-  position: absolute; top: -2px; left: -2px; translate: 0 -100%; max-width: min(70vw, 360px);
+  position: absolute; top: -2px; left: -2px; translate: 0 -100%; width: max-content; max-width: min(70vw, 360px);
   padding: 3px 6px; border-radius: 4px 4px 4px 0; color: #10251f; background: #a1efd7;
   font-size: 12px; font-weight: 650; overflow-wrap: anywhere;
 }
+#recognition-outline[data-align="end"] span { right: -2px; left: auto; border-radius: 4px 4px 0 4px; }
 footer { color: #a8b2ba; font-size: 12px; padding: 12px 22px 15px; }
 footer #status { min-width: 0; overflow-wrap: anywhere; }
 footer .session-details { display: flex; align-items: center; gap: 5px 12px; flex-wrap: wrap; justify-content: flex-end; }
@@ -101,6 +102,7 @@ footer .session-details { margin-left: auto; }
 .view-selection h3, .view-library h2 { font-size: 14px; margin: 0; overflow-wrap: anywhere; }
 .view-library { grid-area: library; display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; }
 .view-library-heading { display: flex; justify-content: space-between; align-items: center; gap: 4px 8px; flex-wrap: wrap; }
+.view-library-actions { display: flex; min-width: 0; gap: 4px; }
 .view-library-heading button { min-height: 28px; font-size: 12px; padding-inline: 8px; }
 #view-tree {
   background: #14181c; border: 1px solid #36404a; border-radius: 8px; padding: 5px;
@@ -119,7 +121,8 @@ footer .session-details { margin-left: auto; }
 .view-leaf-targets li { padding-block: 2px; }
 .view-current-tag { display: block; color: #a1efd7; font-size: 10px; margin-top: 2px; }
 .view-type-tag { color: #ffda91; font-size: 10px; font-weight: 550; margin-inline-start: 6px; }
-#view-sidebar-status { color: #ffc2af; font-size: 12px; margin: 0; overflow-wrap: anywhere; }
+#view-sidebar-status { color: #a1efd7; font-size: 12px; margin: 0; overflow-wrap: anywhere; }
+#view-sidebar-status[data-error="true"] { color: #ffc2af; }
 #view-sidebar-status:empty { display: none; }
 .activity-panel {
   flex: none; border: 1px solid #36404a; border-radius: 8px; background: #14181c; min-width: 0;

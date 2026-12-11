@@ -29,6 +29,8 @@ description: Use when an agent needs to inspect or operate a USB-connected Harmo
 
 先调用 `recognize_view`。命中 `viewType: "loading"` 或 `"logo"` 时，按返回的 `retryAfterMs` 等待后重试识别。正常转场只需要文本结果，只有持续未识别、出现歧义或需要登记新的视觉特征时才调用 `capture_frame`。为每个应用登记实际出现的 Logo 和加载页，使用固定的标题、标记或局部轮廓识别，别把动画中的内容当成必要特征。
 
+命中时，`matchFeature` 给出对应高亮区域的特征 ID、类型（`kind`）、匹配度（`score`）及登记阈值（`threshold`）。调试多特征视图时，可用 `diagnostics: true` 查看每条证据的类型和匹配结果。
+
 探索页面时，确认一项就写入一项。遇到新页面先用 `create_view` 登记名称、`viewType` 和简短 `description`。有新观察时用 `update_view` 更新说明。看到一个按钮、状态或辨识特征，就用 `create_view_feature` 写入该视图，尚待验证的特征先用 `role: "draft"`。同一画面里的多个项目复用同一个 `artifact.uri`。独立样本复测后再用 `set_view_feature_role` 升级，确认跳转后立即调用 `link_views`。桌面视图树会随每次写入更新。
 
 1. 调用 `list_feature_algorithms` 查看参数。登记视图后用 `capture_frame` 保存一张彩色参考帧，复测时再取独立样本。
