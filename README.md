@@ -25,12 +25,19 @@
 | 模块 | 技术 | 主要 API 或命令 |
 | --- | --- | --- |
 | 桌面客户端 | Electron、Node.js、JavaScript、HTML、CSS | `BrowserWindow`、`contextBridge`、`ipcMain`、`ipcRenderer` |
-| 桌面视频 | Chromium WebCodecs、Canvas 2D、MediaRecorder | `VideoDecoder` 解码 H.264，`CanvasRenderingContext2D` 绘制和截图，`MediaRecorder` 录制 WebM |
-| 鸿蒙采集 | ArkTS、ArkUI、HarmonyOS NDK、C++17、CMake | `OH_AVScreenCapture_StartScreenCaptureWithSurface`、`OH_VideoEncoder_GetSurface`、`OH_NativeDisplayManager_GetDefaultDisplayRotation`；通过 Node-API 连接 ArkTS 和 C++ |
-| 鸿蒙应用和资源 | AbilityKit、BackgroundTasksKit、ResourceManager | `getBundleInfoForSelfSync`、`startBackgroundRunning`、`getStringByNameSync` |
-| USB 传输与输入 | HDC、设备端 TCP、HarmonyOS UiTest | `hdc fport`、`hdc install`、`hdc shell uitest uiInput`，连续触控使用设备上的 UiTest RPC |
+| 桌面视频 | Chromium WebCodecs、Canvas 2D、MediaRecorder | `VideoDecoder` 解码 H.264，`CanvasRenderingContext2D` 绘制和截图，`HTMLCanvasElement.captureStream` 和 `MediaRecorder` 录制 WebM |
+| 鸿蒙应用和资源 | ArkTS、ArkUI、AbilityKit、ResourceManager、Node-API、C++17、CMake | `UIAbility.onWindowStageCreate` 加载界面，`bundleManager.getBundleInfoForSelfSync` 读取采集端版本，`resourceManager.getStringByNameSync` 获取本地化文字，Node-API 连接 ArkTS 和 C++ |
+| 鸿蒙后台录屏任务 | BackgroundTasksKit、WantAgent | `wantAgent.getWantAgent` 创建通知跳转，`backgroundTaskManager.startBackgroundRunning` 以系统的 `BackgroundMode.AUDIO_RECORDING` 申请录屏后台任务，`stopBackgroundRunning` 结束任务 |
+| 鸿蒙屏幕采集 | HarmonyOS NDK、AVScreenCapture、NativeWindow | `OH_AVScreenCapture_Create` 和 `OH_AVScreenCapture_Init` 配置采集。`OH_AVScreenCapture_SetStateCallback` 和 `OH_AVScreenCapture_SetErrorCallback` 处理录屏状态及错误。`OH_AVScreenCapture_StartScreenCaptureWithSurface` 把画面送入编码器的输入 Surface，结束时调用 `OH_AVScreenCapture_StopScreenCapture` 和 `OH_AVScreenCapture_Release` |
+| 鸿蒙硬件编码 | AVCodec、AVFormat、AVBuffer | `OH_AVCodec_GetCapabilityByCategory` 选择 H.264 硬件编码器，`OH_VideoEncoder_Configure` 配置编码参数，`OH_VideoEncoder_GetSurface` 获取输入 Surface。编码输出通过 `OH_VideoEncoder_RegisterCallback` 注册的回调送入传输队列 |
+| 鸿蒙显示参数 | Native Display Manager | `OH_NativeDisplayManager_GetDefaultDisplayWidth`、`OH_NativeDisplayManager_GetDefaultDisplayHeight` 和 `OH_NativeDisplayManager_GetDefaultDisplayRotation` 读取设备屏幕尺寸和方向 |
+| 鸿蒙音频设置 | AVScreenCapture 麦克风开关 | `OH_AVScreenCapture_SetMicrophoneEnabled(capture, false)` 关闭麦克风。当前 USB 投屏和 WebM 录制只包含视频画面 |
+| USB 视频传输 | HDC、TCP、HMT1 帧协议 | `hdc fport` 将电脑临时回环端口转发到所选设备的 `127.0.0.1:28711`。Node.js `net.createConnection` 读取带帧长度、标志和时间戳的 H.264 数据 |
+| 设备安装与输入 | HDC、HarmonyOS UiTest | `hdc install` 安装 HAP，`hdc shell uitest uiInput` 发送输入，连续触控使用设备上的 UiTest RPC |
 | MCP | `@modelcontextprotocol/sdk`、Zod、Streamable HTTP | `McpServer`、`StreamableHTTPServerTransport`；工具支持画面采集、控制和安装已签名 HAP |
 | 构建和签名 | npm、Electron Packager、DevEco Studio、Hvigor | `assembleHap` 构建采集 HAP，DevEco CLI 执行账号授权和调试签名材料生成 |
+
+华为开发者文档提供了采集、编码和端口转发接口的完整定义。 [AVScreenCapture](https://developer.huawei.com/consumer/cn/doc/harmonyos-references/capi-native-avscreen-capture-h/) · [视频编码](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-references/capi-native-avcodec-videoencoder-h/) · [HDC](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/hdc/)
 
 ## 源码目录
 
