@@ -63,7 +63,7 @@ test('help gives the normal device workflow and skill is downloadable without em
   assert.match(skill, /^---\r?\nname: harmony-mirror-mcp\r?\ndescription: Use when /);
   assert.match(skill, /capture_frame/);
   assert.match(skill, /record_video/);
-  assert.match(skill, /`input_text`.*\{"text":"绝对演绎"\}/);
+  assert.match(skill, /`input_text`.*\{"text":"设备设置"\}/);
   assert.match(skill, /resources\/read/);
   assert.match(skill, /uploadId/);
   assert.match(skill, /Authorization/);

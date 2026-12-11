@@ -33,7 +33,7 @@ description: Use when an agent needs to inspect or operate a USB-connected Harmo
 | `long_press` | `{"x":0.5,"y":0.5,"durationMs":600}` |
 | `swipe` | `{"points":[{"x":0.5,"y":0.82},{"x":0.5,"y":0.32}],"durationMs":350}` |
 | `keyboard` | `{"keys":["ShiftLeft","KeyA"],"repeat":1}` |
-| `input_text` | `{"text":"绝对演绎"}` |
+| `input_text` | `{"text":"设备设置"}` |
 | `system_key` | `{"key":"back"}` |
 
 `long_press` 的时长为 350–6000 毫秒，默认 600 毫秒。`swipe` 接受 2–64 个路径点和 30–10000 毫秒时长。先获取最新画面，再构造可重复的操作。`keyboard` 使用 DOM 物理键位（如 `KeyA`、`Digit1`、`Enter`、`ArrowDown`），组合键把修饰键放在普通键之前，`repeat` 的取值为 1–20。`system_key` 的有效值是 `back`、`home`、`recent`、`volumeUp`、`volumeDown`、`power`。

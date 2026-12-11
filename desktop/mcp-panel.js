@@ -22,10 +22,6 @@ function displayMcpControls() {
   mcpCopy.disabled = mcpBusy || !mcpRunning;
 }
 
-function mcpError(error) {
-  return String(error?.message || error).replace(/^Error invoking remote method '[^']+': Error: /, '');
-}
-
 async function updateMcp() {
   if (mcpBusy) return;
   mcpBusy = true;
@@ -37,12 +33,12 @@ async function updateMcp() {
     mcpRunning = config.enabled;
     setNetworks(config.networks, config.host);
     mcpPort.value = config.port;
-    mcpStatus.textContent = mcpRunning ? `MCP 已监听 ${config.host}:${config.port}` : '';
+    mcpStatus.textContent = mcpRunning ? t('MCP 已监听 {host}:{port}', config) : '';
   } catch (error) {
     const config = await tablet.mcpConfig().catch(() => null);
     mcpRunning = !!config?.enabled;
-    mcpStatus.textContent = mcpError(error);
-    if (mcpRunning) mcpStatus.textContent += ` · 仍在监听 ${config.host}:${config.port}`;
+    mcpStatus.textContent = message(error);
+    if (mcpRunning) mcpStatus.textContent += t(' · 仍在监听 {host}:{port}', config);
   } finally {
     mcpBusy = false;
     displayMcpControls();
@@ -59,9 +55,9 @@ for (const input of [mcpNetwork, mcpPort]) {
 mcpCopy.addEventListener('click', async () => {
   try {
     await tablet.mcpCopy();
-    mcpStatus.textContent = '已复制 Agent 接入提示词';
+    mcpStatus.textContent = t('已复制 Agent 接入提示词');
   } catch (error) {
-    mcpStatus.textContent = mcpError(error);
+    mcpStatus.textContent = message(error);
   }
 });
 void tablet.mcpConfig().then(config => {
@@ -70,4 +66,4 @@ void tablet.mcpConfig().then(config => {
   setNetworks(config.networks, config.host);
   mcpPort.value = config.port;
   displayMcpControls();
-}).catch(error => { mcpStatus.textContent = mcpError(error); });
+}).catch(error => { mcpStatus.textContent = message(error); });

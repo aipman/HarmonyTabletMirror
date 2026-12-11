@@ -1,5 +1,14 @@
 'use strict';
 
+const locale = tablet.locale || hmtI18n.chooseLocale(navigator.languages);
+const t = hmtI18n.translator(locale);
+document.documentElement.lang = locale;
+document.title = t(document.title);
+for (const element of document.querySelectorAll('[data-i18n]')) element.textContent = t(element.textContent);
+for (const element of document.querySelectorAll('[data-i18n-aria]')) {
+  element.setAttribute('aria-label', t(element.getAttribute('aria-label')));
+}
+
 const device = document.querySelector('#device');
 const version = document.querySelector('#version');
 const refresh = document.querySelector('#refresh');
@@ -24,7 +33,8 @@ let loggingIn = false;
 let pointer = null;
 
 function message(error) {
-  return (error?.message || String(error)).replace(/^Error invoking remote method '[^']+': Error: /, '');
+  const detail = (error?.message || String(error)).replace(/^Error invoking remote method '[^']+': Error: /, '');
+  return hmtI18n.localizeDiagnostic(locale, detail);
 }
 
 function buttons() {
@@ -33,11 +43,11 @@ function buttons() {
   install.disabled = device.disabled;
   installSigned.disabled = install.disabled;
   account.disabled = busy || installing || loggingIn;
-  account.textContent = loggingIn ? '等待授权…' : '华为账号签名授权';
-  install.textContent = installing ? '正在处理…' : '签名并安装投屏所需应用';
+  account.textContent = t(loggingIn ? '等待授权…' : '华为账号签名授权');
+  install.textContent = t(installing ? '正在处理…' : '签名并安装投屏所需应用');
   refresh.disabled = busy || scanning || installing;
   connection.disabled = session?.stopping || (!busy && (scanning || installing || loggingIn || !device.value));
-  connection.textContent = busy ? '断开' : '连接';
+  connection.textContent = t(busy ? '断开' : '连接');
   const acceptingInput = session?.firstFrame && !session.stopping && !session.inputPending;
   for (const key of keys) key.disabled = !acceptingInput;
   canvas.classList.toggle('touch-ready', !!session?.firstFrame && !session.stopping);
@@ -52,10 +62,10 @@ async function scan() {
     const devices = await tablet.devices();
     device.replaceChildren(...devices.map(item => new Option(item.label || item.id, item.id)));
     if (devices.some(item => item.id === selected)) device.value = selected;
-    if (!devices.length) device.replaceChildren(new Option('未检测到 USB 鸿蒙设备', ''));
-    status.textContent = devices.length ? 'USB 已就绪' : '请连接 USB 并在设备上授权调试';
+    if (!devices.length) device.replaceChildren(new Option(t('未检测到 USB 鸿蒙设备'), ''));
+    status.textContent = t(devices.length ? 'USB 已就绪' : '请连接 USB 并在设备上授权调试');
   } catch (error) {
-    device.replaceChildren(new Option('无法读取 USB 设备', ''));
+    device.replaceChildren(new Option(t('无法读取 USB 设备'), ''));
     status.textContent = message(error);
   } finally {
     scanning = false;
@@ -92,7 +102,7 @@ function clear(current, text) {
   buttons();
 }
 
-async function stop(text = '已断开') {
+async function stop(text = t('已断开')) {
   const current = session;
   if (!current || current.stopping) return;
   current.stopping = true;
@@ -110,12 +120,12 @@ async function stop(text = '已断开') {
 async function start() {
   if (!device.value || session || scanning || installing) return;
   if (!globalThis.VideoDecoder) {
-    status.textContent = '当前 Electron 环境无法使用 WebCodecs';
+    status.textContent = t('当前 Electron 环境无法使用 WebCodecs');
     return;
   }
   const current = { id: ++attempt, screen: null, decoder: null, sps: null, pps: null, firstFrame: false };
   session = current;
-  status.textContent = '正在连接。请在设备上允许屏幕共享…';
+  status.textContent = t('正在连接。请在设备上允许屏幕共享…');
   buttons();
   try {
     await tablet.connect(device.value, current.id);
@@ -132,14 +142,14 @@ tablet.mcpSession(({ deviceId, attempt }) => {
   }
   device.value = deviceId;
   session = { id: attempt, screen: null, decoder: null, sps: null, pps: null, firstFrame: false };
-  status.textContent = '正在通过 MCP 连接。请在设备上允许屏幕共享…';
+  status.textContent = t('正在通过 MCP 连接。请在设备上允许屏幕共享…');
   buttons();
 });
 
 function connectedStatus(current) {
-  if (current.touchError) return '兼容点击 · 实时触控未就绪 · ' + current.touchError;
-  if (current.touchReady) return '投屏中 · USB · 实时触控';
-  return current.touchReconnecting ? '投屏中 · 正在重连实时触控…' : '投屏中 · 正在连接实时触控…';
+  if (current.touchError) return t('兼容点击 · 实时触控未就绪 · {error}', { error: current.touchError });
+  if (current.touchReady) return t('投屏中 · USB · 实时触控');
+  return t(current.touchReconnecting ? '投屏中 · 正在重连实时触控…' : '投屏中 · 正在连接实时触控…');
 }
 
 function draw(current, frame) {
@@ -170,9 +180,9 @@ tablet.geometry(({ attempt, screen }) => {
   if (session?.id !== attempt || session.stopping) return;
   const current = session;
   current.screen = screen;
-  status.textContent = '请在设备允许屏幕共享，正在等候首帧…';
+  status.textContent = t('请在设备允许屏幕共享，正在等候首帧…');
   current.firstFrameTimeout = setTimeout(() => {
-    if (session === current && !current.firstFrame) void stop('未收到 H.264 首帧，请检查设备的录屏状态');
+    if (session === current && !current.firstFrame) void stop(t('未收到 H.264 首帧，请检查设备的录屏状态'));
   }, 75_000);
 });
 
@@ -201,7 +211,7 @@ tablet.video(({ attempt, packet }) => {
       if (!key || !codec || !current.pps) return;
       current.decoder = new VideoDecoder({
         output: frame => draw(current, frame),
-        error: error => { if (session === current) void stop('视频解码失败 · ' + message(error)); },
+        error: error => { if (session === current) void stop(t('视频解码失败 · {error}', { error: message(error) })); },
       });
       current.codec = codec;
       current.decoder.configure({
@@ -219,12 +229,12 @@ tablet.video(({ attempt, packet }) => {
       data,
     }));
   } catch (error) {
-    void stop('无法解码 H.264 · ' + message(error));
+    void stop(t('无法解码 H.264 · {error}', { error: message(error) }));
   }
 });
 
 tablet.ended(({ attempt, message }) => {
-  if (session?.id === attempt && !session.stopping) clear(session, message);
+  if (session?.id === attempt && !session.stopping) clear(session, hmtI18n.localizeDiagnostic(locale, message));
 });
 
 function point(event) {
@@ -245,7 +255,7 @@ async function control(action) {
     await tablet.control(current.id, action);
     if (session === current && !current.stopping) status.textContent = connectedStatus(current);
   } catch (error) {
-    if (session === current && !current.stopping) status.textContent = '控制失败 · ' + message(error);
+    if (session === current && !current.stopping) status.textContent = t('控制失败 · {error}', { error: message(error) });
   } finally {
     current.inputPending = false;
     buttons();
@@ -256,7 +266,7 @@ tablet.touchState(({ attempt, ready, message, reconnecting }) => {
   if (session?.id !== attempt || session.stopping) return;
   session.touchReady = ready;
   session.touchReconnecting = !!reconnecting;
-  session.touchError = message;
+  session.touchError = message && hmtI18n.localizeDiagnostic(locale, message);
   if (!ready && pointer?.live) releaseTouch();
   if (session.firstFrame) status.textContent = connectedStatus(session);
   buttons();
@@ -311,7 +321,7 @@ function updateKeyboardFocus() {
   const focused = document.activeElement === canvas && document.hasFocus();
   tablet.keyboardFocus(current.id, focused);
   keyboardHint.hidden = false;
-  keyboardHint.textContent = focused ? '键盘控制中 · Ctrl + Esc 退出' : '点击画面使用键盘';
+  keyboardHint.textContent = t(focused ? '键盘控制中 · Ctrl + Esc 退出' : '点击画面使用键盘');
 }
 function forwardKeyboard(event) {
   if (!session?.firstFrame || session.stopping || !document.hasFocus()) return;
@@ -328,7 +338,9 @@ window.addEventListener('focus', updateKeyboardFocus);
 window.addEventListener('blur', updateKeyboardFocus);
 tablet.keyboardReleaseFocus(() => connection.focus());
 tablet.keyboardError(({ attempt, message: detail }) => {
-  if (session?.id === attempt && !session.stopping) status.textContent = '键盘控制失败 · ' + detail;
+  if (session?.id === attempt && !session.stopping) {
+    status.textContent = t('键盘控制失败 · {error}', { error: hmtI18n.localizeDiagnostic(locale, detail) });
+  }
 });
 
 window.addEventListener('blur', releaseTouch);
@@ -337,10 +349,10 @@ account.addEventListener('click', async () => {
   if (account.disabled) return;
   loggingIn = true;
   buttons();
-  status.textContent = '请在打开的浏览器中完成华为账号授权…';
+  status.textContent = t('请在打开的浏览器中完成华为账号授权…');
   try {
     await tablet.loginHuawei();
-    status.textContent = '华为账号已授权';
+    status.textContent = t('华为账号已授权');
   } catch (error) {
     status.textContent = message(error);
   } finally {
@@ -349,17 +361,17 @@ account.addEventListener('click', async () => {
   }
 });
 
-tablet.installProgress(text => { if (installing) status.textContent = text; });
+tablet.installProgress(text => { if (installing) status.textContent = hmtI18n.localizeDiagnostic(locale, text); });
 
 async function installApp(useSignedFile) {
   if (install.disabled) return;
   const previous = status.textContent;
   installing = true;
   buttons();
-  status.textContent = '正在准备投屏采集应用的安装…';
+  status.textContent = t('正在准备投屏采集应用的安装…');
   try {
     const installed = await (useSignedFile ? tablet.installSigned(device.value) : tablet.install(device.value));
-    status.textContent = installed ? '已安装并打开「鸿蒙USB投屏」，请在设备上开启投屏' : previous;
+    status.textContent = installed ? t('已安装并打开「鸿蒙USB投屏」，请在设备上开启投屏') : previous;
   } catch (error) {
     status.textContent = message(error);
   } finally {

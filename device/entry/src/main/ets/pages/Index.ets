@@ -6,7 +6,7 @@ import capture from 'libcapture.so';
 @Component
 struct Index {
   @State private versionName: string = '';
-  @State private status: string = '等待开始';
+  @State private status: string = '';
   @State private active: boolean = false;
   @State private busy: boolean = false;
   private timer: number = -1;
@@ -24,13 +24,29 @@ struct Index {
     }
     this.timer = setInterval(() => {
       if (this.captureAttempted) {
-        this.status = capture.getStatus();
+        this.updateStatus();
         this.active = capture.isActive();
       }
       if (!this.active && !this.busy) {
         this.stopBackgroundTask();
       }
     }, 250);
+  }
+
+  private updateStatus(): void {
+    const result = capture.getStatus();
+    this.setStatus(result.key, result.errorCode);
+  }
+
+  private setStatus(key: string, detail?: string | number): void {
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    try {
+      this.status = detail === undefined
+        ? context.resourceManager.getStringByNameSync(key)
+        : context.resourceManager.getStringByNameSync(key, detail);
+    } catch {
+      this.status = '';
+    }
   }
 
   aboutToDisappear(): void {
@@ -61,10 +77,10 @@ struct Index {
       }
       this.captureAttempted = true;
       this.active = capture.start();
-      this.status = capture.getStatus();
+      this.updateStatus();
     } catch (error) {
       const failure = error as Error;
-      this.status = `无法启动后台录屏任务 ${failure.message}`;
+      this.setStatus('capture_background_failed', failure.message);
     } finally {
       this.busy = false;
     }
@@ -86,15 +102,15 @@ struct Index {
           Text($r('app.string.app_name'))
             .fontSize(31).fontWeight(FontWeight.Bold).fontColor('#142235').textAlign(TextAlign.Center)
           if (this.versionName) {
-            Text(`采集端版本 ${this.versionName}`)
+            Text($r('app.string.capture_version', this.versionName))
               .fontSize(14).fontColor('#43576E')
           }
           Text($r('app.string.pc_client_version'))
             .fontSize(14).fontColor('#43576E')
         }
-        Text('通过 USB 连接计算机设备。在计算机上点击连接后，请在鸿蒙设备上允许录屏。')
+        Text($r('app.string.capture_instructions'))
           .fontSize(16).fontColor('#43576E').textAlign(TextAlign.Center)
-        Button(this.active ? '停止投屏' : '开启投屏')
+        Button(this.active ? $r('app.string.capture_stop') : $r('app.string.capture_start'))
           .fontSize(17)
           .backgroundColor('#175BCB')
           .enabled(!this.busy)
@@ -105,7 +121,8 @@ struct Index {
             }
             this.startListening();
           })
-        Text(this.status).fontSize(14).fontColor('#43576E').textAlign(TextAlign.Center)
+        Text(this.status || $r('app.string.capture_idle'))
+          .fontSize(14).fontColor('#43576E').textAlign(TextAlign.Center)
       }
       .width('100%')
       .constraintSize({ maxWidth: 480 })

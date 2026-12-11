@@ -21,6 +21,7 @@
 #include <chrono>
 #include <deque>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -81,6 +82,11 @@ struct Packet {
     std::vector<uint8_t> data;
 };
 
+struct CaptureStatus {
+    std::string key;
+    std::optional<int32_t> errorCode;
+};
+
 class Capture {
 public:
     ~Capture()
@@ -101,7 +107,7 @@ public:
         }
         stopping_ = false;
         active_ = true;
-        SetStatus("正在启动 USB 投屏监听");
+        SetStatus("capture_starting");
         worker_ = std::thread([this] {
             Run();
             Cleanup();
@@ -113,32 +119,32 @@ public:
     void Stop()
     {
         if (active_) {
-            Finish("已停止投屏");
+            Finish("capture_stopped");
         }
     }
 
     bool IsActive() const { return active_; }
 
-    std::string Status()
+    CaptureStatus Status()
     {
         std::lock_guard lock(mutex_);
         return status_;
     }
 
 private:
-    void SetStatus(std::string message)
+    void SetStatus(std::string key)
     {
         std::lock_guard lock(mutex_);
         if (!stopping_) {
-            status_ = std::move(message);
+            status_ = {std::move(key), std::nullopt};
         }
     }
 
-    void Finish(std::string reason)
+    void Finish(std::string key, std::optional<int32_t> errorCode = std::nullopt)
     {
         std::lock_guard lock(mutex_);
         if (!stopping_) {
-            status_ = std::move(reason);
+            status_ = {std::move(key), errorCode};
             stopping_ = true;
         }
     }
@@ -147,7 +153,7 @@ private:
     {
         Socket listener(socket(AF_INET, SOCK_STREAM, 0));
         if (listener.Get() < 0) {
-            Finish("无法创建 USB 投屏监听");
+            Finish("capture_listener_failed");
             return;
         }
         int enabled = 1;
@@ -158,11 +164,11 @@ private:
         address.sin_port = htons(STREAM_PORT);
         if (bind(listener.Get(), reinterpret_cast<sockaddr *>(&address), sizeof(address)) != 0 ||
             listen(listener.Get(), 1) != 0) {
-            Finish("无法监听 USB 投屏端口 28711");
+            Finish("capture_port_failed");
             return;
         }
 
-        SetStatus("请在 Mac 上点击连接");
+        SetStatus("capture_waiting_for_client");
         Socket peer(Accept(listener.Get()));
         listener.Close();
         if (peer.Get() < 0 || stopping_) {
@@ -172,7 +178,7 @@ private:
         setsockopt(peer.Get(), IPPROTO_TCP, TCP_NODELAY, &enabled, sizeof(enabled));
         Display display;
         if (!display.Read()) {
-            Finish("无法读取设备屏幕尺寸");
+            Finish("capture_dimensions_failed");
             return;
         }
         if (!StartEncoder(display)) {
@@ -180,11 +186,11 @@ private:
         }
         const auto hello = hmt::Hello(width_, height_, display.width, display.height);
         if (!Send(peer.Get(), hello.data(), hello.size())) {
-            Finish("USB 视频连接已断开");
+            Finish("capture_video_disconnected");
             return;
         }
 
-        SetStatus("请在设备上确认系统录屏授权");
+        SetStatus("capture_permission_required");
         if (StartCapture()) {
             Stream(peer.Get(), display);
         }
@@ -201,12 +207,12 @@ private:
                     return client;
                 }
                 if (errno != EINTR) {
-                    Finish("无法接收 USB 视频连接");
+                    Finish("capture_accept_failed");
                     return -1;
                 }
             }
         }
-        Finish("等待电脑连接超时，请重试");
+        Finish("capture_client_timeout");
         return -1;
     }
 
@@ -215,7 +221,7 @@ private:
         auto *capability = OH_AVCodec_GetCapabilityByCategory(OH_AVCODEC_MIMETYPE_VIDEO_AVC, true, HARDWARE);
         const char *name = capability ? OH_AVCapability_GetName(capability) : nullptr;
         if (!name) {
-            Finish("本机未提供 H.264 硬件编码器");
+            Finish("capture_no_encoder");
             return false;
         }
 
@@ -240,7 +246,7 @@ private:
                 DestroyEncoder();
             }
         }
-        Finish("H.264 硬件编码器无法启动 30 FPS Surface 编码");
+        Finish("capture_encoder_start_failed");
         return false;
     }
 
@@ -288,7 +294,7 @@ private:
     {
         capture_ = OH_AVScreenCapture_Create();
         if (!capture_) {
-            Finish("系统无法创建 AVScreenCapture");
+            Finish("capture_api_unavailable");
             return false;
         }
         OH_AVScreenCapture_SetErrorCallback(capture_, OnCaptureError, this);
@@ -302,14 +308,14 @@ private:
         config.videoInfo.videoCapInfo.videoSource = OH_VIDEO_SOURCE_SURFACE_RGBA;
         const auto init = OH_AVScreenCapture_Init(capture_, config);
         if (init != AV_SCREEN_CAPTURE_ERR_OK) {
-            Finish("AVScreenCapture 初始化失败，错误码 " + std::to_string(init));
+            Finish("capture_initialization_failed", init);
             return false;
         }
         OH_AVScreenCapture_SetMicrophoneEnabled(capture_, false);
         OH_AVScreenCapture_SetCanvasRotation(capture_, true);
         const auto start = OH_AVScreenCapture_StartScreenCaptureWithSurface(capture_, surface_);
         if (start != AV_SCREEN_CAPTURE_ERR_OK) {
-            Finish("无法开始 Surface 录屏，错误码 " + std::to_string(start));
+            Finish("capture_surface_start_failed", start);
             return false;
         }
         captureStarted_ = true;
@@ -346,13 +352,13 @@ private:
             if (Clock::now() >= nextCheck) {
                 Display current;
                 if (current.Read() && !display.Matches(current)) {
-                    Finish("屏幕方向已变化，请重新连接");
+                    Finish("capture_orientation_changed");
                     return;
                 }
                 nextCheck = Clock::now() + 300ms;
             }
             if (!firstFrameSent && Clock::now() >= firstFrameDeadline) {
-                Finish("未收到录屏画面，请确认授权并重新连接");
+                Finish("capture_no_frames");
                 return;
             }
 
@@ -368,7 +374,7 @@ private:
             if (!packet.data.empty()) {
                 const auto header = hmt::FrameHeader(static_cast<uint32_t>(packet.data.size()), packet.flags, packet.pts);
                 if (!Send(fd, header.data(), header.size()) || !Send(fd, packet.data.data(), packet.data.size())) {
-                    Finish("USB 视频连接已断开或接收速度过慢");
+                    Finish("capture_usb_too_slow");
                     return;
                 }
                 firstFrameSent = firstFrameSent || (packet.flags & hmt::KEY);
@@ -377,7 +383,7 @@ private:
 
             pollfd event{fd, POLLIN, 0};
             if (poll(&event, 1, 8) > 0 && event.revents != 0) {
-                Finish("电脑已结束投屏连接");
+                Finish("capture_client_disconnected");
                 return;
             }
         }
@@ -394,9 +400,9 @@ private:
             const auto capacity = OH_AVBuffer_GetCapacity(buffer);
             if (!data || attr.offset < 0 || attr.offset > capacity || attr.size > capacity - attr.offset ||
                 static_cast<std::size_t>(attr.size) > MAX_PACKET) {
-                error = "H.264 编码返回无效缓冲区";
+                error = "capture_encoder_buffer_invalid";
             } else if (attr.flags & AVCODEC_BUFFER_FLAGS_INCOMPLETE_FRAME) {
-                error = "H.264 编码器未返回完整帧";
+                error = "capture_encoder_frame_incomplete";
             } else {
                 packet.flags = ((attr.flags & AVCODEC_BUFFER_FLAGS_SYNC_FRAME) ? hmt::KEY : 0) |
                     ((attr.flags & AVCODEC_BUFFER_FLAGS_CODEC_DATA) ? hmt::CONFIG : 0);
@@ -423,7 +429,7 @@ private:
             }
         }
         if (overflow) {
-            Finish("USB 视频队列已满，请重新连接");
+            Finish("capture_queue_full");
         }
     }
 
@@ -461,7 +467,7 @@ private:
 
     static void OnEncoderError(OH_AVCodec *, int32_t error, void *context)
     {
-        static_cast<Capture *>(context)->Finish("H.264 编码失败，错误码 " + std::to_string(error));
+        static_cast<Capture *>(context)->Finish("capture_encoder_failed", error);
     }
 
     static void OnEncoderFormat(OH_AVCodec *, OH_AVFormat *, void *) {}
@@ -474,7 +480,7 @@ private:
 
     static void OnCaptureError(OH_AVScreenCapture *, int32_t error, void *context)
     {
-        static_cast<Capture *>(context)->Finish("系统录屏失败，错误码 " + std::to_string(error));
+        static_cast<Capture *>(context)->Finish("capture_system_failed", error);
     }
 
     static void OnCaptureState(OH_AVScreenCapture *, OH_AVScreenCaptureStateCode state, void *context)
@@ -482,16 +488,16 @@ private:
         auto *session = static_cast<Capture *>(context);
         switch (state) {
             case OH_SCREEN_CAPTURE_STATE_STARTED:
-                session->SetStatus("USB 投屏运行中 · H.264 硬件编码");
+                session->SetStatus("capture_active");
                 break;
             case OH_SCREEN_CAPTURE_STATE_CANCELED:
-                session->Finish("录屏授权已取消");
+                session->Finish("capture_permission_canceled");
                 break;
             case OH_SCREEN_CAPTURE_STATE_STOPPED_BY_USER:
             case OH_SCREEN_CAPTURE_STATE_INTERRUPTED_BY_OTHER:
             case OH_SCREEN_CAPTURE_STATE_STOPPED_BY_CALL:
             case OH_SCREEN_CAPTURE_STATE_STOPPED_BY_USER_SWITCHES:
-                session->Finish("系统已停止录屏");
+                session->Finish("capture_system_stopped");
                 break;
             default:
                 break;
@@ -502,7 +508,7 @@ private:
     std::thread worker_;
     std::atomic_bool active_{false};
     std::atomic_bool stopping_{true};
-    std::string status_ = "等待开始";
+    CaptureStatus status_{"capture_idle", std::nullopt};
     std::deque<Packet> queue_;
     std::size_t queueBytes_ = 0;
     int32_t width_ = 0;
@@ -533,9 +539,17 @@ napi_value Stop(napi_env env, napi_callback_info)
 
 napi_value GetStatus(napi_env env, napi_callback_info)
 {
-    const auto message = capture.Status();
+    const auto status = capture.Status();
     napi_value result = nullptr;
-    napi_create_string_utf8(env, message.c_str(), message.size(), &result);
+    napi_value key = nullptr;
+    napi_create_object(env, &result);
+    napi_create_string_utf8(env, status.key.c_str(), status.key.size(), &key);
+    napi_set_named_property(env, result, "key", key);
+    if (status.errorCode) {
+        napi_value errorCode = nullptr;
+        napi_create_int32(env, *status.errorCode, &errorCode);
+        napi_set_named_property(env, result, "errorCode", errorCode);
+    }
     return result;
 }
 

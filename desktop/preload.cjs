@@ -7,6 +7,7 @@ function observe(name, listener) {
 }
 
 contextBridge.exposeInMainWorld('tablet', {
+  locale: process.argv.find(argument => argument.startsWith('--hmt-locale='))?.split('=')[1],
   version: () => ipcRenderer.invoke('version'),
   mcpConfig: () => ipcRenderer.invoke('mcp-config'),
   mcpChange: config => ipcRenderer.invoke('mcp-change', config),

@@ -14,6 +14,7 @@ const { minimumWindow, mirrorBounds } = require('./window-fit.cjs');
 const { sendControl, sendText } = require('./control.cjs');
 const { DeviceKeyboard, keyCodeFor } = require('./keyboard.cjs');
 const { devEcoPaths } = require('./host-tools.cjs');
+const { chooseLocale, translator } = require('./i18n.js');
 
 const resourcesPath = app.isPackaged ? process.resourcesPath : path.join(__dirname, '../dist');
 const { studio, devEcoHdc, hdc } = devEcoPaths({ resourcesPath });
@@ -28,6 +29,8 @@ let mcpChange;
 let mcpConnecting = false;
 let mcpPreference = { host: '127.0.0.1', port: 38765 };
 let remoteAttempt = 0;
+let locale = 'en';
+let t = translator(locale);
 const handlers = new Map();
 
 // Reuse the previous app's signing and account state after changing its display name.
@@ -133,9 +136,9 @@ function signingAssets() {
 async function confirmGeneration() {
   const { response } = await dialog.showMessageBox(window, {
     type: 'warning',
-    message: '为当前设备申请华为调试签名？',
-    detail: 'DevEco CLI 可能替换该华为团队此前由 CLI 生成的同名调试证书。这可能影响仍在使用该证书的其他调试包。宜和团队确认后继续。',
-    buttons: ['生成调试签名', '取消'],
+    message: t('为当前设备申请华为调试签名？'),
+    detail: t('DevEco CLI 可能替换该华为团队此前由 CLI 生成的同名调试证书。这可能影响仍在使用该证书的其他调试包。宜和团队确认后继续。'),
+    buttons: [t('生成调试签名'), t('取消')],
     defaultId: 1,
     cancelId: 1,
   });
@@ -177,10 +180,10 @@ handle('install-signed', async id => {
   if (active || installation || accountLogin) throw new Error('请结束当前操作后再安装');
   installation = (async () => {
     const result = await dialog.showOpenDialog(window, {
-      title: '选择已签名的投屏采集应用',
-      buttonLabel: '安装到设备',
+      title: t('选择已签名的投屏采集应用'),
+      buttonLabel: t('安装到设备'),
       properties: ['openFile'],
-      filters: [{ name: '鸿蒙应用安装包', extensions: ['hap'] }],
+      filters: [{ name: t('鸿蒙应用安装包'), extensions: ['hap'] }],
     });
     if (result.canceled) return false;
     await installAndLaunchCapture(hdc, id, result.filePaths[0], {
@@ -285,7 +288,7 @@ handle('control', async (attempt, action) => {
 });
 
 function networkOptions() {
-  const output = [{ address: '127.0.0.1', label: '本机回环 · 127.0.0.1' }];
+  const output = [{ address: '127.0.0.1', label: t('本机回环 · 127.0.0.1') }];
   const seen = new Set([output[0].address]);
   for (const [name, addresses] of Object.entries(networkInterfaces())) {
     for (const item of addresses || []) {
@@ -482,7 +485,7 @@ async function configureMcp({ enabled, host, port }) {
     const { startMcpServer } = require('./mcp-server.cjs');
     const { createMcpTools } = require('./mcp-tools.cjs');
     const server = await startMcpServer({
-      host, port, tools: artifacts => createMcpTools(mcpActions(controller.signal), artifacts),
+      host, port, tools: artifacts => createMcpTools(mcpActions(controller.signal), artifacts, locale),
     });
     mcp = { server, controller };
     mcpPreference = { host, port };
@@ -513,16 +516,18 @@ handle('mcp-copy', () => {
     mcpServers: { harmony_device: { type: 'http', url, headers: { Authorization: 'Bearer ' + token } } },
   }, null, 2);
   clipboard.writeText([
-    '请把下面的 Streamable HTTP MCP 服务接入当前 Agent 客户端。若配置格式不同，请保留同一个 URL 和 Authorization 请求头。',
+    t('请把下面的 Streamable HTTP MCP 服务接入当前 Agent 客户端。若配置格式不同，请保留同一个 URL 和 Authorization 请求头。'),
     settings,
-    '连接后先调用 help 查看用法，再调用 download_skill 下载 SKILL.md 并读取。只操作我明确选定的 USB 鸿蒙设备。',
-    '接入配置中的 Bearer 令牌允许控制设备和读取画面，请仅在这个 Agent 客户端使用。',
+    t('连接后先调用 help 查看用法，再调用 download_skill 下载 SKILL.md 并读取。只操作我明确选定的 USB 鸿蒙设备。'),
+    t('接入配置中的 Bearer 令牌允许控制设备和读取画面，请仅在这个 Agent 客户端使用。'),
   ].join('\n\n'));
 });
 
 app.whenReady().then(() => {
+  locale = chooseLocale(app.getPreferredSystemLanguages());
+  t = translator(locale);
   window = new BrowserWindow({
-    title: '鸿蒙高性能投屏 ' + app.getVersion(),
+    title: t('鸿蒙高性能投屏') + ' ' + app.getVersion(),
     width: 1100,
     height: 810,
     minWidth: minimumWindow.width,
@@ -534,6 +539,7 @@ app.whenReady().then(() => {
       sandbox: true,
       nodeIntegration: false,
       backgroundThrottling: false,
+      additionalArguments: [`--hmt-locale=${locale}`],
     },
   });
   if (process.platform === 'win32') window.removeMenu();

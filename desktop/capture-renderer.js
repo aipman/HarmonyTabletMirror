@@ -10,14 +10,14 @@
   }
 
   function surfaceFor({ kind, quality, grayscale }) {
-    if (!isAvailable()) throw new Error('请先连接设备并等待投屏画面');
+    if (!isAvailable()) throw new Error(t('请先连接设备并等待投屏画面'));
     const surface = document.createElement('canvas');
     const limit = kind === 'video' ? 960 : 1024;
     const scale = quality === 'compressed' ? Math.min(1, limit / Math.max(source.width, source.height)) : 1;
     surface.width = Math.max(1, Math.round(source.width * scale));
     surface.height = Math.max(1, Math.round(source.height * scale));
     const context = surface.getContext('2d', { alpha: false });
-    if (!context) throw new Error('无法初始化画面采集');
+    if (!context) throw new Error(t('无法初始化画面采集'));
     if (grayscale) context.filter = 'grayscale(1)';
     return { surface, draw: () => context.drawImage(source, 0, 0, surface.width, surface.height) };
   }
@@ -25,14 +25,14 @@
   async function captureFrame(surface, request) {
     const mime = request.quality === 'compressed' ? 'image/jpeg' : 'image/png';
     const blob = await new Promise(resolve => surface.toBlob(resolve, mime, 0.72));
-    if (!blob) throw new Error('截图编码失败');
+    if (!blob) throw new Error(t('截图编码失败'));
     return blob;
   }
 
   function captureVideo({ surface, draw }, request, signal) {
     const supported = ['video/webm;codecs=vp8', 'video/webm;codecs=vp9', 'video/webm']
       .find(type => MediaRecorder.isTypeSupported(type));
-    if (!supported) throw new Error('当前系统无法录制 WebM 视频');
+    if (!supported) throw new Error(t('当前系统无法录制 WebM 视频'));
     const sourceWidth = source.width;
     const sourceHeight = source.height;
     const low = request.quality === 'compressed';
@@ -71,20 +71,20 @@
         }
         complete(error);
       };
-      const onAbort = () => abort(new Error('采集请求已取消'));
+      const onAbort = () => abort(new Error(t('采集请求已取消')));
 
       recorder.addEventListener('dataavailable', event => {
         if (finished || !event.data.size) return;
         bytes += event.data.size;
         if (bytes > maxVideoBytes) {
-          abort(new Error('录像过大，请缩短时长或使用压缩画质'));
+          abort(new Error(t('录像过大，请缩短时长或使用压缩画质')));
           return;
         }
         chunks.push(event.data);
       });
-      recorder.addEventListener('error', () => abort(new Error('录像编码失败')));
+      recorder.addEventListener('error', () => abort(new Error(t('录像编码失败'))));
       recorder.addEventListener('stop', () => {
-        if (!bytes) complete(new Error('没有录制到投屏画面'));
+        if (!bytes) complete(new Error(t('没有录制到投屏画面')));
         else complete(null, new Blob(chunks, { type: 'video/webm' }));
       });
       signal.addEventListener('abort', onAbort, { once: true });
@@ -94,7 +94,7 @@
         draw();
         interval = setInterval(() => {
           if (!isAvailable() || source.width !== sourceWidth || source.height !== sourceHeight) {
-            abort(new Error('投屏连接或画面尺寸在录像期间发生变化'));
+            abort(new Error(t('投屏连接或画面尺寸在录像期间发生变化')));
           } else {
             draw();
           }

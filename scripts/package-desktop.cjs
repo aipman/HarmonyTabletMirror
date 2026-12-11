@@ -21,6 +21,18 @@ const platformTools = path.join(hostTools, `${platform}-${arch}`);
 const prebuiltAssets = process.argv.includes('--prebuilt-assets') || (windows && windowsHost);
 const { version } = require('../package.json');
 
+function captureVersionLabels(device) {
+  return ['base', 'zh'].map(locale => {
+    const file = path.join(device, 'AppScope', 'resources', locale, 'element', 'string.json');
+    const { string } = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const label = string.find(item => item.name === 'pc_client_version')?.value;
+    if (!label?.endsWith(' ' + version)) {
+      throw new Error(`鸿蒙工程 ${locale} 语言的 PC 端版本资源必须对应 ${version}。`);
+    }
+    return label;
+  });
+}
+
 function validateAssets() {
   const hap = path.join(assets, 'capture-unsigned.hap');
   const profile = path.join(assets, 'signing-project', 'build-profile.json5');
@@ -37,9 +49,10 @@ function validateAssets() {
       actual.versionCode !== expected.versionCode) {
     throw new Error(`HAP 与当前采集端 ${expected.versionName} (${expected.versionCode}) 不一致，请重新生成签名素材。`);
   }
-  const label = Buffer.from('对应 PC 端版本 ' + version);
-  if (!readEntry('resources.index').includes(label)) {
-    throw new Error(`HAP 中显示的 PC 端版本与 ${version} 不一致，请重新生成签名素材。`);
+  const labels = captureVersionLabels(path.join(root, 'device'));
+  const resources = readEntry('resources.index');
+  if (!labels.every(label => resources.includes(Buffer.from(label)))) {
+    throw new Error(`HAP 中的中英文 PC 端版本与 ${version} 不一致，请重新生成签名素材。`);
   }
 }
 
@@ -57,12 +70,7 @@ function prepareAssets() {
     if (!/['"]?signingConfigs['"]?\s*:\s*\[\s*\]/.test(profile)) {
       throw new Error('Git 中的平板工程包含签名配置，无法作为无凭据的发布模板。');
     }
-    const stringsFile = path.join(device, 'AppScope/resources/base/element/string.json');
-    const strings = JSON.parse(fs.readFileSync(stringsFile, 'utf8'));
-    const versionLabel = strings.string.find(item => item.name === 'pc_client_version');
-    if (!versionLabel) throw new Error('鸿蒙工程缺少对应 PC 端版本资源。');
-    versionLabel.value = '对应 PC 端版本 ' + version;
-    fs.writeFileSync(stringsFile, JSON.stringify(strings, null, 2) + '\n');
+    captureVersionLabels(device);
     fs.cpSync(device, path.join(staging, 'signing-project'), { recursive: true });
     execFileSync(path.join(device, 'build.sh'), [], {
       env: { ...process.env, DEVECO_HOME: studio }, stdio: 'inherit',
@@ -150,7 +158,9 @@ function zipWindowsPackage(output, scratch) {
   const archive = path.join(dist, `HarmonyTabletMirror-${version}-windows-x64.zip`);
   const temporary = path.join(scratch, path.basename(archive));
   if (windowsHost) {
-    execFileSync(windowsSystemTool('tar.exe'), ['-a', '-cf', temporary, '-C', path.dirname(output), path.basename(output)]);
+    execFileSync(windowsSystemTool('tar.exe'), [
+      '-a', '-cf', temporary, '--options', 'zip:hdrcharset=UTF-8', '-C', path.dirname(output), path.basename(output),
+    ]);
   } else {
     execFileSync('/usr/bin/ditto', ['-c', '-k', '--norsrc', '--keepParent', output, temporary]);
   }
@@ -223,7 +233,9 @@ async function main() {
     const resources = [assets, hdc, stageTouchAgents(scratch), stageDevEcoCli(scratch),
       stageSigningRuntime(scratch, hdc)].filter(Boolean);
     const [output] = await packageDesktop(resources);
-    fs.copyFileSync(path.join(root, '使用说明.md'), path.join(output, '使用说明.md'));
+    for (const guide of ['使用说明.md', 'USAGE.en.md']) {
+      fs.copyFileSync(path.join(root, guide), path.join(output, guide));
+    }
     process.stdout.write(output + '\n');
     if (windows) zipWindowsPackage(output, scratch);
   } finally {

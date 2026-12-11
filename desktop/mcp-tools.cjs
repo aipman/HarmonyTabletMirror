@@ -5,36 +5,9 @@ const path = require('node:path');
 const { z } = require('zod');
 const { maxInputTextLength } = require('./control.cjs');
 const { keyCodeFor } = require('./keyboard.cjs');
+const { translator, localizeDiagnostic } = require('./i18n.js');
 
 const inlineFrameLimit = 1024 * 1024;
-const skillPath = path.join(__dirname, 'mcp-skill', 'SKILL.md');
-
-const deviceId = z.string().regex(/^[a-zA-Z0-9][\w.-]{0,159}$/)
-  .describe('list_devices 返回的 USB 设备 id');
-const point = {
-  x: z.number().min(0).max(1).describe('横坐标比例，左边缘为 0'),
-  y: z.number().min(0).max(1).describe('纵坐标比例，上边缘为 0'),
-};
-const quality = {
-  quality: z.enum(['original', 'compressed']).default('compressed')
-    .describe('original 保留投屏帧的像素尺寸，compressed 缩小画面并降低体积'),
-  grayscale: z.boolean().default(false).describe('为 true 时输出黑白灰度画面'),
-};
-
-function reply(message, values = {}, extraContent = []) {
-  const structuredContent = { ok: true, message, ...values };
-  return {
-    content: [{ type: 'text', text: JSON.stringify(structuredContent) }, ...extraContent],
-    structuredContent,
-  };
-}
-
-function errorReply(error) {
-  return {
-    isError: true,
-    content: [{ type: 'text', text: error instanceof Error ? error.message.slice(0, 1000) : '操作失败，请检查桌面客户端状态。' }],
-  };
-}
 
 function resourceLink(artifact) {
   return {
@@ -46,12 +19,38 @@ function resourceLink(artifact) {
   };
 }
 
-function createMcpTools(actions, artifacts) {
+function createMcpTools(actions, artifacts, locale = 'zh-CN') {
   const definitions = [];
+  const t = translator(locale);
+  const skillPath = path.join(__dirname, 'mcp-skill', locale === 'en' ? 'SKILL.en.md' : 'SKILL.md');
+  const deviceId = z.string().regex(/^[a-zA-Z0-9][\w.-]{0,159}$/)
+    .describe(t('list_devices 返回的 USB 设备 id'));
+  const point = {
+    x: z.number().min(0).max(1).describe(t('横坐标比例，左边缘为 0')),
+    y: z.number().min(0).max(1).describe(t('纵坐标比例，上边缘为 0')),
+  };
+  const quality = {
+    quality: z.enum(['original', 'compressed']).default('compressed')
+      .describe(t('original 保留投屏帧的像素尺寸，compressed 缩小画面并降低体积')),
+    grayscale: z.boolean().default(false).describe(t('为 true 时输出黑白灰度画面')),
+  };
+
+  function reply(message, values = {}, extraContent = []) {
+    const structuredContent = { ok: true, message: t(message), ...values };
+    return {
+      content: [{ type: 'text', text: JSON.stringify(structuredContent) }, ...extraContent],
+      structuredContent,
+    };
+  }
+
+  function errorReply(error) {
+    const detail = error instanceof Error ? error.message : '操作失败，请检查桌面客户端状态。';
+    return { isError: true, content: [{ type: 'text', text: localizeDiagnostic(locale, detail).slice(0, 1000) }] };
+  }
 
   function add(name, description, inputSchema, run) {
     definitions.push({
-      name, description, inputSchema,
+      name, description: t(description), inputSchema,
       async handler(args = {}, extra) {
         try {
           return await run(args, extra?.signal);
@@ -90,7 +89,7 @@ function createMcpTools(actions, artifacts) {
     {
       tools: definitions.map(tool => tool.name),
       upload: { url: artifacts.uploadUrl, method: 'POST', filenameHeader: 'X-Filename', contentType: 'application/octet-stream' },
-      artifactDownload: '小文件可用 resources/read 读取 artifact.uri，较大视频请用与 MCP 相同的 Bearer 授权下载 artifact.url。',
+      artifactDownload: t('小文件可用 resources/read 读取 artifact.uri，较大视频请用与 MCP 相同的 Bearer 授权下载 artifact.url。'),
     },
   ));
 
@@ -119,7 +118,7 @@ function createMcpTools(actions, artifacts) {
 
   add('record_video', '按时长记录当前投屏画面并返回 WebM 文件，支持原始投屏尺寸、压缩和灰度', {
     ...quality,
-    durationSeconds: z.number().min(1).max(60).describe('录像时长，单位为秒'),
+    durationSeconds: z.number().min(1).max(60).describe(t('录像时长，单位为秒')),
   }, (args, signal) => capture('video', args, signal));
 
   action('tap', '在当前投屏画面的相对坐标处执行一次点击', point,
@@ -127,23 +126,23 @@ function createMcpTools(actions, artifacts) {
 
   action('long_press', '在当前投屏画面的相对坐标处执行长按', {
     ...point,
-    durationMs: z.number().int().min(350).max(6000).default(600).describe('按住时长，单位为毫秒'),
+    durationMs: z.number().int().min(350).max(6000).default(600).describe(t('按住时长，单位为毫秒')),
   }, (args, signal) => actions.longPress(args, signal), '长按已发送。');
 
   action('swipe', '沿屏幕相对坐标轨迹执行持续触控滑动', {
-    points: z.array(z.object(point)).min(2).max(64).describe('从按下到抬起的路径点'),
-    durationMs: z.number().int().min(30).max(10_000).default(300).describe('整段滑动时长，单位为毫秒'),
+    points: z.array(z.object(point)).min(2).max(64).describe(t('从按下到抬起的路径点')),
+    durationMs: z.number().int().min(30).max(10_000).default(300).describe(t('整段滑动时长，单位为毫秒')),
   }, (args, signal) => actions.swipe(args, signal), '滑动已发送。');
 
   action('keyboard', '根据物理键位注入按键或组合键，例如 ShiftLeft 和 KeyA', {
-    keys: z.array(z.string().refine(code => keyCodeFor(code) !== null, '不支持此物理键位'))
-      .min(1).max(8).describe('标准 DOM KeyboardEvent.code，包含一个目标键，修饰键放在前面'),
-    repeat: z.number().int().min(1).max(20).default(1).describe('执行次数'),
+    keys: z.array(z.string().refine(code => keyCodeFor(code) !== null, t('不支持此物理键位')))
+      .min(1).max(8).describe(t('标准 DOM KeyboardEvent.code，包含一个目标键，修饰键放在前面')),
+    repeat: z.number().int().min(1).max(20).default(1).describe(t('执行次数')),
   }, (args, signal) => actions.keyboard(args, signal), '键盘输入已发送。');
 
   action('input_text', '向当前投屏设备上已聚焦的文本框直接输入文字，支持中文', {
-    text: z.string().min(1).max(maxInputTextLength).regex(/^[^\0]+$/u, '文字不能包含空字符')
-      .describe('要输入的原始字符串，先点击文本框使其聚焦'),
+    text: z.string().min(1).max(maxInputTextLength).regex(/^[^\0]+$/u, t('文字不能包含空字符'))
+      .describe(t('要输入的原始字符串，先点击文本框使其聚焦')),
   }, (args, signal) => actions.inputText(args, signal), '文字输入已发送。');
 
   action('system_key', '在当前投屏设备上触发系统按键', {
@@ -152,7 +151,7 @@ function createMcpTools(actions, artifacts) {
 
   add('install_hap', '在明确选择的 USB 设备上安装通过服务上传的已签名 HAP 包', {
     deviceId,
-    uploadId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/).describe('授权上传接口返回的 uploadId'),
+    uploadId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/).describe(t('授权上传接口返回的 uploadId')),
   }, async args => {
     const upload = await artifacts.readUpload(args.uploadId);
     if (await actions.installHap(args.deviceId, upload.path) === false) {

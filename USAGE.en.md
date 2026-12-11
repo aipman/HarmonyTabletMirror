@@ -1,0 +1,36 @@
+# HarmonyTabletMirror user guide
+
+[简体中文](使用说明.md) · English
+
+## Open the desktop app
+
+On Windows x64, extract the entire ZIP and open `HarmonyTabletMirror.exe`. On macOS, extract the Apple Silicon or Intel ZIP and open `鸿蒙高性能投屏.app`.
+
+Each package includes the matching HDC and USB library, DevEco CLI, and UiTest live touch components. Mirroring, input, and HUAWEI ID authorization do not require a separate Node.js installation or environment variables.
+
+## Connect and mirror
+
+1. Enable developer mode and USB debugging on the HarmonyOS device. Connect it with a data-capable USB cable and allow debugging.
+2. Select the device in the desktop app. For the first installation, choose **Install signed HAP** if you have a signed package for the selected device. To generate debug signing materials, choose **Sign and install capture app** and complete HUAWEI ID authorization in the browser.
+3. After installation, open **Harmony USB Mirror** on the selected device. Tap **Start mirroring**, allow system screen recording, then click **Connect** on the computer.
+4. Click the mirrored screen for keyboard input. Press `Ctrl + Esc` or click outside the screen to stop keyboard control. If live touch is unavailable, ordinary clicks are still available. Reconnect after changing the device orientation.
+
+Automatic signing requires the DevEco signing runtime. If the package does not include it, the app looks for DevEco Studio in its default installation location. Keep only the target physical USB device connected when generating debug signing materials. The debug profile must contain the device UDID and match the capture app bundle.
+
+The device needs USB HDC debugging, AVScreenCapture Surface recording, and hardware H.264 encoding. The client chooses a bundled UiTest component for the device architecture and UiTest version. If there is no matching component, mirror the device once with DevEco Testing and retry.
+
+## Connect an MCP client
+
+1. In the bottom-right corner, select **Enable MCP server**, then **Copy agent setup prompt**.
+2. Use Streamable HTTP and copy the current URL and `Authorization` header into your agent client. The token grants screen access and device control. Share it only with your authorized agent client.
+3. Call `help`, then `download_skill`. Select the intended USB device before operating it. See the [bundled MCP guide](desktop/mcp-skill/SKILL.en.md).
+
+## Build the packages
+
+Run `npm ci` using Node.js 22.12 or later. Place each platform's HDC, USB library, and notice from the [OpenHarmony SDK](https://repo.huaweicloud.com/openharmony/os/6.1-Release/) in its target directory under `dist/host-tools`. Use `win32-x64/hdc`, `darwin-arm64/hdc`, or `darwin-x64/hdc`. Download the [HOScrcpy SDK JAR](https://gitcode.com/OpenHarmonyToolkitsPlaza/HOScrcpy/releases/download/v1.0.16-beta/hosScrcpy-1.0.18-beta.jar) to `dist/host-tools/hosScrcpy-1.0.18-beta.jar`.
+
+- On a Mac with DevEco Studio, run `npm run prepare:signing` to prepare the current version's capture HAP and development signing template.
+- Run `npm run package:mac` on macOS. To use prepared signing assets, run `npm run package:mac -- --prebuilt-assets`. Set `HMT_MAC_ARCH` to `arm64` or `x64` if you need to select the target explicitly.
+- On Windows, copy the current `dist/signing-assets` into place and run `npm run package:win`.
+
+To include the DevEco signing runtime, supply the matching `deveco-runtime` directory for your build target. Use the Studio root layout on Windows and place the Studio contents under `Contents` on macOS. Local signing materials stay on the build machine.
