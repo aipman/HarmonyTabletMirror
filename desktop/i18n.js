@@ -2,6 +2,14 @@
 
 (() => {
   const english = {
+    'HAP 签名所用的 Java 缺少 java.desktop 模块，无法生成调试密钥。请更新客户端。':
+      'The Java runtime lacks java.desktop, which is required to generate the debug key. Update the desktop client.',
+    '华为账号下没有可用于调试的设备。请在 HarmonyOS 开发者中心注册当前 USB 设备后重试。':
+      'This HUAWEI account has no available debug devices. Register the selected USB device in HarmonyOS Developer Center and try again.',
+    '当前华为团队账号没有生成调试签名的权限。请切换账号或联系团队管理员。':
+      'The current HUAWEI team account lacks permission to generate a debug signature. Switch accounts or contact your team administrator.',
+    '调试证书流程已进入 Profile 阶段，但华为未能生成或下载调试 Profile。':
+      'Debug signing reached the profile stage, but Huawei could not create or download the debug profile.',
     '自动签名需要 HAP 签名运行时。请使用内置签名运行时的客户端，或安装 DevEco Studio。已有签名 HAP 可用「安装hap包」直接安装。':
       'Automatic signing requires the HAP signing runtime. Use a package that includes it or install DevEco Studio. Use Install signed HAP if you already have a signed package.',
     '鸿蒙高性能投屏': 'HarmonyTabletMirror',

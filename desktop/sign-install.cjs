@@ -109,6 +109,25 @@ function cliError(error) {
   return error;
 }
 
+function generationError(error) {
+  if (error.code === 'ENOENT') return cliError(error);
+  const output = stripVTControlCharacters([error.stdout, error.stderr].filter(Boolean).join('\n'));
+  if (/(?:NoClassDefFoundError|ClassNotFoundException):\s+java[./]beans[./]/i.test(output)) {
+    return Object.assign(new Error('HAP 签名所用的 Java 缺少 java.desktop 模块，无法生成调试密钥。请更新客户端。'),
+      { code: 'HAP_JAVA_MODULES' });
+  }
+  if (/missing devices|no devices available/i.test(output)) {
+    return new Error('华为账号下没有可用于调试的设备。请在 HarmonyOS 开发者中心注册当前 USB 设备后重试。');
+  }
+  if (/AppGallery Connect permissions? for the current team|do not have the AppGallery Connect permission/i.test(output)) {
+    return new Error('当前华为团队账号没有生成调试签名的权限。请切换账号或联系团队管理员。');
+  }
+  if (/failed to add the profile|failed to download the profile/i.test(output)) {
+    return new Error('调试证书流程已进入 Profile 阶段，但华为未能生成或下载调试 Profile。');
+  }
+  return new Error('华为未能生成调试签名。请检查账号权限、设备连接和签名服务。');
+}
+
 async function accountStatus({ studio, clt, platform = process.platform, resourcesPath, cli = cliPath(platform, resourcesPath) }, { run = runTool } = {}) {
   try {
     const [file, args, env] = cliInvocation(cli, ['auth', 'status'], studio, platform, resourcesPath, clt);
@@ -204,8 +223,7 @@ async function signAndInstall({
         cwd: project, env, timeout: 180_000,
       });
     } catch (error) {
-      if (error.code === 'ENOENT') throw cliError(error);
-      throw new Error('华为未能生成调试签名。请检查账号权限、设备连接和签名服务。');
+      throw generationError(error);
     }
     if (await identifyTarget(hdc, id, run, true) !== udid) throw new Error('选中的设备已变化。');
     return true;

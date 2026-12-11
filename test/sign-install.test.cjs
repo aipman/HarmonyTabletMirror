@@ -109,6 +109,24 @@ test('asks before generating cloud signing materials and does not install after 
   assert.ok(!f.calls.some(call => call[1] === 'signature' || call[0] === 'sign' || call[0] === 'install'));
 });
 
+test('reports missing Java signing classes without exposing the CLI output', async t => {
+  const f = await fixture(t);
+  const run = f.deps.run;
+  f.deps.run = async (command, args) => {
+    if (args[0] !== 'signature') return run(command, args);
+    throw Object.assign(new Error('CLI failed'), {
+      stderr: 'NoClassDefFoundError: java/beans/PropertyChangeEvent\nSensitive path: private.p12',
+    });
+  };
+  await assert.rejects(signAndInstall(f.options, f.deps), error => {
+    assert.equal(error.code, 'HAP_JAVA_MODULES');
+    assert.match(error.message, /Java/);
+    assert.doesNotMatch(error.message, /private\.p12/);
+    return true;
+  });
+  assert.ok(!f.calls.some(call => call[0] === 'sign' || call[0] === 'install'));
+});
+
 test('triggers the browser at the stable CLI prompt and checks authorization after login', async t => {
   const f = await fixture(t);
   const cli = path.join(f.base, 'fake-devecocli.js');

@@ -60,6 +60,15 @@ function signingLayout(studio, windows, clt, env = process.env, exists = existsS
   };
 }
 
+function missingSigningJavaModules(release, windows) {
+  const modules = (/^MODULES="([^"]*)"\r?$/m.exec(release)?.[1] ?? '').split(/\s+/);
+  // The signing JAR loads these modules beyond the Java base runtime.
+  const required = ['java.compiler', 'java.desktop', 'java.management', 'java.naming', 'java.rmi',
+    'java.scripting', 'java.sql', 'jdk.crypto.ec', 'jdk.unsupported'];
+  if (windows) required.push('jdk.compiler');
+  return required.filter(name => !modules.includes(name));
+}
+
 function windowsSystemTool(file) {
   return path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', file);
 }
@@ -71,4 +80,4 @@ function readZipEntry(archive, entry, { run = exec, ...options } = {}) {
   return run(command, args, { ...options, windowsHide: true });
 }
 
-module.exports = { devEcoPaths, signingLayout, readZipEntry, macHdcFiles, windowsHdcFiles, windowsSystemTool };
+module.exports = { devEcoPaths, signingLayout, missingSigningJavaModules, readZipEntry, macHdcFiles, windowsHdcFiles, windowsSystemTool };

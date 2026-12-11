@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { devEcoPaths } = require('../desktop/host-tools.cjs');
+const { devEcoPaths, missingSigningJavaModules } = require('../desktop/host-tools.cjs');
 
 test('discovers the Windows SDK HDC without losing the explicit HDC override', () => {
   const studio = 'C:\\Program Files\\Huawei\\DevEco Studio';
@@ -68,4 +68,14 @@ test('recognizes the native Command Line Tools layout in the Windows package', (
   assert.equal(devEcoPaths(options).clt, clt);
   assert.equal(devEcoPaths(options).hdc, hdc);
   assert.equal(devEcoPaths({ ...options, env: { DEVECO_HOME: 'D:\\Studio' } }).clt, undefined);
+});
+
+test('rejects a Java image that can start the signer but cannot generate a key pair', () => {
+  const trimmed = 'JAVA_VERSION="21"\r\nMODULES="java.base java.compiler java.management java.naming java.rmi java.scripting java.sql jdk.compiler jdk.crypto.ec jdk.unsupported"\r\n';
+  assert.deepEqual(missingSigningJavaModules(trimmed, true), ['java.desktop']);
+  const complete = trimmed.replace('jdk.compiler', 'java.desktop jdk.compiler');
+  assert.deepEqual(missingSigningJavaModules(complete, true), []);
+  assert.deepEqual(missingSigningJavaModules(complete.replace(' jdk.compiler', ''), false), []);
+  assert.deepEqual(missingSigningJavaModules(complete.replace('java.rmi ', '').replace('jdk.unsupported', ''), true),
+    ['java.rmi', 'jdk.unsupported']);
 });

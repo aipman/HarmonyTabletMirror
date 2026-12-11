@@ -5,7 +5,7 @@ const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { macHdcFiles, windowsHdcFiles, windowsSystemTool } = require('../desktop/host-tools.cjs');
+const { macHdcFiles, windowsHdcFiles, windowsSystemTool, missingSigningJavaModules } = require('../desktop/host-tools.cjs');
 const { touchAgentAssets } = require('../desktop/touch-agent.cjs');
 
 const root = path.resolve(__dirname, '..');
@@ -222,6 +222,8 @@ function stageCommandLineSigningRuntime(scratch, hdc) {
   const permissions = `${toolchains}/lib/PermissionDefinitions.json`;
   assertTargetBinary(path.join(source, windows ? 'tool/node/node.exe' : 'tool/node/bin/node'));
   assertTargetBinary(path.join(java, windows ? 'bin/java.exe' : 'bin/java'));
+  const missingModules = missingSigningJavaModules(fs.readFileSync(path.join(java, 'release'), 'utf8'), windows);
+  if (missingModules.length) throw new Error('签名所用的 Java 运行时缺少模块：' + missingModules.join(', '));
   for (const file of ['version.txt', 'ohpm/bin/pm-cli.js', 'hvigor/bin/hvigorw.js',
     'hvigor/hvigor-ohos-plugin/src/utils/decipher-util.js', signer, metadata, permissions]) {
     if (!fs.existsSync(path.join(source, file))) throw new Error(`Command Line Tools 缺少 ${file}`);
