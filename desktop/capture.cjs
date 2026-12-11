@@ -7,10 +7,10 @@ const activeRequests = new WeakMap();
 
 function captureOptions(options) {
   const { kind, quality = 'original', grayscale = false, durationSeconds } = options ?? {};
-  if (kind !== 'frame' && kind !== 'video') throw new Error('采集类型必须是单帧或视频');
+  if (!['frame', 'video', 'pixels'].includes(kind)) throw new Error('采集类型必须是单帧或视频');
   if (quality !== 'original' && quality !== 'compressed') throw new Error('请选择原画质或压缩画质');
   if (typeof grayscale !== 'boolean') throw new Error('灰度参数必须是布尔值');
-  if (kind === 'frame') return { kind, quality, grayscale };
+  if (kind !== 'video') return { kind, quality, grayscale };
   if (!Number.isFinite(durationSeconds) || durationSeconds < 1 || durationSeconds > 60) {
     throw new Error('录像长度必须在 1 至 60 秒之间');
   }
@@ -20,14 +20,18 @@ function captureOptions(options) {
 function captureResult(result, options) {
   if (typeof result?.error === 'string') throw new Error(result.error.slice(0, 300) || '画面采集失败');
   const { data, mime, width, height } = result ?? {};
-  const expectedMime = options.kind === 'video'
-    ? 'video/webm'
-    : options.quality === 'compressed' ? 'image/jpeg' : 'image/png';
+  const expectedMime = options.kind === 'video' ? 'video/webm'
+    : options.kind === 'pixels' ? 'image/rgba'
+      : options.quality === 'compressed' ? 'image/jpeg' : 'image/png';
   if (mime !== expectedMime || !(data instanceof Uint8Array) || !data.byteLength || data.byteLength > limitBytes ||
-      ![width, height].every(size => Number.isSafeInteger(size) && size > 0 && size <= 16384)) {
+      ![width, height].every(size => Number.isSafeInteger(size) && size > 0 && size <= 16384) ||
+      (options.kind === 'pixels' && data.byteLength !== width * height * 4)) {
     throw new Error('投屏页面返回了无效或过大的采集结果');
   }
-  return { data: Buffer.from(data), mime, width, height };
+  const { frameId, capturedAt, attempt } = result;
+  const resultMetadata = Number.isFinite(capturedAt) && Number.isSafeInteger(attempt) && typeof frameId === 'string'
+    ? { frameId, capturedAt, attempt } : {};
+  return { data: Buffer.from(data), mime, width, height, ...resultMetadata };
 }
 
 async function requestCapture(webContents, request, { signal, ipc = require('electron').ipcMain } = {}) {

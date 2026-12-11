@@ -160,6 +160,8 @@ function draw(current, frame) {
       canvas.height = frame.displayHeight;
     }
     image.drawImage(frame, 0, 0, canvas.width, canvas.height);
+    current.frameNumber = (current.frameNumber ?? 0) + 1;
+    current.frameCapturedAt = Date.now();
     if (!current.firstFrame) {
       current.firstFrame = true;
       clearTimeout(current.firstFrameTimeout);

@@ -16,6 +16,8 @@ contextBridge.exposeInMainWorld('tablet', {
   captureRequest: listener => observe('capture-request', listener),
   captureCancel: listener => observe('capture-cancel', listener),
   captureResult: (id, result) => ipcRenderer.send('capture-result', id, result),
+  viewCall: (name, args) => ipcRenderer.invoke('view-call', name, args),
+  viewCapture: () => ipcRenderer.invoke('view-capture'),
   devices: () => ipcRenderer.invoke('devices'),
   loginHuawei: () => ipcRenderer.invoke('huawei-login'),
   install: id => ipcRenderer.invoke('install', id),

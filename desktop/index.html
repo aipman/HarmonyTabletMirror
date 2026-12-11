@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>鸿蒙高性能投屏</title>
   <link rel="stylesheet" href="style.css">
@@ -11,6 +11,7 @@
   <script defer src="renderer.js"></script>
   <script defer src="capture-renderer.js"></script>
   <script defer src="mcp-panel.js"></script>
+  <script defer src="view-panel.js"></script>
 </head>
 <body>
   <header>
@@ -41,6 +42,7 @@
       <button type="button" data-key="volumeDown" disabled data-i18n>音量 −</button>
       <button type="button" data-key="volumeUp" disabled data-i18n>音量 +</button>
       <button type="button" data-key="power" disabled data-i18n>电源</button>
+      <button type="button" id="view-open" data-i18n>视图识别</button>
     </nav>
   </main>
   <footer>
@@ -61,5 +63,66 @@
       </div>
     </div>
   </footer>
+  <dialog id="view-panel" aria-labelledby="view-heading">
+    <div class="view-heading">
+      <h2 id="view-heading" data-i18n>视图识别</h2>
+      <form method="dialog"><button type="submit" data-i18n>关闭</button></form>
+    </div>
+    <div class="view-layout">
+      <div class="view-preview">
+        <div class="view-row">
+          <button type="button" id="view-capture" data-i18n>抓取当前帧</button>
+          <label><span data-i18n>框选范围</span>
+            <select id="view-region-mode">
+              <option value="region" data-i18n>特征区域</option>
+              <option value="searchRegion" data-i18n>搜索区域</option>
+            </select>
+          </label>
+        </div>
+        <div class="view-sample">
+          <p id="view-empty" data-i18n>连接投屏后抓取一帧，在画面上拖动框选特征。</p>
+          <canvas id="view-sample" aria-label="视图特征参考画面" data-i18n-aria hidden></canvas>
+        </div>
+        <label><span data-i18n>特征区域</span><input type="text" id="view-region" placeholder="x, y, w, h"></label>
+        <label><span data-i18n>搜索区域</span><input type="text" id="view-searchRegion" placeholder="x, y, w, h"></label>
+      </div>
+      <div class="view-controls">
+        <label><span data-i18n>应用标识</span><input id="view-app" maxlength="120" autocomplete="off"></label>
+        <div class="view-row">
+          <label class="view-grow"><span data-i18n>新视图名称</span><input id="view-name" maxlength="120"></label>
+          <button type="button" id="view-create" data-i18n>登记视图</button>
+        </div>
+        <label><span data-i18n>当前视图</span><select id="view-select"></select></label>
+        <div class="view-row">
+          <label class="view-grow"><span data-i18n>视觉算法</span><select id="view-kind"></select></label>
+          <label><span data-i18n>阈值</span><input id="view-threshold" type="number" min="0" max="1" step="0.01"></label>
+        </div>
+        <div class="view-row" id="view-text-options" hidden>
+          <label class="view-grow"><span data-i18n>预期文字</span><input id="view-text" maxlength="120"></label>
+          <label><span data-i18n>文字语言</span><select id="view-language"><option value="chi_sim">简体中文</option><option value="eng">English</option></select></label>
+        </div>
+        <div class="view-row">
+          <label class="view-grow"><span data-i18n>按钮标识（可选）</span><input id="view-target" maxlength="120"></label>
+          <label class="view-grow"><span data-i18n>按钮状态（可选）</span><input id="view-state" maxlength="120"></label>
+        </div>
+        <div class="view-row">
+          <label class="view-grow"><span data-i18n>特征角色</span><select id="view-role">
+            <option value="draft" data-i18n>待验证</option>
+            <option value="required" data-i18n>必要</option>
+            <option value="support" data-i18n>辅助</option>
+          </select></label>
+          <button type="button" id="view-save" data-i18n>保存特征</button>
+        </div>
+        <label><span data-i18n>已登记特征</span><select id="view-feature"></select></label>
+        <div class="view-row view-actions">
+          <button type="button" id="view-test" data-i18n>用当前截图复测</button>
+          <button type="button" id="view-update-role" data-i18n>更新角色</button>
+          <button type="button" id="view-recognize" data-i18n>识别视图</button>
+          <button type="button" id="view-locate" data-i18n>定位按钮</button>
+        </div>
+      </div>
+    </div>
+    <p id="view-status" role="status" aria-live="polite"></p>
+  </dialog>
 </body>
 </html>

@@ -6,6 +6,7 @@ const { z } = require('zod');
 const { maxInputTextLength } = require('./control.cjs');
 const { keyCodeFor } = require('./keyboard.cjs');
 const { translator, localizeDiagnostic } = require('./i18n.js');
+const { viewSchemas } = require('./view-contract.cjs');
 
 const inlineFrameLimit = 1024 * 1024;
 
@@ -45,7 +46,9 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN') {
 
   function errorReply(error) {
     const detail = error instanceof Error ? error.message : '操作失败，请检查桌面客户端状态。';
-    return { isError: true, content: [{ type: 'text', text: localizeDiagnostic(locale, detail).slice(0, 1000) }] };
+    const message = localizeDiagnostic(locale, detail).slice(0, 1000);
+    return { isError: true, content: [{ type: 'text', text: message }],
+      ...(error?.code ? { structuredContent: { ok: false, code: error.code, message } } : {}) };
   }
 
   function add(name, description, inputSchema, run) {
@@ -69,18 +72,19 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN') {
   }
 
   async function capture(kind, args, signal) {
-    const { mime, data, width, height } = await actions.capture({ kind, ...args }, signal);
+    const { mime, data, width, height, frameId, capturedAt, sessionId, grayscale } = await actions.capture({ kind, ...args }, signal);
     const bytes = Buffer.isBuffer(data) ? data : Buffer.from(data);
     const extension = kind === 'video' ? 'webm' : mime === 'image/png' ? 'png' : 'jpg';
     const artifact = await artifacts.addArtifact({
       name: (kind === 'video' ? 'recording' : 'frame') + '.' + extension, mime, data: bytes,
+      ...(kind === 'frame' && frameId ? { frame: { frameId, capturedAt, sessionId, grayscale, width, height } } : {}),
     });
     const content = [resourceLink(artifact)];
     if (kind === 'frame' && bytes.length <= inlineFrameLimit) {
       content.push({ type: 'image', data: bytes.toString('base64'), mimeType: mime });
     }
     return reply(kind === 'video' ? '录像已生成。' : '已取得一帧画面。', {
-      width, height, artifact,
+      width, height, artifact, ...(kind === 'frame' && frameId ? { frameId, capturedAt } : {}),
     }, content);
   }
 
@@ -90,6 +94,7 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN') {
       tools: definitions.map(tool => tool.name),
       upload: { url: artifacts.uploadUrl, method: 'POST', filenameHeader: 'X-Filename', contentType: 'application/octet-stream' },
       artifactDownload: t('小文件可用 resources/read 读取 artifact.uri，较大视频请用与 MCP 相同的 Bearer 授权下载 artifact.url。'),
+      visualRecognition: t('游戏画面可用 create_view_feature 登记视觉特征，再用 recognize_view 识别视图、locate_view_target 定位按钮。'),
     },
   ));
 
@@ -120,6 +125,32 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN') {
     ...quality,
     durationSeconds: z.number().min(1).max(60).describe(t('录像时长，单位为秒')),
   }, (args, signal) => capture('video', args, signal));
+
+  const visualTools = [
+    ['create_view', 'createView', '按应用登记一个视图'],
+    ['list_views', 'listViews', '查询应用的视图、特征和跳转关系'],
+    ['link_views', 'linkViews', '登记同一应用内的有向视图跳转'],
+    ['list_feature_algorithms', 'listFeatureAlgorithms', '列出本地视觉算法和可调参数'],
+    ['probe_view_features', 'probeViewFeatures', '用截图的 artifact.uri 批量试验局部特征'],
+    ['create_view_feature', 'createViewFeature', '从截图的 artifact.uri 登记视图或按钮特征'],
+    ['test_view_feature', 'testViewFeature', '用独立截图复测已保存的特征'],
+    ['set_view_feature_role', 'setViewFeatureRole', '设置已登记特征的验证角色'],
+    ['recognize_view', 'recognizeView', '从当前投屏画面识别已登记的视图'],
+    ['locate_view_target', 'locateViewTarget', '在已确认的视图里找视觉按钮，返回归一化位置和状态'],
+  ];
+  for (const [tool, method, description] of visualTools) {
+    add(tool, description, viewSchemas[method].shape, async (args, signal) => {
+      const { preview, ...result } = await actions.view(method, args, { signal, readFrame: uri => artifacts.readFrame(uri) });
+      if (!preview) return reply('视图操作完成。', result);
+      let artifact;
+      try {
+        artifact = await artifacts.addArtifact({ name: 'feature-preview.png', mime: 'image/png', data: preview });
+      } catch {
+        return reply('视图操作完成。', { ...result, previewUnavailable: true });
+      }
+      return reply('视图操作完成。', { ...result, previewRef: artifact.uri }, [resourceLink(artifact)]);
+    });
+  }
 
   action('tap', '在当前投屏画面的相对坐标处执行一次点击', point,
     (args, signal) => actions.tap(args, signal), '点击已发送。');

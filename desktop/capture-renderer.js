@@ -12,14 +12,14 @@
   function surfaceFor({ kind, quality, grayscale }) {
     if (!isAvailable()) throw new Error(t('请先连接设备并等待投屏画面'));
     const surface = document.createElement('canvas');
-    const limit = kind === 'video' ? 960 : 1024;
-    const scale = quality === 'compressed' ? Math.min(1, limit / Math.max(source.width, source.height)) : 1;
+    const limit = kind === 'pixels' ? 1920 : quality === 'compressed' ? (kind === 'video' ? 960 : 1024) : Infinity;
+    const scale = Math.min(1, limit / Math.max(source.width, source.height));
     surface.width = Math.max(1, Math.round(source.width * scale));
     surface.height = Math.max(1, Math.round(source.height * scale));
     const context = surface.getContext('2d', { alpha: false });
     if (!context) throw new Error(t('无法初始化画面采集'));
     if (grayscale) context.filter = 'grayscale(1)';
-    return { surface, draw: () => context.drawImage(source, 0, 0, surface.width, surface.height) };
+    return { surface, context, draw: () => context.drawImage(source, 0, 0, surface.width, surface.height) };
   }
 
   async function captureFrame(surface, request) {
@@ -114,14 +114,22 @@
     active.set(id, controller);
     try {
       const drawing = surfaceFor(request);
-      const { surface, draw } = drawing;
+      const { surface, context, draw } = drawing;
       draw();
+      const { id: attempt, frameNumber, frameCapturedAt: capturedAt } = session;
+      const metadata = { frameId: attempt + ':' + frameNumber, attempt, capturedAt };
+      if (request.kind === 'pixels') {
+        const pixels = context.getImageData(0, 0, surface.width, surface.height);
+        tablet.captureResult(id, { data: new Uint8Array(pixels.data.buffer), mime: 'image/rgba',
+          width: surface.width, height: surface.height, ...metadata });
+        return;
+      }
       const blob = request.kind === 'video'
         ? await captureVideo(drawing, request, controller.signal)
         : await captureFrame(surface, request);
       const data = new Uint8Array(await blob.arrayBuffer());
       if (!controller.signal.aborted) {
-        tablet.captureResult(id, { data, mime: blob.type, width: surface.width, height: surface.height });
+        tablet.captureResult(id, { data, mime: blob.type, width: surface.width, height: surface.height, ...metadata });
       }
     } catch (error) {
       if (!controller.signal.aborted) tablet.captureResult(id, { error: error.message });

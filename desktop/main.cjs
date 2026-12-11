@@ -1,6 +1,7 @@
 'use strict';
 
 const { app, BrowserWindow, clipboard, dialog, ipcMain, screen: desktopScreen } = require('electron');
+const { randomUUID } = require('node:crypto');
 const { existsSync } = require('node:fs');
 const path = require('node:path');
 const { networkInterfaces } = require('node:os');
@@ -31,6 +32,7 @@ let mcpPreference = { host: '127.0.0.1', port: 38765 };
 let remoteAttempt = 0;
 let locale = 'en';
 let t = translator(locale);
+let viewService;
 const handlers = new Map();
 
 // Reuse the previous app's signing and account state after changing its display name.
@@ -69,7 +71,7 @@ handle('connect', async (id, attempt) => {
   if (typeof id !== 'string' || !/^[a-zA-Z0-9][\w.-]{0,159}$/.test(id) || !Number.isSafeInteger(attempt)) {
     throw new Error('请选择 USB 设备');
   }
-  const current = { id, attempt, screen: null, session: null, closing: false, controlling: false };
+  const current = { id, attempt, viewSessionId: randomUUID(), screen: null, session: null, closing: false, controlling: false };
   current.keyboard = new DeviceKeyboard({
     hdcPath: hdc, deviceId: id,
     onError: error => {
@@ -86,6 +88,7 @@ handle('connect', async (id, attempt) => {
       onHeader(screen) {
         if (active !== current || current.closing) return;
         current.screen = screen;
+        current.screenId = randomUUID();
         if (window && !window.isDestroyed() && !window.isFullScreen() && !window.isMaximized()) {
           const bounds = window.getBounds();
           const monitor = desktopScreen.getDisplayMatching(bounds);
@@ -380,6 +383,37 @@ async function remoteGesture(current, points, durationMs, signal) {
   }
 }
 
+async function captureActive(request, signal) {
+  const current = active;
+  if (!current?.screen || current.closing || !window || window.isDestroyed()) {
+    throw Object.assign(new Error('请先连接投屏'), { code: 'NO_ACTIVE_SESSION' });
+  }
+  const screenId = current.screenId;
+  const result = await require('./capture.cjs').requestCapture(window.webContents, request, { signal });
+  if (active !== current || current.closing || current.screenId !== screenId || result.attempt !== current.attempt) {
+    throw Object.assign(new Error('投屏会话或画面方向已变化，请重新识别'), { code: 'SESSION_CHANGED' });
+  }
+  return { ...result, frameId: current.viewSessionId + ':' + result.frameId.split(':').at(-1),
+    grayscale: request.grayscale === true, sessionId: current.viewSessionId, screenId };
+}
+
+function visualViews() {
+  viewService ??= require('./view-service.cjs').createViewService({
+    file: path.join(app.getPath('userData'), 'visual-views.json'),
+    capture: signal => captureActive({ kind: 'pixels' }, signal),
+    isCurrent: frame => active && !active.closing && active.viewSessionId === frame.sessionId && active.screenId === frame.screenId,
+  });
+  return viewService;
+}
+
+handle('view-call', (name, args) => visualViews().call(name, args));
+handle('view-capture', async () => {
+  const frame = await captureActive({ kind: 'frame', quality: 'original' }, AbortSignal.timeout(8000));
+  const frameRef = visualViews().holdFrame(frame);
+  return { frameRef, width: frame.width, height: frame.height,
+    url: 'data:image/png;base64,' + frame.data.toString('base64') };
+});
+
 function mcpActions(serviceSignal) {
   const signalFor = request => request ? AbortSignal.any([serviceSignal, request]) : serviceSignal;
   return {
@@ -437,10 +471,8 @@ function mcpActions(serviceSignal) {
       }
       return { disconnected: true };
     },
-    async capture(request, requestSignal) {
-      if (!active?.screen || active.closing || !window || window.isDestroyed()) throw new Error('请先连接投屏');
-      return require('./capture.cjs').requestCapture(window.webContents, request, { signal: signalFor(requestSignal) });
-    },
+    capture: (request, requestSignal) => captureActive(request, signalFor(requestSignal)),
+    view: (name, args, { signal, readFrame }) => visualViews().call(name, args, { readFrame, signal: signalFor(signal) }),
     tap: (point, requestSignal) => runAgentInput(current => remoteGesture(current, [point], 0, signalFor(requestSignal))),
     longPress: ({ x, y, durationMs }, requestSignal) => runAgentInput(current =>
       remoteGesture(current, [{ x, y }], durationMs, signalFor(requestSignal))),
@@ -561,7 +593,7 @@ app.whenReady().then(() => {
 });
 
 app.on('before-quit', event => {
-  if (quitting || (!active && !installation && !accountLogin && !mcp && !mcpChange)) return;
+  if (quitting || (!active && !installation && !accountLogin && !mcp && !mcpChange && !viewService)) return;
   event.preventDefault();
   quitting = true;
   browserAuth?.abort();
@@ -569,7 +601,7 @@ app.on('before-quit', event => {
     await mcpChange?.catch(() => {});
     await configureMcp({ enabled: false });
   };
-  Promise.allSettled([disconnect(), installation, accountLogin, closeMcp()]).then(results => {
+  Promise.allSettled([disconnect(), installation, accountLogin, closeMcp(), viewService?.close()]).then(results => {
     for (const result of results) {
       if (result.status === 'rejected') console.error(result.reason.message);
     }

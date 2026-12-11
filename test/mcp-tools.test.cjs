@@ -154,6 +154,22 @@ test('inputs Unicode text as a single action and rejects empty or NUL text', asy
   assert.equal(calls.length, 1);
 });
 
+test('routes visual recognition through the shared view service and returns its structured result', async () => {
+  const { invoke, calls } = fixture({
+    async view(name, args, context) {
+      assert.equal(name, 'recognizeView');
+      assert.deepEqual(args, { appId: 'game', diagnostics: false });
+      assert.equal(typeof context.signal?.aborted, 'boolean');
+      return { status: 'matched', viewId: 'daily', frameId: 'new-frame' };
+    },
+  });
+  const { signal } = new AbortController();
+  const result = await invoke('recognize_view', { appId: 'game' }, { signal });
+  assert.equal(result.structuredContent.viewId, 'daily');
+  assert.equal(result.structuredContent.frameId, 'new-frame');
+  assert.equal(calls.length, 0);
+});
+
 
 test('passes the MCP request cancellation signal to capture and simulated input', async () => {
   const { invoke, calls } = fixture();

@@ -49,6 +49,50 @@ test('authenticates tools and file resources with a standard MCP client', async 
   assert.equal(resource.contents[0].text, 'hello 技能');
 });
 
+test('registers a screenshot feature over MCP and reads it from the desktop view service', async t => {
+  const { PNG } = require('pngjs');
+  const { createMcpTools } = require('../desktop/mcp-tools.cjs');
+  const { createViewService } = require('../desktop/view-service.cjs');
+  const png = new PNG({ width: 20, height: 20 });
+  png.data.fill(255);
+  const frame = { data: PNG.sync.write(png), width: 20, height: 20, mime: 'image/png',
+    frameId: 'live', sessionId: 'device-session', grayscale: false };
+  const service = createViewService({ capture: async () => frame });
+  t.after(() => service.close());
+  const server = await startMcpServer({
+    host: '127.0.0.1', port: 0, tools: api => createMcpTools({
+      capture: async () => frame,
+      view: (name, args, context) => service.call(name, args, context),
+    }, api),
+  });
+  t.after(() => server.close());
+  const client = new Client({ name: 'vision-test', version: '1.0.0' });
+  t.after(() => client.close());
+  await client.connect(new StreamableHTTPClientTransport(new URL(server.url), {
+    requestInit: { headers: authenticated(server) },
+  }));
+  async function call(name, args = {}) {
+    const result = await client.callTool({ name, arguments: args });
+    assert.notEqual(result.isError, true, JSON.stringify(result.content));
+    return result.structuredContent;
+  }
+  const { artifact } = await call('capture_frame', { quality: 'original' });
+  const { viewId } = await call('create_view', { appId: 'game', name: 'Tasks' });
+  const { featureId, previewRef } = await call('create_view_feature', {
+    viewId, frameRef: artifact.uri, feature: { kind: 'color', role: 'required',
+      region: { x: 0, y: 0, width: 0.5, height: 0.5 } },
+  });
+  assert.match(previewRef, /^harmony-mirror:/);
+  const result = await call('recognize_view', { appId: 'game' });
+  assert.equal(result.viewId, viewId);
+  const local = await service.call('listViews', { appId: 'game' });
+  assert.equal(local.views[0].features[0].featureId, featureId);
+  const rejected = await client.callTool({ name: 'test_view_feature',
+    arguments: { featureId, frameRef: previewRef } });
+  assert.equal(rejected.isError, true);
+  assert.equal(rejected.structuredContent.code, 'FRAME_EXPIRED');
+});
+
 test('rejects missing/incorrect tokens, external Origins and unrelated Host headers', async t => {
   const server = await fixture(t);
   assert.equal((await fetch(server.url)).status, 401);

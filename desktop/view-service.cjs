@@ -1,0 +1,325 @@
+'use strict';
+
+const { randomUUID } = require('node:crypto');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const { Worker } = require('node:worker_threads');
+const { viewSchemas, visionError } = require('./view-contract.cjs');
+const { algorithms } = require('./view-matching.cjs');
+
+const frameLifetime = 5 * 60 * 1000;
+const maxFrameBytes = 40 * 1024 * 1024;
+const maxBatchBytes = 72 * 1024 * 1024;
+const maxViewsPerApp = 64;
+const maxFeaturesPerView = 64;
+const version = 1;
+
+function signalCheck(signal) {
+  if (signal?.aborted) throw visionError('CANCELLED', '视图操作已取消');
+}
+
+function createMatcher() {
+  let worker;
+  let finish;
+  function run(operation, args, signal) {
+    signalCheck(signal);
+    if (finish) throw visionError('BUSY', '正在进行其他视图识别，请稍后重试');
+    if (!worker) worker = new Worker(path.join(__dirname, 'view-worker.cjs'));
+    const current = worker;
+    current.ref();
+    return new Promise((resolve, reject) => {
+      function stop(error) {
+        worker = undefined;
+        void current.terminate();
+        finish(error);
+      }
+      function onAbort() {
+        stop(visionError('CANCELLED', '视图操作已取消'));
+      }
+      function onMessage({ error, value }) {
+        if (error) finish(visionError(error.code, error.message));
+        else finish(null, value);
+      }
+      function onError() {
+        stop(visionError('MATCH_FAILED', '视图识别工作线程退出'));
+      }
+      const timeout = setTimeout(
+        () => stop(visionError('BUDGET_EXCEEDED', '视图识别超时，请缩小搜索范围或减少样本')),
+        operation === 'probe' ? 60_000 : 18_000,
+      );
+      finish = (error, value) => {
+        clearTimeout(timeout);
+        current.removeListener('message', onMessage);
+        current.removeListener('error', onError);
+        current.removeListener('exit', onError);
+        signal?.removeEventListener('abort', onAbort);
+        current.unref();
+        finish = undefined;
+        if (error) reject(error);
+        else resolve(value);
+      };
+      current.once('message', onMessage);
+      current.once('error', onError);
+      current.once('exit', onError);
+      signal?.addEventListener('abort', onAbort, { once: true });
+      try {
+        current.postMessage({ operation, args });
+      } catch (error) {
+        finish(error);
+      }
+    });
+  }
+
+  async function close() {
+    if (!worker) return;
+    const current = worker;
+    worker = undefined;
+    finish?.(visionError('CANCELLED', '视图操作已取消'));
+    await current.terminate();
+  }
+  return { run, close };
+}
+
+function createViewService({ file, capture, isCurrent = () => true }) {
+  const references = new Map();
+  const matcher = createMatcher();
+  let database;
+  let writeTail = Promise.resolve();
+  let closed = false;
+
+  function store() {
+    database ??= (file ? fs.readFile(file, 'utf8').then(JSON.parse).catch(error => {
+      if (error.code === 'ENOENT') return { version, views: [], links: [] };
+      throw visionError('STORE_READ_FAILED', '无法读取本地视图库');
+    }) : Promise.resolve({ version, views: [], links: [] })).then(data => {
+      if (data?.version !== version || !Array.isArray(data.views) || !Array.isArray(data.links)) {
+        throw visionError('STORE_VERSION', '视图库版本不受支持');
+      }
+      return data;
+    });
+    return database;
+  }
+
+  function update(change, signal) {
+    const mutation = writeTail.then(async () => {
+      signalCheck(signal);
+      const data = structuredClone(await store());
+      const value = change(data);
+      if (file) {
+        const temporary = file + '.' + randomUUID() + '.tmp';
+        try {
+          await fs.mkdir(path.dirname(file), { recursive: true });
+          await fs.writeFile(temporary, JSON.stringify(data), { flag: 'wx', mode: 0o600 });
+          signalCheck(signal);
+          await fs.rename(temporary, file);
+        } catch (error) {
+          if (error.code === 'CANCELLED') throw error;
+          throw visionError('STORE_WRITE_FAILED', '无法保存本地视图库');
+        } finally {
+          await fs.rm(temporary, { force: true }).catch(() => {});
+        }
+      }
+      database = Promise.resolve(data);
+      return value;
+    });
+    writeTail = mutation.catch(() => {});
+    return mutation;
+  }
+
+  function getView(data, id) {
+    const view = data.views.find(item => item.viewId === id);
+    if (!view) throw visionError('VIEW_NOT_FOUND', '找不到已登记的视图');
+    return view;
+  }
+
+  function getFeature(data, id) {
+    for (const view of data.views) {
+      const feature = view.features.find(item => item.featureId === id);
+      if (feature) return feature;
+    }
+    throw visionError('FEATURE_NOT_FOUND', '找不到已登记的特征');
+  }
+
+  function publicFeature({ signature, ...feature }) {
+    return feature;
+  }
+
+  function describeView(view) {
+    return { ...view, features: view.features.map(publicFeature) };
+  }
+
+  function holdFrame(frame) {
+    const now = Date.now();
+    for (const [key, value] of references) {
+      if (value.expiresAt <= now) references.delete(key);
+    }
+    if (!(frame.data instanceof Uint8Array) || frame.data.byteLength > maxFrameBytes) {
+      throw visionError('INVALID_FRAME', '引用画面过大或无效');
+    }
+    const ref = 'frame:' + randomUUID();
+    let bytes = frame.data.byteLength;
+    for (const item of references.values()) bytes += item.frame.data.byteLength;
+    for (const [key, value] of references) {
+      if (bytes <= maxFrameBytes && references.size < 10) break;
+      bytes -= value.frame.data.byteLength;
+      references.delete(key);
+    }
+    references.set(ref, { frame: { ...frame, data: Uint8Array.from(frame.data) }, expiresAt: now + frameLifetime });
+    return ref;
+  }
+
+  async function readFrame(ref, context) {
+    signalCheck(context.signal);
+    let frame;
+    if (ref.startsWith('frame:') && !context.readFrame) {
+      const item = references.get(ref);
+      if (item && item.expiresAt > Date.now()) frame = item.frame;
+      else references.delete(ref);
+    } else {
+      frame = await context.readFrame?.(ref);
+    }
+    if (!frame?.data?.byteLength) throw visionError('FRAME_EXPIRED', '画面引用已过期或不存在，请重新截图');
+    signalCheck(context.signal);
+    return frame;
+  }
+
+  async function loadFrames(refs, context) {
+    const cache = new Map();
+    let bytes = 0;
+    let decodedBytes = 0;
+    const frames = [];
+    for (const ref of refs) {
+      if (!cache.has(ref)) {
+        const frame = await readFrame(ref, context);
+        bytes += frame.data.byteLength;
+        decodedBytes += frame.width * frame.height * 4;
+        if (bytes > maxBatchBytes || decodedBytes > 160 * 1024 * 1024) {
+          throw visionError('BUDGET_EXCEEDED', '样本画面过大，请减少样本或使用压缩画质');
+        }
+        cache.set(ref, frame);
+      }
+      frames.push(cache.get(ref));
+    }
+    return frames;
+  }
+
+  function viewsFor(data, appId, previousViewId) {
+    const views = data.views.filter(view => view.appId === appId);
+    const nearby = new Set(data.links.filter(link => link.fromViewId === previousViewId).map(link => link.toViewId));
+    const priority = view => view.viewId === previousViewId ? 0 : nearby.has(view.viewId) ? 1 : 2;
+    return views.sort((a, b) => priority(a) - priority(b));
+  }
+
+  async function live(operation, args, signal) {
+    signalCheck(signal);
+    const start = performance.now();
+    const frame = await capture(signal);
+    const result = await matcher.run(operation, { ...args, frame }, signal);
+    if (!isCurrent(frame)) throw visionError('SESSION_CHANGED', '投屏会话或画面方向已变化，请重新识别');
+    const { frameId, capturedAt, width, height } = frame;
+    return { frameId, capturedAt, width, height, ...result, elapsedMs: performance.now() - start };
+  }
+
+  const methods = {
+    createView({ appId, name }, { signal }) {
+      return update(data => {
+        const views = data.views.filter(view => view.appId === appId);
+        const saved = views.find(view => view.name === name);
+        if (saved) return describeView(saved);
+        if (views.length >= maxViewsPerApp) throw visionError('LIMIT_REACHED', '该应用的视图数量已达上限');
+        const view = { appId, name, viewId: randomUUID(), features: [] };
+        data.views.push(view);
+        return describeView(view);
+      }, signal);
+    },
+    async listViews({ appId }) {
+      const data = await store();
+      const views = viewsFor(data, appId);
+      const ids = new Set(views.map(view => view.viewId));
+      return { views: views.map(describeView), links: data.links.filter(link => ids.has(link.fromViewId)) };
+    },
+    linkViews(args, { signal }) {
+      return update(data => {
+        if (getView(data, args.fromViewId).appId !== getView(data, args.toViewId).appId) {
+          throw visionError('INVALID_ARGUMENT', '跳转关系的两个视图必须属于同一个应用');
+        }
+        if (!data.links.some(item => item.fromViewId === args.fromViewId && item.toViewId === args.toViewId && item.action === args.action)) {
+          data.links.push(args);
+        }
+        return args;
+      }, signal);
+    },
+    listFeatureAlgorithms() {
+      return { algorithms };
+    },
+    async createViewFeature({ viewId, frameRef, sampleFrameRefs, feature }, context) {
+      getView(await store(), viewId);
+      const [frame, ...samples] = await loadFrames([frameRef, ...sampleFrameRefs], context);
+      if (samples.some(sample => sample.sessionId !== frame.sessionId)) {
+        throw visionError('SESSION_CHANGED', '参考样本必须来自同一次投屏会话');
+      }
+      const prepared = await matcher.run('extract', { frame, samples, feature }, context.signal);
+      const saved = await update(data => {
+        const view = getView(data, viewId);
+        if (view.features.length >= maxFeaturesPerView) throw visionError('LIMIT_REACHED', '该视图的特征数量已达上限');
+        const item = { ...prepared.feature, featureId: randomUUID() };
+        view.features.push(item);
+        return { viewId, ...publicFeature(item) };
+      }, context.signal);
+      return { ...saved, ...(prepared.preview ? { preview: prepared.preview } : {}) };
+    },
+    async testViewFeature({ featureId, frameRef }, context) {
+      const feature = getFeature(await store(), featureId);
+      const [frame] = await loadFrames([frameRef], context);
+      return { featureId, frameId: frame.frameId, ...await matcher.run('test', { frame, feature }, context.signal) };
+    },
+    setViewFeatureRole({ featureId, role }, { signal }) {
+      return update(data => {
+        const feature = getFeature(data, featureId);
+        feature.role = role;
+        return publicFeature(feature);
+      }, signal);
+    },
+    async probeViewFeatures(args, context) {
+      const [frame, ...rest] = await loadFrames([args.frameRef, ...args.sampleFrameRefs, ...args.samples.map(sample => sample.frameRef)], context);
+      const references = rest.slice(0, args.sampleFrameRefs.length);
+      if (references.some(sample => sample.sessionId !== frame.sessionId)) {
+        throw visionError('SESSION_CHANGED', '参考样本必须来自同一次投屏会话');
+      }
+      const samples = args.samples.map((sample, i) => ({ expected: sample.expected, frame: rest[references.length + i] }));
+      return matcher.run('probe', { frame, references, samples, features: args.features }, context.signal);
+    },
+    async recognizeView({ appId, previousViewId, diagnostics }, { signal }) {
+      return live('recognize', { views: viewsFor(await store(), appId, previousViewId), diagnostics }, signal);
+    },
+    async locateViewTarget({ viewId, targetId, sameRowAs }, { signal }) {
+      const data = await store();
+      const view = getView(data, viewId);
+      const result = await live('locate', { views: viewsFor(data, view.appId, viewId), viewId, targetId, sameRowAs }, signal);
+      return { ...result, viewId, targetId };
+    },
+  };
+
+  async function call(name, args, context = {}) {
+    if (closed) throw visionError('CANCELLED', '视图操作已取消');
+    signalCheck(context.signal);
+    if (!Object.hasOwn(viewSchemas, name)) throw visionError('INVALID_ARGUMENT', '未知视图操作');
+    const parsed = viewSchemas[name].safeParse(args);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      throw visionError('INVALID_ARGUMENT', '无效视图参数 · ' + issue.path.join('.') + ' · ' + issue.message);
+    }
+    return methods[name](parsed.data, context);
+  }
+
+  async function close() {
+    closed = true;
+    await matcher.close();
+    await writeTail;
+    references.clear();
+  }
+
+  return { call, close, holdFrame };
+}
+
+module.exports = { createViewService };

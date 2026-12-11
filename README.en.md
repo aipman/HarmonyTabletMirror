@@ -10,6 +10,7 @@ HarmonyTabletMirror streams a HarmonyOS device to Windows or macOS over USB. Con
 - **Device input.** Click, long-press, drag, type, and send system keys. The desktop packages include HDC, its USB library, and UiTest live touch components.
 - **Capture app setup.** Install an existing signed HAP or authorize your HUAWEI ID with the bundled DevEco CLI and use the DevEco signing runtime to sign and install the capture app.
 - **MCP.** List devices, take screenshots, record video, type text, and control the device. The desktop client provides Streamable HTTP setup details and a tool guide.
+- **Local view recognition.** Use color, template, contour, and Chinese or English text features to recognize mirrored views and game buttons. The desktop UI and MCP share the same view library.
 - **Languages.** The desktop and device apps follow their system language and support English and Simplified Chinese.
 
 ## Quick start
@@ -26,6 +27,7 @@ See the [user guide](USAGE.en.md) for first-time signing, MCP setup, and packagi
 | --- | --- | --- |
 | Desktop | Electron, Node.js, JavaScript, HTML, CSS | `BrowserWindow`, `contextBridge`, `ipcMain`, `ipcRenderer` |
 | Desktop video | Chromium WebCodecs, Canvas 2D, MediaRecorder | `VideoDecoder` decodes H.264, `CanvasRenderingContext2D` draws frames and screenshots, and `HTMLCanvasElement.captureStream` and `MediaRecorder` record WebM |
+| View and button recognition | Node.js Worker Threads, Tesseract.js, PNG/JPEG decoding | `recognize_view`, `locate_view_target`, and `probe_view_features`. OCR runs locally with bundled models |
 | HarmonyOS app and resources | ArkTS, ArkUI, AbilityKit, ResourceManager, Node-API, C++17, CMake | `UIAbility.onWindowStageCreate` loads the UI, `bundleManager.getBundleInfoForSelfSync` reads the capture app version, and `resourceManager.getStringByNameSync` loads localized strings. Node-API connects ArkTS and C++ |
 | HarmonyOS background capture task | BackgroundTasksKit, WantAgent | `wantAgent.getWantAgent` sets the notification action. `backgroundTaskManager.startBackgroundRunning` requests the system's `BackgroundMode.AUDIO_RECORDING` mode for background screen capture. `stopBackgroundRunning` ends the task |
 | HarmonyOS screen capture | HarmonyOS NDK, AVScreenCapture, NativeWindow | `OH_AVScreenCapture_Create` and `OH_AVScreenCapture_Init` configure capture. `OH_AVScreenCapture_SetStateCallback` and `OH_AVScreenCapture_SetErrorCallback` handle status changes and errors. `OH_AVScreenCapture_StartScreenCaptureWithSurface` feeds frames to the encoder input surface. `OH_AVScreenCapture_StopScreenCapture` and `OH_AVScreenCapture_Release` end capture |

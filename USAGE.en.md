@@ -25,6 +25,10 @@ The device needs USB HDC debugging, AVScreenCapture Surface recording, and hardw
 2. Use Streamable HTTP and copy the current URL and `Authorization` header into your agent client. The token grants screen access and device control. Share it only with your authorized agent client.
 3. Call `help`, then `download_skill`. Select the intended USB device before operating it. See the [bundled MCP guide](desktop/mcp-skill/SKILL.en.md).
 
+## Recognize a view locally
+
+Once mirroring is active, open **View recognition**, enter an application ID, and register a view. Capture a frame, select a stable title or icon, choose an algorithm, and save it as a required feature. Enter a button ID to register a button, with an optional state and search region. Capture an independent frame to test the feature. Use **Recognize view** or **Locate button** for live results. MCP uses the same view and feature definitions.
+
 ## Build the packages
 
 Run `npm ci` using Node.js 22.12 or later. Place each platform's HDC, USB library, and notice from the [OpenHarmony SDK](https://repo.huaweicloud.com/openharmony/os/6.1-Release/) in its target directory under `dist/host-tools`. Use `win32-x64/hdc`, `darwin-arm64/hdc`, or `darwin-x64/hdc`. Download the [HOScrcpy SDK JAR](https://gitcode.com/OpenHarmonyToolkitsPlaza/HOScrcpy/releases/download/v1.0.16-beta/hosScrcpy-1.0.18-beta.jar) to `dist/host-tools/hosScrcpy-1.0.18-beta.jar`.

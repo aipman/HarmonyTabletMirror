@@ -23,6 +23,17 @@ description: Use when an agent needs to inspect or operate a USB-connected Harmo
 
 不超过 8 MiB 的文件可以把 `artifact.uri` 交给支持 MCP 资源的客户端调用 `resources/read`。较大的录像用 `artifact.url` 下载，并附带 MCP 接入时使用的 Bearer 头。需要把录屏或截图作为证据时，先下载并保存。临时文件闲置 30 分钟或服务关闭后失效。`download_skill` 用相同方式提供本文件。
 
+## 本地识别视图和按钮
+
+游戏或自绘界面可直接从投屏像素识别。颜色、图像模板、轮廓和中英文 OCR 在桌面端本地运行。
+
+1. 调用 `list_feature_algorithms` 查看参数。用 `capture_frame` 保存彩色参考帧和独立测试帧，再调用 `create_view`（如 `{"appId":"game","name":"每日打卡"}`）。
+2. 用 `create_view_feature` 登记必要的视图证据。示例结构为 `{"viewId":"<ID>","frameRef":"<artifact.uri>","feature":{"kind":"template","region":{"x":0.05,"y":0.12,"width":0.15,"height":0.1},"role":"required"}}`。以实际截图框选，区域以设备画面归一化宽高表示。
+3. 为按钮特征指定 `targetId`，可选填 `state`，例如同一目标的 `ready` 和 `done`。按钮可移动时加 `searchRegion`。文字特征提供 `params.expectedText`，默认整行匹配。`textMode: "sparse"` 可用来扫描短词。用 `probe_view_features` 对比标注为 `expected: true` 或 `false` 的样本，再用 `test_view_feature` 独立复测。
+4. 操作前调用 `recognize_view`。需要按钮时用 `locate_view_target`，传 `viewId`、`targetId`。可加 `sameRowAs` 将查找限制在另一目标所在行。确认 `matched` 和预期状态后，将结果的 `point` 传给 `tap`。操作后重新识别核对结果。出现 `ambiguous` 或 `unrecognized` 时，重新取帧或补充区分特征。
+
+`list_views` 查询已登记特征，`set_view_feature_role` 更新必要、辅助或待验证角色。`link_views` 记录同一应用内的跳转，配合 `recognize_view.previousViewId` 优先比较相关视图。
+
 ## 操作设备
 
 坐标使用当前设备画面的归一化比例，左上角是 `(0,0)`，右下角是 `(1,1)`。以获取的帧确定坐标，不使用电脑窗口外框或按钮区的坐标。

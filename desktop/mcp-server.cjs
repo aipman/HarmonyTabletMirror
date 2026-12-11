@@ -142,7 +142,7 @@ async function startMcpServer({ host, port, tools }) {
     return item;
   }
 
-  async function addArtifact({ name, mime, data }) {
+  async function addArtifact({ name, mime, data, frame }) {
     fileName(name);
     if (typeof mime !== 'string' || !/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(mime)) {
       throw new Error('MCP 文件的 MIME 类型无效');
@@ -155,6 +155,7 @@ async function startMcpServer({ host, port, tools }) {
     const item = {
       uri: resourceRoot + '/' + id, url: new URL('/artifacts/' + id, api.url).href,
       name, mime, bytes: buffer.length, path: path.join(dir, id), expiresAt: Date.now() + lifetime,
+      frame,
     };
     let reserved = false;
     try {
@@ -177,6 +178,25 @@ async function startMcpServer({ host, port, tools }) {
   async function readUpload(id) {
     const item = findFile(uploads, id, 'HAP 上传已过期或不存在，请重新上传');
     return { name: item.name, path: item.path };
+  }
+
+  async function readFrame(uri) {
+    if (typeof uri !== 'string' || !uri.startsWith(resourceRoot + '/')) return null;
+    const id = uri.slice(resourceRoot.length + 1);
+    let item;
+    try {
+      item = findFile(artifacts, id, 'MCP 文件已过期或不存在');
+    } catch (error) {
+      if (error instanceof HttpError && error.status === 404) return null;
+      throw error;
+    }
+    if (!item.frame || !['image/png', 'image/jpeg'].includes(item.mime)) return null;
+    try {
+      return { ...item.frame, mime: item.mime, data: await fs.readFile(item.path) };
+    } catch (error) {
+      if (error.code === 'ENOENT') return null;
+      throw Object.assign(new Error('无法读取画面引用'), { code: 'FRAME_READ_FAILED' });
+    }
   }
 
   async function saveUpload(req, res) {
@@ -331,7 +351,7 @@ async function startMcpServer({ host, port, tools }) {
     for (const value of hosts) origins.add('http://' + value);
     api = {
       host, port: actualPort, token, url: origin + '/mcp', uploadUrl: origin + '/upload',
-      close, addArtifact, readUpload,
+      close, addArtifact, readUpload, readFrame,
     };
     definitions = await tools(api);
     if (!Array.isArray(definitions)) throw new Error('MCP 工具定义无效');

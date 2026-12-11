@@ -23,6 +23,17 @@ The default quality is `compressed` and grayscale is off. Use compressed frames 
 
 Use `resources/read` with `artifact.uri` to read files up to 8 MiB. For larger files, download `artifact.url` with the same Bearer header. Save files you need to keep. Temporary files expire after 30 minutes of inactivity or when the server stops. `download_skill` provides this guide the same way.
 
+## Recognize views and buttons locally
+
+Games and custom interfaces can be recognized directly from mirrored pixels. Color, image templates, contours, and Chinese or English OCR run on the desktop.
+
+1. Call `list_feature_algorithms` for parameters. Use `capture_frame` to keep a color reference and independent test frames. Register a view with `create_view`, for example `{"appId":"game","name":"Daily check-in"}`.
+2. Use `create_view_feature` to register required view evidence. Example: `{"viewId":"<ID>","frameRef":"<artifact.uri>","feature":{"kind":"template","region":{"x":0.05,"y":0.12,"width":0.15,"height":0.1},"role":"required"}}`. Choose the actual region from your capture. Regions use normalized device-frame coordinates.
+3. Set `targetId` for button features and optionally set their `state` (for example `ready` or `done` for the same target). Supply `searchRegion` when the button can move. Text needs `params.expectedText` and matches an entire line by default. Use `textMode: "sparse"` to scan short strings. Compare positive and negative samples with `probe_view_features` and independently retest with `test_view_feature`.
+4. Use `recognize_view` before acting. For a button, call `locate_view_target` with `viewId` and `targetId`. Optionally set `sameRowAs` to scope the search to another target's row. When the result is `matched` and the state is expected, pass its `point` to `tap`. Recognize again to verify the outcome. Capture a fresh frame or refine features after an `ambiguous` or `unrecognized` result.
+
+`list_views` lists saved features. `set_view_feature_role` updates required, supporting, or draft roles. `link_views` records transitions within an app. Pass `previousViewId` to `recognize_view` to compare related views first.
+
 ## Send input
 
 Coordinates are normalized to the device screen. The top-left is `(0,0)` and the bottom-right is `(1,1)`. Use coordinates from the captured frame.
