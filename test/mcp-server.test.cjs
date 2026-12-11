@@ -43,6 +43,9 @@ test('attributes live tool activity to the initializing MCP client', async t => 
     ]);
     assert.equal(events[0].id, events[1].id);
   }
+  await clients[0].callTool({ name: 'artifact_test', arguments: { body: 9 } });
+  assert.equal(activity.at(-1).agent, 'navigation-agent');
+  assert.equal(activity.at(-1).status, 'failed');
   assert.ok(activity.every(entry => !JSON.stringify(entry).includes('private')));
 });
 
@@ -110,6 +113,12 @@ test('registers a screenshot feature over MCP and reads it from the desktop view
   assert.match(previewRef, /^harmony-mirror:/);
   const result = await call('recognize_view', { appId: 'game' });
   assert.equal(result.viewId, viewId);
+  await call('update_view', { viewId, viewType: 'logo', description: 'Startup logo' });
+  const startup = await client.callTool({ name: 'recognize_view', arguments: { appId: 'game' } });
+  assert.deepEqual(startup.content.map(item => item.type), ['text']);
+  assert.equal(startup.structuredContent.viewType, 'logo');
+  assert.ok(startup.structuredContent.retryAfterMs > 0);
+  assert.ok(startup.structuredContent.bounds);
   const local = await service.call('listViews', { appId: 'game' });
   assert.equal(local.views[0].features[0].featureId, featureId);
   await call('move_view', { viewId, groupId: null });

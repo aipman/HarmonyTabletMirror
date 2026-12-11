@@ -27,9 +27,11 @@ The device needs USB HDC debugging, AVScreenCapture Surface recording, and hardw
 
 ## Recognize a view locally
 
-Open **View recognition** to browse the view library by application and group. Enter an application ID and a name to create a group or register a view. Existing views appear under **Ungrouped** and can be moved to another group in the same app. MCP shares the view library with the desktop UI.
+Browse the library on the left side of the main window. Select **Manage views** to open the editor. Enter an application ID and a name to create a group or register a view. Views under **Ungrouped** can be moved to another group in the same app. The desktop UI, CLI, and MCP share this library.
 
-Once mirroring is active, capture a frame, select a stable title or icon, choose an algorithm, and save it as a required feature. Enter a button ID to register a button, with an optional state and search region. Capture an independent frame to test the feature. Use **Recognize view** or **Locate button** for live results.
+Once mirroring is active, capture a frame, select a stable title or icon, choose an algorithm, and save it as a required feature. Enter a button ID to register a button, with an optional state and search region. Test on a separate frame. Use **Recognize view** or **Locate button** to highlight live matches. Set the view type to **Loading screen** or **Logo screen** to return a suggested wait time to MCP clients.
+
+The **Activity log** below the tree can be collapsed. Expand a row for its timestamps and result summary. The client keeps the most recent 300 entries locally.
 
 With the desktop app running, call the view library from the release directory:
 

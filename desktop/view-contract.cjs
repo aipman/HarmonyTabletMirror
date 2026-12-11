@@ -47,8 +47,13 @@ const feature = z.strictObject({
 });
 
 const sampleFrameRefs = z.array(frameRef).max(4).default([]);
+const viewMetadata = {
+  viewType: z.enum(['page', 'loading', 'logo']).optional(),
+  description: z.string().trim().max(500).optional(),
+};
 const viewSchemas = {
-  createView: z.strictObject({ appId: id, name: id, groupId: id.nullable().optional() }),
+  createView: z.strictObject({ appId: id, name: id, groupId: id.nullable().optional(), ...viewMetadata }),
+  updateView: z.strictObject({ viewId: id, ...viewMetadata }),
   listViewLibrary: z.strictObject({}),
   getViewDetails: z.strictObject({ viewId: id }),
   createViewGroup: z.strictObject({ appId: id, name: id }),
@@ -75,6 +80,7 @@ function visionError(code, message) {
 
 const viewTools = [
   ['create_view', 'createView', '按应用登记一个视图'],
+  ['update_view', 'updateView', '更新视图说明或标记为加载页或 Logo 页'],
   ['list_view_library', 'listViewLibrary', '浏览应用、视图组和已登记视图'],
   ['get_view_details', 'getViewDetails', '查看单个视图的特征、按钮状态和跳转关系'],
   ['create_view_group', 'createViewGroup', '为应用创建视图组'],

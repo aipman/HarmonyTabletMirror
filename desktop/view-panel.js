@@ -12,6 +12,7 @@
   let apps = [];
   let details;
   let recognizedView;
+  let updatedView;
   let dragging;
   let pending = false;
   let refreshRequested = false;
@@ -127,10 +128,10 @@
       if (chosen) button.setAttribute('aria-current', 'true');
       else button.removeAttribute('aria-current');
       const targets = button.nextElementSibling;
-      if (targets) targets.hidden = !chosen;
+      if (targets) targets.hidden = !chosen && button.dataset.viewId !== updatedView;
       const recognized = button.dataset.viewId === recognizedView;
       button.querySelector('.view-current-tag').hidden = !recognized;
-      if (recognized) {
+      if (recognized || button.dataset.viewId === updatedView) {
         for (let parent = button.closest('details'); parent; parent = parent.parentElement.closest('details')) {
           parent.open = true;
         }
@@ -171,6 +172,13 @@
           const button = document.createElement('button');
           button.type = 'button';
           button.textContent = view.name;
+          if (view.viewType === 'loading' || view.viewType === 'logo') {
+            const type = document.createElement('span');
+            type.className = 'view-type-tag';
+            type.textContent = t(view.viewType === 'loading' ? '加载页' : 'Logo 页');
+            button.append(type);
+          }
+          if (view.description) button.title = view.description;
           button.dataset.viewId = view.viewId;
           button.addEventListener('click', run(() => showView(view.viewId)));
           const latest = document.createElement('span');
@@ -187,7 +195,7 @@
             targets.hidden = true;
             for (const target of view.targets) {
               const item = document.createElement('li');
-              item.textContent = target.targetId;
+              item.textContent = [target.targetId, ...(target.states ?? []), target.draft && t('待验证')].filter(Boolean).join(' · ');
               targets.append(item);
             }
             leaf.append(targets);
@@ -222,6 +230,8 @@
     const view = selected();
     element('editor').disabled = !view;
     element('selection').textContent = view?.name ?? t('请选择视图');
+    if (!preserveFeature || document.activeElement !== element('type')) element('type').value = view?.viewType ?? 'page';
+    if (!preserveFeature || document.activeElement !== element('description')) element('description').value = view?.description ?? '';
     element('move-group').replaceChildren(...groupOptions());
     element('move-group').value = view?.groupId ?? '';
     element('move').disabled = true;
@@ -339,7 +349,10 @@
     if (!preset.size) algorithms((await call('listFeatureAlgorithms')).algorithms);
     await refresh();
   }));
-  tablet.viewLibraryChanged(requestRefresh);
+  tablet.viewLibraryChanged(change => {
+    if (change?.viewId) updatedView = change.viewId;
+    requestRefresh();
+  });
   tablet.viewRecognized(result => {
     recognizedView = result.status === 'matched' ? result.viewId : undefined;
     markSelectedView();
@@ -407,6 +420,11 @@
     await refresh(moved.viewId, moved.groupId ?? '');
     revealSelected();
     return t('视图已移动');
+  }));
+  element('save-metadata').addEventListener('click', run(async () => {
+    await call('updateView', { viewId: selected()?.viewId, viewType: value('type'), description: value('description') });
+    await refresh();
+    return t('视图信息已保存');
   }));
   element('save').addEventListener('click', run(async () => {
     const region = parseRegion('region');

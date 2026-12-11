@@ -45,6 +45,29 @@ test('migrates the JSON view library once into a portable SQLite file', async t 
 const region = { x: 0.1, y: 0.2, width: 0.15, height: 0.2 };
 const searchRegion = { x: 0, y: 0, width: 1, height: 1 };
 
+test('returns a lightweight wait result and a highlight region for a registered loading view', async t => {
+  const { createViewService } = require('../desktop/view-service.cjs');
+  const sample = frame(10, 'loading-frame');
+  const events = [];
+  const service = createViewService({ capture: async () => sample, onRecognized: event => events.push(event) });
+  t.after(() => service.close());
+  const { viewId } = await service.call('createView', { appId: 'game', name: 'Loading' });
+  await service.call('updateView', { viewId, viewType: 'loading', description: 'Transition before home' });
+  await service.call('createViewFeature', { viewId, frameRef: 'reference',
+    feature: { kind: 'color', region, role: 'required' },
+  }, { readFrame: async () => sample });
+  const result = await service.call('recognizeView', { appId: 'game' });
+  assert.equal(result.status, 'matched');
+  assert.equal(result.viewType, 'loading');
+  assert.equal(result.viewName, 'Loading');
+  assert.ok(result.retryAfterMs >= 250);
+  assert.deepEqual(result.bounds, region);
+  assert.equal(result.image, undefined);
+  assert.equal(result.artifact, undefined);
+  assert.deepEqual(events[0].bounds, result.bounds);
+  assert.equal((await service.call('getViewDetails', { viewId })).view.description, 'Transition before home');
+});
+
 function frame(blockX, frameId) {
   const width = 100;
   const height = 50;

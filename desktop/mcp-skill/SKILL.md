@@ -10,7 +10,7 @@ description: Use when an agent needs to inspect or operate a USB-connected Harmo
 1. 在桌面软件右下角勾选「启用 MCP 服务」，使用「一键复制提示词接入 Agent」获取当前地址与授权。将 MCP 传输方式设为 Streamable HTTP，并在请求中使用 `Authorization: Bearer <TOKEN>`。端口或监听地址改变后，在桌面重新复制接入信息。
 2. 先调用 `help` 核对工具列表和上传地址。调用 `list_devices` 获取设备 ID 和当前投屏的 `activeDeviceId`，根据用户指定的目标选择设备。存在多台设备且目标不明时，请用户明确设备。
 3. 确认设备已授权 USB 调试。在鸿蒙设备打开「鸿蒙USB投屏」，点击「开启投屏」，按提示同意系统录屏授权。用 `connect` 连接设备。桌面已有同一设备的画面时，可直接调用采集或控制工具。
-4. 打开投屏会话后先获取单帧，按当前界面决定操作，并在执行后取帧核对结果。用 `disconnect` 结束投屏会话。
+4. 已登记的应用先用 `recognize_view` 检查当前画面和操作结果。遇到未知画面时用 `capture_frame`。用 `disconnect` 结束投屏会话。
 
 ## 采集画面
 
@@ -27,7 +27,11 @@ description: Use when an agent needs to inspect or operate a USB-connected Harmo
 
 游戏或自绘界面可直接从投屏像素识别。颜色、图像模板、轮廓和中英文 OCR 在桌面端本地运行。
 
-1. 调用 `list_feature_algorithms` 查看参数。用 `capture_frame` 保存彩色参考帧和独立测试帧，再调用 `create_view`（如 `{"appId":"game","name":"每日打卡"}`）。
+先调用 `recognize_view`。命中 `viewType: "loading"` 或 `"logo"` 时，按返回的 `retryAfterMs` 等待后重试识别。正常转场只需要文本结果，只有持续未识别、出现歧义或需要登记新的视觉特征时才调用 `capture_frame`。为每个应用登记实际出现的 Logo 和加载页，使用固定的标题、标记或局部轮廓识别，别把动画中的内容当成必要特征。
+
+探索页面时，确认一项就写入一项。遇到新页面先用 `create_view` 登记名称、`viewType` 和简短 `description`。有新观察时用 `update_view` 更新说明。看到一个按钮、状态或辨识特征，就用 `create_view_feature` 写入该视图，尚待验证的特征先用 `role: "draft"`。同一画面里的多个项目复用同一个 `artifact.uri`。独立样本复测后再用 `set_view_feature_role` 升级，确认跳转后立即调用 `link_views`。桌面视图树会随每次写入更新。
+
+1. 调用 `list_feature_algorithms` 查看参数。登记视图后用 `capture_frame` 保存一张彩色参考帧，复测时再取独立样本。
 2. 用 `create_view_feature` 登记必要的视图证据。示例结构为 `{"viewId":"<ID>","frameRef":"<artifact.uri>","feature":{"kind":"template","region":{"x":0.05,"y":0.12,"width":0.15,"height":0.1},"role":"required"}}`。以实际截图框选，区域以设备画面归一化宽高表示。
 3. 为按钮特征指定 `targetId`，可选填 `state`，例如同一目标的 `ready` 和 `done`。按钮可移动时加 `searchRegion`。文字特征提供 `params.expectedText`，默认整行匹配。`textMode: "sparse"` 可用来扫描短词。用 `probe_view_features` 对比标注为 `expected: true` 或 `false` 的样本，再用 `test_view_feature` 独立复测。
 4. 操作前调用 `recognize_view`。用 `get_view_details` 读取 `view.targets` 中的按钮。目标带 `point` 时，在同一视图和画面比例下可直接点击保存的位置。布局有变化、需要确认按钮状态或目标缺少 `point` 时，再传 `viewId`、`targetId` 调用 `locate_view_target`。可加 `sameRowAs` 将查找限制在另一目标所在行。操作后重新识别核对结果，出现 `ambiguous` 或 `unrecognized` 时等画面稳定后重试。

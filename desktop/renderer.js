@@ -18,6 +18,7 @@ const installSigned = document.querySelector('#install-signed');
 const connection = document.querySelector('#connection');
 const canvas = document.querySelector('#screen');
 const stage = document.querySelector('#stage');
+const recognitionOutline = document.querySelector('#recognition-outline');
 const placeholder = document.querySelector('#placeholder');
 const status = document.querySelector('#status');
 const details = document.querySelector('#details');
@@ -31,6 +32,7 @@ let scanning = false;
 let installing = false;
 let loggingIn = false;
 let pointer = null;
+let recognizedBounds;
 
 function message(error) {
   const detail = (error?.message || String(error)).replace(/^Error invoking remote method '[^']+': Error: /, '');
@@ -80,8 +82,34 @@ function resize() {
   const height = Math.max(1, Math.floor(canvas.height * scale)) + 'px';
   if (canvas.style.width !== width) canvas.style.width = width;
   if (canvas.style.height !== height) canvas.style.height = height;
+  drawRecognition();
 }
 new ResizeObserver(resize).observe(stage);
+
+function drawRecognition() {
+  recognitionOutline.hidden = !recognizedBounds || canvas.hidden;
+  if (recognitionOutline.hidden) return;
+  const { x, y, width, height } = recognizedBounds;
+  recognitionOutline.style.left = canvas.offsetLeft + x * canvas.offsetWidth + 'px';
+  recognitionOutline.style.top = canvas.offsetTop + y * canvas.offsetHeight + 'px';
+  recognitionOutline.style.width = width * canvas.offsetWidth + 'px';
+  recognitionOutline.style.height = height * canvas.offsetHeight + 'px';
+}
+
+function clearRecognition() {
+  recognizedBounds = undefined;
+  drawRecognition();
+}
+
+tablet.viewRecognized(result => {
+  recognizedBounds = result.status === 'matched' ? result.bounds : undefined;
+  recognitionOutline.firstElementChild.textContent = result.viewName ?? '';
+  drawRecognition();
+});
+tablet.activityChanged(entry => {
+  if (['tap', 'swipe', 'touch', 'longPress', 'long_press', 'system_key', 'keyboard', 'connect', 'disconnect']
+    .includes(entry.command)) clearRecognition();
+});
 
 function closeDecoder(current) {
   if (current.decoder && current.decoder.state !== 'closed') current.decoder.close();
@@ -95,6 +123,7 @@ function clear(current, text) {
   session = null;
   pointer = null;
   canvas.hidden = true;
+  clearRecognition();
   placeholder.hidden = false;
   status.textContent = text;
   details.textContent = '';
@@ -181,6 +210,7 @@ function draw(current, frame) {
 tablet.geometry(({ attempt, screen }) => {
   if (session?.id !== attempt || session.stopping) return;
   const current = session;
+  clearRecognition();
   current.screen = screen;
   status.textContent = t('请在设备允许屏幕共享，正在等候首帧…');
   current.firstFrameTimeout = setTimeout(() => {

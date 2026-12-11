@@ -94,7 +94,7 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN') {
       tools: definitions.map(tool => tool.name),
       upload: { url: artifacts.uploadUrl, method: 'POST', filenameHeader: 'X-Filename', contentType: 'application/octet-stream' },
       artifactDownload: t('小文件可用 resources/read 读取 artifact.uri，较大视频请用与 MCP 相同的 Bearer 授权下载 artifact.url。'),
-      visualRecognition: t('游戏画面可用 create_view_feature 登记视觉特征，再用 recognize_view 识别视图、locate_view_target 定位按钮。'),
+      visualRecognition: t('先用 recognize_view 识别画面。命中加载页或 Logo 页时按 retryAfterMs 等待后再识别。探索新页面时，每确认一项就用 create_view、update_view 或 create_view_feature 登记。'),
     },
   ));
 

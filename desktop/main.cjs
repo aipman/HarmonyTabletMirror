@@ -34,6 +34,7 @@ let locale = 'en';
 let t = translator(locale);
 let viewService;
 let viewCli;
+let activityLog;
 const handlers = new Map();
 
 // Reuse the previous app's signing and account state after changing its display name.
@@ -52,17 +53,32 @@ function isTrusted(request) {
   return window && request.sender === window.webContents && request.senderFrame === window.webContents.mainFrame;
 }
 
+function activity() {
+  activityLog ??= require('./activity-log.cjs').createActivityLog({
+    file: path.join(app.getPath('userData'), 'activity.json'),
+    onChange: entry => event('activity-changed', entry),
+  });
+  return activityLog;
+}
+
+function traceDesktop(name, handler, args) {
+  if (['version', 'mcp-config', 'activity-list'].includes(name)) return handler(...args);
+  const command = name === 'view-call' ? args[0] : name === 'control' ? args[1]?.kind ?? name : name;
+  return activity().run('desktop', '', command, () => handler(...args));
+}
+
 function handle(name, handler) {
   handlers.set(name, handler);
   ipcMain.handle(name, (request, ...args) => {
     if (!isTrusted(request)) {
       throw new Error('无效的客户端请求');
     }
-    return handler(...args);
+    return traceDesktop(name, handler, args);
   });
 }
 
 handle('version', () => app.getVersion());
+handle('activity-list', () => activity().list());
 
 handle('devices', () => listUsbDevices(hdc));
 
@@ -77,6 +93,7 @@ handle('connect', async (id, attempt) => {
     hdcPath: hdc, deviceId: id,
     onError: error => {
       if (active === current && !current.closing) {
+        activity().record({ id: randomUUID(), source: 'desktop', command: 'keyboard', status: 'failed', result: error });
         event('keyboard-error', { attempt, message: error.message });
       }
     },
@@ -246,7 +263,9 @@ ipcMain.on('keyboard-input', (request, attempt, input) => {
   }
   if (keyCodeFor(input.code) == null) return;
   if (input.type === 'keyup') current.keyboard.up(input.code);
-  else current.keyboard.down(input.code, input.repeat === true);
+  else if (current.keyboard.down(input.code, input.repeat === true)) {
+    activity().record({ id: randomUUID(), source: 'desktop', command: 'keyboard', status: 'completed', result: { status: 'queued' } });
+  }
 });
 
 ipcMain.on('touch', (request, attempt, phase, x, y) => {
@@ -254,7 +273,10 @@ ipcMain.on('touch', (request, attempt, phase, x, y) => {
   if (!isTrusted(request) || current?.attempt !== attempt || current.agentInput || current.closing || !current.touchRecovery?.input) return;
   if (![x, y].every(value => Number.isFinite(value) && value >= 0 && value <= 1)) return;
   const { physicalWidth, physicalHeight } = current.screen;
-  current.touchRecovery.input.push(phase, Math.round(x * (physicalWidth - 1)), Math.round(y * (physicalHeight - 1)));
+  const sent = current.touchRecovery.input.push(phase, Math.round(x * (physicalWidth - 1)), Math.round(y * (physicalHeight - 1)));
+  if (sent && phase === 'up') {
+    activity().record({ id: randomUUID(), source: 'desktop', command: 'touch', status: 'completed', result: { status: 'queued' } });
+  }
 });
 
 function disconnect(attempt) {
@@ -402,7 +424,7 @@ function visualViews() {
   viewService ??= require('./view-service.cjs').createViewService({
     file: path.join(app.getPath('userData'), 'visual-views.sqlite'),
     legacyFile: path.join(app.getPath('userData'), 'visual-views.json'),
-    onChanged: () => event('view-library-changed'),
+    onChanged: change => event('view-library-changed', change),
     onRecognized: result => event('view-recognized', result),
     capture: signal => captureActive({ kind: 'pixels' }, signal),
     isCurrent: frame => active && !active.closing && active.viewSessionId === frame.sessionId && active.screenId === frame.screenId,
@@ -524,7 +546,7 @@ async function configureMcp({ enabled, host, port }) {
     const { createMcpTools } = require('./mcp-tools.cjs');
     const server = await startMcpServer({
       host, port, tools: artifacts => createMcpTools(mcpActions(controller.signal), artifacts, locale),
-      onActivity: activity => event('mcp-activity', activity),
+      onActivity: entry => activity().record({ ...entry, actor: entry.agent, source: 'mcp' }),
     });
     mcp = { server, controller };
     mcpPreference = { host, port };
@@ -567,8 +589,8 @@ app.whenReady().then(() => {
   t = translator(locale);
   viewCli = require('./view-cli-server.cjs').startViewCli({
     directory: app.getPath('userData'),
-    call: (name, args, context) => visualViews().call(name, args, context),
-    capture: signal => captureViewReference(signal, false),
+    call: (name, args, context) => activity().run('cli', '', name, () => visualViews().call(name, args, context)),
+    capture: signal => activity().run('cli', '', 'capture_view_reference', () => captureViewReference(signal, false)),
   }).catch(error => {
     console.error('View CLI unavailable:', error.code || error.message);
   });
@@ -607,7 +629,7 @@ app.whenReady().then(() => {
 });
 
 app.on('before-quit', event => {
-  if (quitting || (!active && !installation && !accountLogin && !mcp && !mcpChange && !viewService && !viewCli)) return;
+  if (quitting || (!active && !installation && !accountLogin && !mcp && !mcpChange && !viewService && !viewCli && !activityLog)) return;
   event.preventDefault();
   quitting = true;
   browserAuth?.abort();
@@ -616,10 +638,11 @@ app.on('before-quit', event => {
     await configureMcp({ enabled: false });
   };
   const closeViewCli = viewCli?.then(server => server?.close());
-  Promise.allSettled([disconnect(), installation, accountLogin, closeMcp(), closeViewCli, viewService?.close()]).then(results => {
+  Promise.allSettled([disconnect(), installation, accountLogin, closeMcp(), closeViewCli, viewService?.close()]).then(async results => {
     for (const result of results) {
       if (result.status === 'rejected') console.error(result.reason.message);
     }
+    await activityLog?.close();
     app.quit();
   });
 });

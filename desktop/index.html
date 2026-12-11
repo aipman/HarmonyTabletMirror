@@ -12,6 +12,7 @@
   <script defer src="capture-renderer.js"></script>
   <script defer src="mcp-panel.js"></script>
   <script defer src="view-panel.js"></script>
+  <script defer src="activity-panel.js"></script>
 </head>
 <body>
   <header>
@@ -34,6 +35,12 @@
       </div>
       <div id="view-tree"></div>
       <p id="view-sidebar-status" role="status"></p>
+      <details class="activity-panel" open>
+        <summary data-i18n>操作日志</summary>
+        <div id="activity-items" role="log" aria-label="操作日志" data-i18n-aria>
+          <p id="activity-empty" data-i18n>暂无操作</p>
+        </div>
+      </details>
     </aside>
     <section id="stage" aria-label="设备画面" data-i18n-aria>
       <div id="placeholder">
@@ -41,6 +48,7 @@
         <p><span data-i18n>用 USB 连接设备并开启调试。</span><br><span data-i18n>首次使用请点击「签名并安装投屏所需应用」，再在设备上开启投屏。</span></p>
       </div>
       <canvas id="screen" tabindex="0" aria-label="设备画面，点击后可使用键盘，按 Control 加 Escape 退出键盘控制" data-i18n-aria hidden></canvas>
+      <div id="recognition-outline" aria-hidden="true" hidden><span></span></div>
     </section>
     <nav aria-label="设备按键" data-i18n-aria>
       <button type="button" data-key="back" disabled data-i18n>返回</button>
@@ -53,10 +61,6 @@
     </nav>
   </main>
   <footer>
-    <div class="agent-activity">
-      <span data-i18n>Agent 活动</span>
-      <span id="mcp-activity" role="status" aria-live="polite" data-i18n>暂无命令</span>
-    </div>
     <span id="status" role="status" aria-live="polite" data-i18n>正在查找 USB 鸿蒙设备…</span>
     <div class="session-details">
       <span id="keyboard-hint" hidden></span>
@@ -118,6 +122,17 @@
       </div>
       <fieldset class="view-controls" id="view-editor" disabled>
         <legend class="visually-hidden" data-i18n>视图特征</legend>
+        <div class="view-row">
+          <label class="view-grow"><span data-i18n>视图类型</span>
+            <select id="view-type">
+              <option value="page" data-i18n>普通页面</option>
+              <option value="loading" data-i18n>加载页</option>
+              <option value="logo" data-i18n>Logo 页</option>
+            </select>
+          </label>
+          <button type="button" id="view-save-metadata" data-i18n>保存视图信息</button>
+        </div>
+        <label><span data-i18n>视图说明</span><input id="view-description" maxlength="500"></label>
         <div class="view-row">
           <label class="view-grow"><span data-i18n>移动到分组</span><select id="view-move-group"></select></label>
           <button type="button" id="view-move" data-i18n>移动视图</button>

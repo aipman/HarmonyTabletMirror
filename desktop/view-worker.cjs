@@ -57,14 +57,14 @@ async function recognize(frame, compare, views, diagnostics = false) {
   for (const view of views) {
     const result = await evaluate(frame, compare, view.features.filter(item => !item.targetId));
     if (diagnostics) details.push({ viewId: view.viewId, ...result });
-    if (result.status === 'matched') matches.push({ viewId: view.viewId, support: result.support });
+    if (result.status === 'matched') matches.push({ viewId: view.viewId, bounds: result.bounds, support: result.support });
     if (result.status === 'ambiguous') uncertain.push(view.viewId);
   }
   matches.sort((a, b) => b.support - a.support);
   const [first, next] = matches;
   let conclusion;
   if (first && !uncertain.length && (!next || first.support > next.support)) {
-    conclusion = { status: 'matched', viewId: first.viewId };
+    conclusion = { status: 'matched', viewId: first.viewId, bounds: first.bounds };
   } else if (first || uncertain.length) {
     conclusion = { status: 'ambiguous', candidates: [...matches.map(item => item.viewId), ...uncertain] };
   } else {
@@ -171,13 +171,13 @@ const operations = {
     let restrict;
     if (sameRowAs) {
       const anchor = await locate(decoded, compare, view, sameRowAs);
-      if (anchor.status !== 'matched') return { status: anchor.status, reason: 'row_anchor_not_confirmed' };
+      if (anchor.status !== 'matched') return { status: anchor.status, reason: 'row_anchor_not_confirmed', observed: recognized };
       restrict = rowFor(anchor.bounds);
     }
     const target = await locate(decoded, compare, view, targetId, restrict);
-    if (target.status !== 'matched') return target;
+    if (target.status !== 'matched') return { ...target, observed: recognized };
     const { x, y, width, height } = target.bounds;
-    return { ...target, point: { x: x + width / 2, y: y + height / 2 } };
+    return { ...target, point: { x: x + width / 2, y: y + height / 2 }, observed: recognized };
   },
 };
 

@@ -115,7 +115,7 @@ function createViewService({ file, legacyFile, capture, isCurrent = () => true, 
       }
       database = Promise.resolve(data);
       try {
-        onChanged?.();
+        onChanged?.({ viewId: value?.viewId ?? value?.fromViewId });
       } catch (error) {
         console.error('Unable to notify view library listeners:', error.message);
       }
@@ -165,7 +165,9 @@ function createViewService({ file, legacyFile, capture, isCurrent = () => true, 
     return [...targets].map(([targetId, features]) => {
       const states = [...new Set(features.map(feature => feature.state).filter(Boolean))];
       const required = features.filter(feature => feature.role === 'required');
-      if (required.length !== 1 || required[0].searchRegion) return { targetId, states };
+      if (required.length !== 1 || required[0].searchRegion) {
+        return { targetId, states, ...(features.every(feature => feature.role === 'draft') ? { draft: true } : {}) };
+      }
       const { region, aspect } = required[0];
       const { x, y, width, height } = region;
       return { targetId, states, aspect, region, point: { x: x + width / 2, y: y + height / 2 } };
@@ -242,17 +244,27 @@ function createViewService({ file, legacyFile, capture, isCurrent = () => true, 
     signalCheck(signal);
     const start = performance.now();
     const frame = await capture(signal);
-    const result = await matcher.run(operation, { ...args, frame }, signal);
+    const { observed, ...result } = await matcher.run(operation, { ...args, frame }, signal);
     if (!isCurrent(frame)) throw visionError('SESSION_CHANGED', '投屏会话或画面方向已变化，请重新识别');
     const { frameId, capturedAt, width, height } = frame;
-    const recognized = operation === 'recognize' ? result : result.observed ?? { status: 'matched', viewId: args.viewId };
-    try { onRecognized?.({ status: recognized.status, viewId: recognized.viewId, frameId, capturedAt }); }
+    const recognized = operation === 'recognize' ? result : observed;
+    const view = args.views.find(item => item.viewId === recognized?.viewId);
+    const viewType = view?.viewType ?? 'page';
+    const metadata = view ? {
+      viewName: view.name, viewType,
+      ...(viewType === 'page' ? {} : { retryAfterMs: viewType === 'logo' ? 650 : 900 }),
+    } : {};
+    try {
+      onRecognized?.({ status: recognized?.status, viewId: recognized?.viewId, bounds: recognized?.bounds,
+        frameId, capturedAt, ...metadata });
+    }
     catch (error) { console.error('Unable to report the recognized view:', error.message); }
-    return { frameId, capturedAt, width, height, ...result, elapsedMs: performance.now() - start };
+    return { frameId, capturedAt, width, height, ...result, ...(operation === 'recognize' ? metadata : {}),
+      ...(result.reason === 'view_not_confirmed' ? { observed } : {}), elapsedMs: performance.now() - start };
   }
 
   const methods = {
-    createView({ appId, name, groupId }, { signal }) {
+    createView({ appId, name, groupId, viewType, description }, { signal }) {
       return update(data => {
         checkGroup(data, appId, groupId);
         const views = data.views.filter(view => view.appId === appId);
@@ -260,7 +272,17 @@ function createViewService({ file, legacyFile, capture, isCurrent = () => true, 
         if (saved) return describeView(saved);
         if (views.length >= maxViewsPerApp) throw visionError('LIMIT_REACHED', '该应用的视图数量已达上限');
         const view = { appId, name, viewId: randomUUID(), groupId: groupId ?? null, features: [] };
+        if (viewType) view.viewType = viewType;
+        if (description) view.description = description;
         data.views.push(view);
+        return describeView(view);
+      }, signal);
+    },
+    updateView({ viewId, viewType, description }, { signal }) {
+      return update(data => {
+        const view = getView(data, viewId);
+        if (viewType !== undefined) view.viewType = viewType;
+        if (description !== undefined) view.description = description;
         return describeView(view);
       }, signal);
     },
@@ -273,8 +295,9 @@ function createViewService({ file, legacyFile, capture, isCurrent = () => true, 
       };
       for (const { appId, groupId, name } of data.groups) appFor(appId).groups.push({ groupId, name });
       for (const view of data.views) {
-        const { appId, viewId, name, groupId } = view;
-        appFor(appId).views.push({ viewId, name, groupId: groupId ?? null, targets: targetsFor(view) });
+        const { appId, viewId, name, groupId, viewType, description } = view;
+        appFor(appId).views.push({ viewId, name, groupId: groupId ?? null, targets: targetsFor(view),
+          ...(viewType ? { viewType } : {}), ...(description ? { description } : {}) });
       }
       return { apps: [...apps.values()] };
     },

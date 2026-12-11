@@ -10,7 +10,7 @@ HarmonyTabletMirror streams a HarmonyOS device to Windows or macOS over USB. Con
 - **Device input.** Click, long-press, drag, type, and send system keys. The desktop packages include HDC, its USB library, and UiTest live touch components.
 - **Capture app setup.** Install an existing signed HAP or authorize your HUAWEI ID with the bundled DevEco CLI and use the DevEco signing runtime to sign and install the capture app.
 - **MCP.** List devices, take screenshots, record video, type text, and control the device. The desktop client provides Streamable HTTP setup details and a tool guide.
-- **Local view recognition.** Use color, templates, contours, and Chinese or English OCR to recognize screens. The shared view library is on the left, and the status bar shows live MCP agent commands.
+- **Local view recognition.** Color, templates, contours, and Chinese or English OCR identify screens and highlight matches. The shared tree updates as views are registered, with a desktop, CLI, and MCP activity log below it. Agents can recognize loading and logo screens before deciding whether to capture an image.
 - **Languages.** The desktop and device apps follow their system language and support English and Simplified Chinese.
 
 ## Quick start

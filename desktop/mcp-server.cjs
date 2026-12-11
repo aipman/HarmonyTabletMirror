@@ -11,6 +11,7 @@ const { pipeline } = require('node:stream/promises');
 const { McpServer, ResourceTemplate } = require('@modelcontextprotocol/sdk/server/mcp.js');
 const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/server/streamableHttp.js');
 const { isInitializeRequest } = require('@modelcontextprotocol/sdk/types.js');
+const { summarizeActivity } = require('./activity-log.cjs');
 const { version } = require('../package.json');
 
 const mcpBodyLimit = 1024 * 1024;
@@ -300,23 +301,40 @@ async function startMcpServer({ host, port, tools, onActivity }) {
     activeMcp++;
     const server = new McpServer({ name: 'harmony-mirror', version });
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+    const pendingTools = new Map();
     let finish;
     const connectionEnded = new Promise(resolve => { finish = resolve; });
     const disconnect = () => { finish(); };
     try {
       const value = await readJson(req);
       const agent = getAgent(req, res, value);
+      for (const message of Array.isArray(value) ? value : [value]) {
+        if (message?.method !== 'tools/call' || !['string', 'number'].includes(typeof message.id) ||
+            pendingTools.has(message.id)) continue;
+        const command = typeof message.params?.name === 'string' && /^[\w.-]{1,100}$/.test(message.params.name)
+          ? message.params.name : 'tools/call';
+        const entry = { id: randomUUID(), agent, command };
+        pendingTools.set(message.id, entry);
+        reportActivity({ ...entry, status: 'running' });
+      }
       for (const { name, description, inputSchema, handler } of definitions) {
         server.registerTool(name, { description, inputSchema }, async (args, extra) => {
-          const entry = { id: randomUUID(), agent, command: name };
-          reportActivity({ ...entry, status: 'running' });
+          const received = pendingTools.get(extra?.requestId);
+          pendingTools.delete(extra?.requestId);
+          const entry = received ?? { id: randomUUID(), agent, command: name };
+          if (!received) reportActivity({ ...entry, status: 'running' });
           let status = 'failed';
+          let outcome;
           try {
             const result = await handler(args, extra);
             status = result?.isError ? 'failed' : 'completed';
+            outcome = summarizeActivity(result);
             return result;
+          } catch (error) {
+            outcome = summarizeActivity(error);
+            throw error;
           } finally {
-            reportActivity({ ...entry, status });
+            reportActivity({ ...entry, status, result: outcome });
           }
         });
       }
@@ -340,6 +358,10 @@ async function startMcpServer({ host, port, tools, onActivity }) {
       if (res.destroyed) return;
       await Promise.race([transport.handleRequest(req, res, value), connectionEnded]);
     } finally {
+      for (const entry of pendingTools.values()) {
+        const status = res.writableFinished ? 'failed' : 'interrupted';
+        reportActivity({ ...entry, status, result: { reason: res.writableFinished ? 'invalid_tool_call' : 'connection_closed' } });
+      }
       res.off('close', disconnect);
       await server.close().catch(() => {});
       activeMcp--;
