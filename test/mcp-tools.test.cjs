@@ -53,14 +53,17 @@ test('help gives the normal device workflow and skill is downloadable without em
   const help = await invoke('help');
   const overview = JSON.stringify(help);
   assert.match(overview, /list_devices/);
+  assert.match(help.structuredContent.message, /input_text/);
+  assert.ok(help.structuredContent.tools.includes('input_text'));
   assert.match(overview, /download_skill/);
   assert.doesNotMatch(overview, /SECRET_SESSION_TOKEN/);
   const downloaded = await invoke('download_skill');
   assert.equal(files[0].name, 'SKILL.md');
   const skill = files[0].data.toString('utf8');
-  assert.match(skill, /^---\nname: harmony-mirror-mcp\ndescription: Use when /);
+  assert.match(skill, /^---\r?\nname: harmony-mirror-mcp\r?\ndescription: Use when /);
   assert.match(skill, /capture_frame/);
   assert.match(skill, /record_video/);
+  assert.match(skill, /`input_text`.*\{"text":"绝对演绎"\}/);
   assert.match(skill, /resources\/read/);
   assert.match(skill, /uploadId/);
   assert.match(skill, /Authorization/);
@@ -136,6 +139,19 @@ test('rejects bad coordinates, unsupported keys, long captures, and arbitrary fi
   assert.throws(() => invoke('connect', { deviceId: 'USB-12; shell' }));
   assert.throws(() => invoke('install_hap', { deviceId: 'USB-12', uploadId: '/tmp/demo.hap' }));
   assert.equal(calls.length, 0);
+});
+
+test('inputs Unicode text as a single action and rejects empty or NUL text', async () => {
+  const { invoke, calls } = fixture();
+  const { signal } = new AbortController();
+  const text = "  绝对演绎 O'Neil\n第二行  ";
+  const result = await invoke('input_text', { text }, { signal });
+  assert.deepEqual(calls, [['inputText', { text }, signal]]);
+  assert.equal(result.structuredContent.ok, true);
+  assert.throws(() => invoke('input_text', { text: '' }));
+  assert.throws(() => invoke('input_text', { text: '中文\0' }));
+  assert.throws(() => invoke('input_text', { text: '字'.repeat(4097) }));
+  assert.equal(calls.length, 1);
 });
 
 

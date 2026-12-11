@@ -11,7 +11,7 @@ const { installAndLaunchCapture, installHap } = require('./install.cjs');
 const { TouchRecovery } = require('./touch-recovery.cjs');
 const { LiveTouchSession } = require('./live-touch.cjs');
 const { minimumWindow, mirrorBounds } = require('./window-fit.cjs');
-const { sendControl } = require('./control.cjs');
+const { sendControl, sendText } = require('./control.cjs');
 const { DeviceKeyboard, keyCodeFor } = require('./keyboard.cjs');
 const { devEcoPaths } = require('./host-tools.cjs');
 
@@ -450,6 +450,8 @@ function mcpActions(serviceSignal) {
         await current.keyboard.chord(keys);
       }
     }),
+    inputText: ({ text }, requestSignal) => runAgentInput(current =>
+      sendText(hdc, current.id, text, signalFor(requestSignal))),
     systemKey: key => runAgentInput(current => sendControl(
       hdc, current.id, { kind: 'key', key }, current.screen.physicalWidth, current.screen.physicalHeight,
     )),

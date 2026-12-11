@@ -3,6 +3,7 @@
 const { readFile } = require('node:fs/promises');
 const path = require('node:path');
 const { z } = require('zod');
+const { maxInputTextLength } = require('./control.cjs');
 const { keyCodeFor } = require('./keyboard.cjs');
 
 const inlineFrameLimit = 1024 * 1024;
@@ -85,7 +86,7 @@ function createMcpTools(actions, artifacts) {
   }
 
   add('help', '查看连接、采集、设备控制及上传 HAP 的基本用法', {}, () => reply(
-    '先调用 list_devices 选择 USB 设备。在设备上点击「开启投屏」，再用设备 ID 调用 connect 并同意系统录屏授权。画面就绪后调用 capture_frame 检查当前画面，再执行触控、键盘或系统按键。调用 download_skill 获取详细用法。',
+    '先调用 list_devices 选择 USB 设备。在设备上点击「开启投屏」，再用设备 ID 调用 connect 并同意系统录屏授权。用 capture_frame 检查画面。点击文本框后，用 input_text 直接输入中文等文字，用 keyboard 发送 Enter 等物理按键。调用 download_skill 获取详细用法。',
     {
       tools: definitions.map(tool => tool.name),
       upload: { url: artifacts.uploadUrl, method: 'POST', filenameHeader: 'X-Filename', contentType: 'application/octet-stream' },
@@ -139,6 +140,11 @@ function createMcpTools(actions, artifacts) {
       .min(1).max(8).describe('标准 DOM KeyboardEvent.code，包含一个目标键，修饰键放在前面'),
     repeat: z.number().int().min(1).max(20).default(1).describe('执行次数'),
   }, (args, signal) => actions.keyboard(args, signal), '键盘输入已发送。');
+
+  action('input_text', '向当前投屏设备上已聚焦的文本框直接输入文字，支持中文', {
+    text: z.string().min(1).max(maxInputTextLength).regex(/^[^\0]+$/u, '文字不能包含空字符')
+      .describe('要输入的原始字符串，先点击文本框使其聚焦'),
+  }, (args, signal) => actions.inputText(args, signal), '文字输入已发送。');
 
   action('system_key', '在当前投屏设备上触发系统按键', {
     key: z.enum(['back', 'home', 'recent', 'volumeUp', 'volumeDown', 'power']),

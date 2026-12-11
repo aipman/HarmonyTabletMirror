@@ -4,6 +4,7 @@ const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 
 const exec = promisify(execFile);
+const maxInputTextLength = 4096;
 
 const keys = new Map([
   ['back', 'Back'],
@@ -53,32 +54,26 @@ function inputArguments(action, width, height) {
   return args;
 }
 
-async function sendControl(hdcPath, deviceId, action, physicalWidth, physicalHeight) {
+function validateDeviceId(deviceId) {
   if (typeof deviceId !== 'string' || !/^[a-z0-9][a-z0-9_.:+-]{0,255}$/i.test(deviceId)) {
     throw new Error('设备标识无效。');
   }
-  let command;
-  if (action?.kind === 'key' && action.key === 'recent') {
-    if (![physicalWidth, physicalHeight].every(size => Number.isSafeInteger(size) && size > 4)) {
-      throw new Error('未获取设备屏幕分辨率。');
-    }
-    const center = String(Math.floor(physicalWidth / 2));
-    const bottom = String(physicalHeight - 2);
-    const raised = String(Math.round(physicalHeight * 0.76));
-    // Gesture navigation opens Recents when the bottom-edge swipe pauses before release.
-    command = ['uinput', '-T', '-m', center, bottom, center, raised, '-k', '650', '380'];
-  } else {
-    command = ['uitest', 'uiInput', ...inputArguments(action, physicalWidth, physicalHeight)];
-  }
+}
+
+async function runControlCommand(hdcPath, deviceId, command, { signal, includeCommandInError = true } = {}) {
+  signal?.throwIfAborted();
   let output;
   try {
     output = await exec(hdcPath, ['-t', deviceId, 'shell', ...command], {
       timeout: 15000,
       windowsHide: true,
       maxBuffer: 64 * 1024,
+      signal,
     });
   } catch (error) {
-    const details = error.stderr?.trim() || error.stdout?.trim() || error.message;
+    signal?.throwIfAborted();
+    const details = error.stderr?.trim() || error.stdout?.trim() ||
+      (includeCommandInError ? error.message : '无法执行 HDC 文字输入命令。');
     throw new Error(`设备控制失败：${details.slice(0, 500)}`, { cause: error });
   }
 
@@ -89,4 +84,32 @@ async function sendControl(hdcPath, deviceId, action, physicalWidth, physicalHei
   if (failure) throw new Error(`设备控制失败：${failure.slice(0, 500)}`);
 }
 
-module.exports = { sendControl };
+async function sendControl(hdcPath, deviceId, action, physicalWidth, physicalHeight) {
+  validateDeviceId(deviceId);
+  if (action?.kind !== 'key' || action.key !== 'recent') {
+    const args = inputArguments(action, physicalWidth, physicalHeight);
+    return runControlCommand(hdcPath, deviceId, ['uitest', 'uiInput', ...args]);
+  }
+  if (![physicalWidth, physicalHeight].every(size => Number.isSafeInteger(size) && size > 4)) {
+    throw new Error('未获取设备屏幕分辨率。');
+  }
+  const center = String(Math.floor(physicalWidth / 2));
+  const bottom = String(physicalHeight - 2);
+  const raised = String(Math.round(physicalHeight * 0.76));
+  // Gesture navigation opens Recents when the bottom-edge swipe pauses before release.
+  return runControlCommand(hdcPath, deviceId, ['uinput', '-T', '-m', center, bottom, center, raised, '-k', '650', '380']);
+}
+
+async function sendText(hdcPath, deviceId, text, signal) {
+  validateDeviceId(deviceId);
+  if (typeof text !== 'string' || text.length === 0 || text.length > maxInputTextLength || text.includes('\0')) {
+    throw new Error('请输入有效文字，长度须为 1–4096 个 UTF-16 代码单元，且不含空字符。');
+  }
+  // HDC interprets a single shell argument as a remote command. Quote the text for the device shell.
+  const quotedText = "'" + text.replaceAll("'", "'\\''") + "'";
+  return runControlCommand(hdcPath, deviceId, [`uitest uiInput text ${quotedText}`], {
+    signal, includeCommandInError: false,
+  });
+}
+
+module.exports = { maxInputTextLength, sendControl, sendText };

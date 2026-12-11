@@ -53,6 +53,7 @@ Windows x64 试用版
   其余系统按键使用 UiTest 命令。
 
 版本管理
-  每次项目迭代都更新桌面客户端版本号，验证后创建本地 Git 提交。
-  设备端 HAP 独立维护版本，修改 HAP 时同步更新 versionCode 和 versionName。
+  每次发布都递增桌面客户端版本和鸿蒙采集端的 versionName、versionCode。
+  同步更新采集应用显示的 PC 端版本，重新生成 HAP 并用于 macOS 和 Windows 打包。
+  核对产物内的桌面端和 HAP 版本后，创建本地 Git 提交。
   DevEco Studio 生成的本地签名材料和配置留在本机。

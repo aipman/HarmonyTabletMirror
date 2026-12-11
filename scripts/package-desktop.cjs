@@ -7,11 +7,37 @@ const os = require('node:os');
 const { windowsHdcFiles, windowsSystemTool } = require('../desktop/host-tools.cjs');
 
 const root = path.resolve(__dirname, '..');
-const dist = path.join(root, 'dist');
+const dist = path.resolve(root, process.env.HMT_RELEASE_DIR || 'dist');
 const assets = path.join(dist, 'signing-assets');
 const studio = process.env.DEVECO_HOME || '/Applications/DevEco-Studio.app/Contents';
 const windows = process.argv.includes('--win-x64');
 const windowsHost = process.platform === 'win32';
+const prebuiltAssets = process.argv.includes('--prebuilt-assets') || (windows && windowsHost);
+const { version } = require('../package.json');
+
+function validateAssets() {
+  const hap = path.join(assets, 'capture-unsigned.hap');
+  const profile = path.join(assets, 'signing-project', 'build-profile.json5');
+  if (!fs.existsSync(hap) || !fs.existsSync(profile)) {
+    throw new Error('缺少 signing-assets。请用配有 DevEco Studio 的 Mac 执行 npm run prepare:signing，或复制当次发布生成的签名素材。');
+  }
+  if (!/['"]?signingConfigs['"]?\s*:\s*\[\s*\]/.test(fs.readFileSync(profile, 'utf8'))) {
+    throw new Error('签名素材包含本地签名配置，请使用无凭据的发布模板。');
+  }
+  const readEntry = name => windowsHost
+    ? execFileSync(windowsSystemTool('tar.exe'), ['-xOf', hap, name])
+    : execFileSync('/usr/bin/unzip', ['-p', hap, name]);
+  const expected = JSON.parse(fs.readFileSync(path.join(root, 'device/AppScope/app.json5'), 'utf8')).app;
+  const actual = JSON.parse(readEntry('module.json')).app;
+  if (actual.bundleName !== expected.bundleName || actual.versionName !== expected.versionName ||
+      actual.versionCode !== expected.versionCode) {
+    throw new Error(`HAP 与当前采集端 ${expected.versionName} (${expected.versionCode}) 不一致，请重新生成签名素材。`);
+  }
+  const label = Buffer.from('对应 PC 端版本 ' + version);
+  if (!readEntry('resources.index').includes(label)) {
+    throw new Error(`HAP 中显示的 PC 端版本与 ${version} 不一致，请重新生成签名素材。`);
+  }
+}
 
 function prepareAssets() {
   fs.mkdirSync(dist, { recursive: true });
@@ -27,12 +53,11 @@ function prepareAssets() {
     if (!/['"]?signingConfigs['"]?\s*:\s*\[\s*\]/.test(profile)) {
       throw new Error('Git 中的平板工程包含签名配置，无法作为无凭据的发布模板。');
     }
-    const pcVersion = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
     const stringsFile = path.join(device, 'AppScope/resources/base/element/string.json');
     const strings = JSON.parse(fs.readFileSync(stringsFile, 'utf8'));
     const versionLabel = strings.string.find(item => item.name === 'pc_client_version');
     if (!versionLabel) throw new Error('鸿蒙工程缺少对应 PC 端版本资源。');
-    versionLabel.value = '对应 PC 端版本 ' + pcVersion;
+    versionLabel.value = '对应 PC 端版本 ' + version;
     fs.writeFileSync(stringsFile, JSON.stringify(strings, null, 2) + '\n');
     fs.cpSync(device, path.join(staging, 'signing-project'), { recursive: true });
     execFileSync(path.join(device, 'build.sh'), [], {
@@ -65,7 +90,6 @@ function stageWindowsHdc(scratch) {
 }
 
 function zipWindowsPackage(output, scratch) {
-  const { version } = require('../package.json');
   const archive = path.join(dist, `HarmonyTabletMirror-${version}-windows-x64.zip`);
   const temporary = path.join(scratch, path.basename(archive));
   fs.copyFileSync(path.join(root, '使用说明.txt'), path.join(output, '使用说明.txt'));
@@ -91,7 +115,8 @@ function stageWindowsCli(scratch) {
 async function packageDesktop(extraResource) {
   const { packager } = await import('@electron/packager');
   return packager({
-    dir: root, out: dist, platform: windows ? 'win32' : 'darwin', arch: windows ? 'x64' : process.arch,
+    dir: root, out: dist, platform: windows ? 'win32' : 'darwin',
+    arch: windows ? 'x64' : process.env.HMT_MAC_ARCH || process.arch,
     electronZipDir: process.env.ELECTRON_ZIP_DIR,
     executableName: 'HarmonyTabletMirror',
     ...(windows ? { name: 'HarmonyTabletMirror', win32metadata: { ProductName: '鸿蒙高性能投屏' } }
@@ -103,8 +128,9 @@ async function packageDesktop(extraResource) {
 
 async function main() {
   if (process.argv.includes('--assets-only')) return prepareAssets();
+  if (!prebuiltAssets) prepareAssets();
+  validateAssets();
   if (!windows) {
-    prepareAssets();
     for (const output of await packageDesktop(assets)) process.stdout.write(output + '\n');
     return;
   }
@@ -113,14 +139,6 @@ async function main() {
   const scratch = fs.mkdtempSync(path.join(dist, 'windows-package-'));
   try {
     const hdc = stageWindowsHdc(scratch);
-    if (windowsHost) {
-      if (!fs.existsSync(path.join(assets, 'capture-unsigned.hap')) ||
-          !fs.existsSync(path.join(assets, 'signing-project', 'build-profile.json5'))) {
-        throw new Error('缺少 dist/signing-assets。请先在配有 DevEco Studio 的 Mac 上运行 npm run prepare:signing，并复制生成的目录。');
-      }
-    } else {
-      prepareAssets();
-    }
     const [output] = await packageDesktop([assets, hdc, stageWindowsCli(scratch)]);
     process.stdout.write(output + '\n');
     zipWindowsPackage(output, scratch);

@@ -33,9 +33,12 @@ description: Use when an agent needs to inspect or operate a USB-connected Harmo
 | `long_press` | `{"x":0.5,"y":0.5,"durationMs":600}` |
 | `swipe` | `{"points":[{"x":0.5,"y":0.82},{"x":0.5,"y":0.32}],"durationMs":350}` |
 | `keyboard` | `{"keys":["ShiftLeft","KeyA"],"repeat":1}` |
+| `input_text` | `{"text":"绝对演绎"}` |
 | `system_key` | `{"key":"back"}` |
 
-`long_press` 的时长为 350–6000 毫秒，默认 600 毫秒。`swipe` 接受 2–64 个路径点和 30–10000 毫秒时长。先获取最新画面，再构造可重复的操作。键盘使用 DOM 物理键位（如 `KeyA`、`Digit1`、`Enter`、`ArrowDown`），组合键把修饰键放在普通键之前，`repeat` 的取值为 1–20。文字由设备输入法处理。`system_key` 的有效值是 `back`、`home`、`recent`、`volumeUp`、`volumeDown`、`power`。
+`long_press` 的时长为 350–6000 毫秒，默认 600 毫秒。`swipe` 接受 2–64 个路径点和 30–10000 毫秒时长。先获取最新画面，再构造可重复的操作。`keyboard` 使用 DOM 物理键位（如 `KeyA`、`Digit1`、`Enter`、`ArrowDown`），组合键把修饰键放在普通键之前，`repeat` 的取值为 1–20。`system_key` 的有效值是 `back`、`home`、`recent`、`volumeUp`、`volumeDown`、`power`。
+
+输入中文等文字时，先点击设备上的文本框使其聚焦，再调用 `input_text` 并传入完整字符串。`text` 的长度为 1–4096 个 UTF-16 代码单元。用 `capture_frame` 确认输入结果，需要提交时再调用 `keyboard` 发送 `{"keys":["Enter"]}`。
 
 ## 安装 HAP
 
