@@ -80,7 +80,7 @@ function createMatcher() {
   return { run, close };
 }
 
-function createViewService({ file, capture, isCurrent = () => true }) {
+function createViewService({ file, capture, isCurrent = () => true, onChanged }) {
   const references = new Map();
   const matcher = createMatcher();
   let database;
@@ -95,7 +95,10 @@ function createViewService({ file, capture, isCurrent = () => true }) {
       if (data?.version !== version || !Array.isArray(data.views) || !Array.isArray(data.links)) {
         throw visionError('STORE_VERSION', '视图库版本不受支持');
       }
-      return data;
+      if (data.groups !== undefined && !Array.isArray(data.groups)) {
+        throw visionError('STORE_VERSION', '视图库版本不受支持');
+      }
+      return { ...data, groups: data.groups ?? [] };
     });
     return database;
   }
@@ -120,6 +123,11 @@ function createViewService({ file, capture, isCurrent = () => true }) {
         }
       }
       database = Promise.resolve(data);
+      try {
+        onChanged?.();
+      } catch (error) {
+        console.error('Unable to notify view library listeners:', error.message);
+      }
       return value;
     });
     writeTail = mutation.catch(() => {});
@@ -140,12 +148,24 @@ function createViewService({ file, capture, isCurrent = () => true }) {
     throw visionError('FEATURE_NOT_FOUND', '找不到已登记的特征');
   }
 
+  function getGroup(data, groupId) {
+    const group = data.groups.find(item => item.groupId === groupId);
+    if (!group) throw visionError('GROUP_NOT_FOUND', '找不到视图组');
+    return group;
+  }
+
+  function checkGroup(data, appId, groupId) {
+    if (groupId && getGroup(data, groupId).appId !== appId) {
+      throw visionError('INVALID_ARGUMENT', '视图和分组必须属于同一个应用');
+    }
+  }
+
   function publicFeature({ signature, ...feature }) {
     return feature;
   }
 
   function describeView(view) {
-    return { ...view, features: view.features.map(publicFeature) };
+    return { ...view, groupId: view.groupId ?? null, features: view.features.map(publicFeature) };
   }
 
   function holdFrame(frame) {
@@ -221,14 +241,75 @@ function createViewService({ file, capture, isCurrent = () => true }) {
   }
 
   const methods = {
-    createView({ appId, name }, { signal }) {
+    createView({ appId, name, groupId }, { signal }) {
       return update(data => {
+        checkGroup(data, appId, groupId);
         const views = data.views.filter(view => view.appId === appId);
         const saved = views.find(view => view.name === name);
         if (saved) return describeView(saved);
         if (views.length >= maxViewsPerApp) throw visionError('LIMIT_REACHED', '该应用的视图数量已达上限');
-        const view = { appId, name, viewId: randomUUID(), features: [] };
+        const view = { appId, name, viewId: randomUUID(), groupId: groupId ?? null, features: [] };
         data.views.push(view);
+        return describeView(view);
+      }, signal);
+    },
+    async listViewLibrary() {
+      const data = await store();
+      const apps = new Map();
+      const appFor = appId => {
+        if (!apps.has(appId)) apps.set(appId, { appId, groups: [], views: [] });
+        return apps.get(appId);
+      };
+      for (const { appId, groupId, name } of data.groups) appFor(appId).groups.push({ groupId, name });
+      for (const { appId, viewId, name, groupId } of data.views) {
+        appFor(appId).views.push({ viewId, name, groupId: groupId ?? null });
+      }
+      return { apps: [...apps.values()] };
+    },
+    async getViewDetails({ viewId }) {
+      const data = await store();
+      const view = getView(data, viewId);
+      return {
+        view: describeView(view),
+        links: data.links.filter(link => link.fromViewId === viewId || link.toViewId === viewId),
+      };
+    },
+    createViewGroup({ appId, name }, { signal }) {
+      return update(data => {
+        const groups = data.groups.filter(group => group.appId === appId);
+        const existing = groups.find(group => group.name === name);
+        if (existing) return existing;
+        if (groups.length >= maxViewsPerApp) throw visionError('LIMIT_REACHED', '该应用的视图组数量已达上限');
+        const group = { appId, groupId: randomUUID(), name };
+        data.groups.push(group);
+        return group;
+      }, signal);
+    },
+    renameViewGroup({ groupId, name }, { signal }) {
+      return update(data => {
+        const group = getGroup(data, groupId);
+        if (data.groups.some(item => item.groupId !== groupId && item.appId === group.appId && item.name === name)) {
+          throw visionError('GROUP_NAME_EXISTS', '该应用已有同名视图组');
+        }
+        group.name = name;
+        return group;
+      }, signal);
+    },
+    removeViewGroup({ groupId }, { signal }) {
+      return update(data => {
+        getGroup(data, groupId);
+        data.groups = data.groups.filter(group => group.groupId !== groupId);
+        for (const view of data.views) {
+          if (view.groupId === groupId) view.groupId = null;
+        }
+        return { groupId };
+      }, signal);
+    },
+    moveView({ viewId, groupId }, { signal }) {
+      return update(data => {
+        const view = getView(data, viewId);
+        checkGroup(data, view.appId, groupId);
+        view.groupId = groupId;
         return describeView(view);
       }, signal);
     },

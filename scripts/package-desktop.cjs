@@ -270,6 +270,9 @@ async function main() {
     for (const guide of ['使用说明.md', 'USAGE.en.md']) {
       fs.copyFileSync(path.join(root, guide), path.join(output, guide));
     }
+    const launcher = windows ? 'hmt-view.cmd' : 'hmt-view';
+    fs.copyFileSync(path.join(root, 'scripts', launcher), path.join(output, launcher));
+    if (!windows) fs.chmodSync(path.join(output, launcher), 0o755);
     process.stdout.write(output + '\n');
     if (windows) zipWindowsPackage(output, scratch);
   } finally {

@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { mkdtemp, rm } = require('node:fs/promises');
+const { mkdtemp, rm, writeFile } = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 
@@ -104,4 +104,44 @@ test('does not choose an arbitrary button when two matches appear in the search 
   const result = await service.call('locateViewTarget', { viewId, targetId: 'claim' });
   assert.equal(result.status, 'ambiguous');
   assert.equal(result.point, undefined);
+});
+
+test('loads legacy views into the library and keeps view IDs and links when moving them between groups', async t => {
+  const { createViewService } = require('../desktop/view-service.cjs');
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'hmt-view-tree-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = path.join(directory, 'views.json');
+  const legacy = { appId: '绝对演绎', name: '每日打卡', viewId: 'daily', features: [] };
+  await writeFile(file, JSON.stringify({ version: 1, views: [legacy], links: [] }));
+  let changes = 0;
+  const service = createViewService({ file, onChanged: () => { changes++; } });
+  t.after(() => service.close());
+  const first = await service.call('listViewLibrary', {});
+  assert.deepEqual(first.apps[0].views, [{ viewId: 'daily', name: '每日打卡', groupId: null }]);
+  const { groupId } = await service.call('createViewGroup', { appId: legacy.appId, name: '日常' });
+  const { viewId: home } = await service.call('createView', { appId: legacy.appId, name: '主页', groupId });
+  await service.call('linkViews', { fromViewId: home, toViewId: 'daily' });
+  await service.call('moveView', { viewId: 'daily', groupId });
+  const other = await service.call('createViewGroup', { appId: 'other', name: '日常' });
+  await assert.rejects(service.call('moveView', { viewId: 'daily', groupId: other.groupId }), { code: 'INVALID_ARGUMENT' });
+  const reopened = createViewService({ file });
+  t.after(() => reopened.close());
+  const persisted = await reopened.call('getViewDetails', { viewId: 'daily' });
+  assert.equal(persisted.view.groupId, groupId);
+  assert.equal(persisted.links[0].fromViewId, home);
+  assert.equal(changes, 5);
+});
+
+test('removing a view group preserves its views and moves them to ungrouped', async t => {
+  const { createViewService } = require('../desktop/view-service.cjs');
+  const service = createViewService({});
+  t.after(() => service.close());
+  const { groupId } = await service.call('createViewGroup', { appId: 'game', name: 'Daily' });
+  const { viewId } = await service.call('createView', { appId: 'game', name: 'Home', groupId });
+  await service.call('renameViewGroup', { groupId, name: 'Daily tasks' });
+  assert.equal((await service.call('listViewLibrary', {})).apps[0].groups[0].name, 'Daily tasks');
+  await service.call('removeViewGroup', { groupId });
+  const { apps } = await service.call('listViewLibrary', {});
+  assert.deepEqual(apps[0].groups, []);
+  assert.deepEqual(apps[0].views, [{ viewId, name: 'Home', groupId: null }]);
 });

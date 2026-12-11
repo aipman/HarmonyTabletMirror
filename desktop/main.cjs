@@ -33,6 +33,7 @@ let remoteAttempt = 0;
 let locale = 'en';
 let t = translator(locale);
 let viewService;
+let viewCli;
 const handlers = new Map();
 
 // Reuse the previous app's signing and account state after changing its display name.
@@ -400,6 +401,7 @@ async function captureActive(request, signal) {
 function visualViews() {
   viewService ??= require('./view-service.cjs').createViewService({
     file: path.join(app.getPath('userData'), 'visual-views.json'),
+    onChanged: () => event('view-library-changed'),
     capture: signal => captureActive({ kind: 'pixels' }, signal),
     isCurrent: frame => active && !active.closing && active.viewSessionId === frame.sessionId && active.screenId === frame.screenId,
   });
@@ -407,12 +409,14 @@ function visualViews() {
 }
 
 handle('view-call', (name, args) => visualViews().call(name, args));
-handle('view-capture', async () => {
-  const frame = await captureActive({ kind: 'frame', quality: 'original' }, AbortSignal.timeout(8000));
+async function captureViewReference(signal, preview) {
+  const timeout = AbortSignal.timeout(8000);
+  const frame = await captureActive({ kind: 'frame', quality: 'original' }, signal ? AbortSignal.any([timeout, signal]) : timeout);
   const frameRef = visualViews().holdFrame(frame);
   return { frameRef, width: frame.width, height: frame.height,
-    url: 'data:image/png;base64,' + frame.data.toString('base64') };
-});
+    ...(preview ? { url: 'data:image/png;base64,' + frame.data.toString('base64') } : {}) };
+}
+handle('view-capture', () => captureViewReference(undefined, true));
 
 function mcpActions(serviceSignal) {
   const signalFor = request => request ? AbortSignal.any([serviceSignal, request]) : serviceSignal;
@@ -558,6 +562,13 @@ handle('mcp-copy', () => {
 app.whenReady().then(() => {
   locale = chooseLocale(app.getPreferredSystemLanguages());
   t = translator(locale);
+  viewCli = require('./view-cli-server.cjs').startViewCli({
+    directory: app.getPath('userData'),
+    call: (name, args, context) => visualViews().call(name, args, context),
+    capture: signal => captureViewReference(signal, false),
+  }).catch(error => {
+    console.error('View CLI unavailable:', error.code || error.message);
+  });
   window = new BrowserWindow({
     title: t('鸿蒙高性能投屏') + ' ' + app.getVersion(),
     width: 1100,
@@ -593,7 +604,7 @@ app.whenReady().then(() => {
 });
 
 app.on('before-quit', event => {
-  if (quitting || (!active && !installation && !accountLogin && !mcp && !mcpChange && !viewService)) return;
+  if (quitting || (!active && !installation && !accountLogin && !mcp && !mcpChange && !viewService && !viewCli)) return;
   event.preventDefault();
   quitting = true;
   browserAuth?.abort();
@@ -601,7 +612,8 @@ app.on('before-quit', event => {
     await mcpChange?.catch(() => {});
     await configureMcp({ enabled: false });
   };
-  Promise.allSettled([disconnect(), installation, accountLogin, closeMcp(), viewService?.close()]).then(results => {
+  const closeViewCli = viewCli?.then(server => server?.close());
+  Promise.allSettled([disconnect(), installation, accountLogin, closeMcp(), closeViewCli, viewService?.close()]).then(results => {
     for (const result of results) {
       if (result.status === 'rejected') console.error(result.reason.message);
     }

@@ -77,7 +77,10 @@ test('registers a screenshot feature over MCP and reads it from the desktop view
     return result.structuredContent;
   }
   const { artifact } = await call('capture_frame', { quality: 'original' });
-  const { viewId } = await call('create_view', { appId: 'game', name: 'Tasks' });
+  const { groupId } = await call('create_view_group', { appId: 'game', name: 'Daily' });
+  const { viewId } = await call('create_view', { appId: 'game', groupId, name: 'Tasks' });
+  const library = await call('list_view_library');
+  assert.equal(library.apps[0].views[0].groupId, groupId);
   const { featureId, previewRef } = await call('create_view_feature', {
     viewId, frameRef: artifact.uri, feature: { kind: 'color', role: 'required',
       region: { x: 0, y: 0, width: 0.5, height: 0.5 } },
@@ -87,6 +90,10 @@ test('registers a screenshot feature over MCP and reads it from the desktop view
   assert.equal(result.viewId, viewId);
   const local = await service.call('listViews', { appId: 'game' });
   assert.equal(local.views[0].features[0].featureId, featureId);
+  await call('move_view', { viewId, groupId: null });
+  const details = await service.call('getViewDetails', { viewId });
+  assert.equal(details.view.groupId, null);
+  assert.equal(details.view.features[0].featureId, featureId);
   const rejected = await client.callTool({ name: 'test_view_feature',
     arguments: { featureId, frameRef: previewRef } });
   assert.equal(rejected.isError, true);

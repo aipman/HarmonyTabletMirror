@@ -34,6 +34,8 @@ description: Use when an agent needs to inspect or operate a USB-connected Harmo
 
 `list_views` 查询已登记特征，`set_view_feature_role` 更新必要、辅助或待验证角色。`link_views` 记录同一应用内的跳转，配合 `recognize_view.previousViewId` 优先比较相关视图。
 
+`list_view_library` 浏览与桌面树形界面共用的应用、视图组和视图。`create_view_group` 用 `appId` 和 `name` 创建分组。创建视图时可指定 `groupId`，也可以用 `move_view` 调整现有视图的分组。用 `groupId: null` 放回「未分组」。移动分组保留视图 ID、特征和跳转关系。
+
 ## 操作设备
 
 坐标使用当前设备画面的归一化比例，左上角是 `(0,0)`，右下角是 `(1,1)`。以获取的帧确定坐标，不使用电脑窗口外框或按钮区的坐标。

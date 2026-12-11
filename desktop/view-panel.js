@@ -9,13 +9,16 @@
   const labels = { color: '颜色', template: '图像模板匹配', contour: '边缘／轮廓匹配', text: '文字识别' };
   let image;
   let reference;
-  let views = [];
+  let apps = [];
+  let details;
   let dragging;
   let pending = false;
+  let refreshRequested = false;
 
   const value = id => element(id).value.trim();
   const call = (method, args = {}) => tablet.viewCall(method, args);
-  const selected = () => views.find(view => view.viewId === value('select'));
+  const selected = () => details?.view;
+  const activeApp = () => apps.find(app => app.appId === value('app'));
   const feature = () => selected()?.features.find(item => item.featureId === value('feature'));
   const option = (text, value) => new Option(text, value);
 
@@ -100,12 +103,156 @@
     element('text-options').hidden = value('kind') !== 'text';
   }
 
-  async function refresh(preferred = value('select')) {
-    const appId = value('app');
-    views = appId ? (await call('listViews', { appId })).views : [];
-    element('select').replaceChildren(...views.map(view => option(view.name, view.viewId)));
-    if (views.some(view => view.viewId === preferred)) element('select').value = preferred;
-    refreshFeatures();
+  function groupOptions() {
+    return [option(t('未分组'), ''), ...(activeApp()?.groups ?? []).map(group => option(group.name, group.groupId))];
+  }
+
+  function updateGroupActions() {
+    const hasGroup = !!value('group');
+    element('rename-group').disabled = !hasGroup;
+    element('remove-group').disabled = !hasGroup;
+  }
+
+  function refreshGroups(groupId = value('group')) {
+    element('group').replaceChildren(...groupOptions());
+    if ([...element('group').options].some(item => item.value === groupId)) element('group').value = groupId;
+    updateGroupActions();
+    element('recognize').disabled = !value('app');
+  }
+
+  function markSelectedView() {
+    for (const button of element('tree').querySelectorAll('[data-view-id]')) {
+      if (button.dataset.viewId === selected()?.viewId) button.setAttribute('aria-current', 'true');
+      else button.removeAttribute('aria-current');
+    }
+  }
+
+  function useContext(appId, groupId) {
+    element('app').value = appId;
+    if (selected()?.appId !== appId) details = undefined;
+    refreshGroups(groupId ?? '');
+    renderDetails();
+    markSelectedView();
+  }
+
+  function branch(key, name, container, open, choose) {
+    const node = document.createElement('details');
+    node.dataset.branch = key;
+    node.open = open.get(key) ?? true;
+    const summary = document.createElement('summary');
+    summary.textContent = name;
+    summary.addEventListener('click', choose);
+    node.append(summary, container);
+    return node;
+  }
+
+  function renderTree() {
+    const tree = element('tree');
+    const open = new Map([...tree.querySelectorAll('details')].map(item => [item.dataset.branch, item.open]));
+    const focusedView = document.activeElement?.dataset.viewId;
+    const nodes = apps.map(app => {
+      const container = document.createElement('div');
+      const groups = [{ groupId: null, name: t('未分组') }, ...app.groups];
+      for (const group of groups) {
+        const leaves = document.createElement('div');
+        for (const view of app.views.filter(item => item.groupId === group.groupId)) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.textContent = view.name;
+          button.dataset.viewId = view.viewId;
+          button.addEventListener('click', run(() => showView(view.viewId)));
+          leaves.append(button);
+        }
+        if (!leaves.childElementCount && group.groupId === null) continue;
+        if (!leaves.childElementCount) {
+          const empty = document.createElement('p');
+          empty.textContent = t('此分组暂无视图');
+          leaves.append(empty);
+        }
+        container.append(branch(JSON.stringify([app.appId, group.groupId]), group.name, leaves, open,
+          () => useContext(app.appId, group.groupId)));
+      }
+      return branch(JSON.stringify([app.appId]), app.appId, container, open, () => useContext(app.appId, null));
+    });
+    if (nodes.length) tree.replaceChildren(...nodes);
+    else {
+      const empty = document.createElement('p');
+      empty.textContent = t('暂无视图。输入应用标识和名称后即可登记。');
+      tree.replaceChildren(empty);
+    }
+    markSelectedView();
+    if (focusedView) {
+      [...tree.querySelectorAll('[data-view-id]')].find(item => item.dataset.viewId === focusedView)?.focus({ preventScroll: true });
+    }
+  }
+
+  function renderDetails(preserveFeature = true) {
+    const view = selected();
+    element('editor').disabled = !view;
+    element('selection').textContent = view?.name ?? t('请选择视图');
+    element('move-group').replaceChildren(...groupOptions());
+    element('move-group').value = view?.groupId ?? '';
+    element('move').disabled = true;
+    refreshFeatures(preserveFeature ? value('feature') : '');
+    const targetList = element('target-list');
+    targetList.replaceChildren();
+    const targets = new Map();
+    for (const feature of view?.features ?? []) {
+      if (!feature.targetId) continue;
+      if (!targets.has(feature.targetId)) targets.set(feature.targetId, new Set());
+      if (feature.state) targets.get(feature.targetId).add(feature.state);
+    }
+    for (const [targetId, states] of targets) {
+      const item = document.createElement('li');
+      item.textContent = [targetId, ...states].join(' · ');
+      targetList.append(item);
+    }
+    element('targets').hidden = !targetList.childElementCount;
+    const linkList = element('link-list');
+    linkList.replaceChildren();
+    for (const link of details?.links ?? []) {
+      const outgoing = link.fromViewId === view.viewId;
+      const otherId = outgoing ? link.toViewId : link.fromViewId;
+      const otherName = activeApp()?.views.find(item => item.viewId === otherId)?.name ?? otherId;
+      const item = document.createElement('li');
+      item.textContent = [outgoing ? t('前往 {name}', { name: otherName }) : t('来自 {name}', { name: otherName }),
+        link.action].filter(Boolean).join(' · ');
+      linkList.append(item);
+    }
+    element('links').hidden = !linkList.childElementCount;
+  }
+
+  function revealSelected() {
+    const leaf = element('tree').querySelector('[aria-current="true"]');
+    for (let parent = leaf?.closest('details'); parent; parent = parent.parentElement.closest('details')) parent.open = true;
+  }
+
+  async function showView(viewId, groupId = undefined) {
+    const sameView = selected()?.viewId === viewId;
+    const result = await call('getViewDetails', { viewId });
+    if (selected() && !sameView) {
+      for (const id of ['target', 'state', 'text']) element(id).value = '';
+    }
+    details = result;
+    element('app').value = result.view.appId;
+    refreshGroups(groupId ?? result.view.groupId ?? '');
+    renderDetails(sameView);
+    markSelectedView();
+    if (!sameView) revealSelected();
+  }
+
+  async function refresh(preferred = selected()?.viewId, groupId = value('group')) {
+    ({ apps } = await call('listViewLibrary'));
+    element('apps').replaceChildren(...apps.map(app => option(app.appId, app.appId)));
+    if (!value('app') && apps.length) element('app').value = apps[0].appId;
+    renderTree();
+    if (preferred && apps.some(app => app.views.some(view => view.viewId === preferred))) {
+      await showView(preferred, groupId);
+    } else {
+      details = undefined;
+      refreshGroups(groupId);
+      renderDetails();
+    }
   }
 
   function refreshFeatures(preferred = value('feature')) {
@@ -115,6 +262,9 @@
     ].filter(Boolean).join(' · '), item.featureId)));
     if (items.some(item => item.featureId === preferred)) element('feature').value = preferred;
     if (feature()) element('role').value = feature().role;
+    else element('role').value = 'draft';
+    element('test').disabled = !feature();
+    element('update-role').disabled = !feature();
   }
 
   function resultText(result) {
@@ -123,25 +273,36 @@
     };
     const info = [
       t(statuses[result.status] ?? '视图操作完成。'),
-      result.viewId && views.find(view => view.viewId === result.viewId)?.name,
+      result.viewId && activeApp()?.views.find(view => view.viewId === result.viewId)?.name,
       result.state, result.point && [number(result.point.x), number(result.point.y)].join(', '),
       Number.isFinite(result.score) && Math.round(result.score * 100) + '%',
     ];
     return info.filter(Boolean).join(' · ');
   }
 
-  function run(task) {
+  function requestRefresh() {
+    if (!panel.open) return;
+    if (pending) refreshRequested = true;
+    else void run(() => refresh(), true)();
+  }
+
+  function run(task, quiet = false) {
     return async () => {
       if (pending) return;
       pending = true;
-      element('status').textContent = t('正在处理…');
+      if (!quiet) element('status').textContent = t('正在处理…');
       try {
-        element('status').textContent = await task() || '';
+        const message = await task();
+        if (!quiet) element('status').textContent = message || '';
       } catch (error) {
         const text = error.message.replace(/^Error invoking remote method '[^']+': Error: /, '');
         element('status').textContent = hmtI18n.localizeDiagnostic(locale, text);
       } finally {
         pending = false;
+        if (refreshRequested) {
+          refreshRequested = false;
+          requestRefresh();
+        }
       }
     };
   }
@@ -151,9 +312,13 @@
     if (!preset.size) algorithms((await call('listFeatureAlgorithms')).algorithms);
     await refresh();
   }));
-  element('app').addEventListener('change', run(() => refresh()));
+  tablet.viewLibraryChanged(requestRefresh);
+  element('app').addEventListener('change', () => useContext(value('app'), null));
+  element('group').addEventListener('change', updateGroupActions);
+  element('move-group').addEventListener('change', () => {
+    element('move').disabled = value('move-group') === (selected()?.groupId ?? '');
+  });
   element('kind').addEventListener('change', updateKind);
-  element('select').addEventListener('change', () => refreshFeatures());
   element('feature').addEventListener('change', () => {
     if (feature()) element('role').value = feature().role;
   });
@@ -173,10 +338,44 @@
     draw();
   }));
   element('create').addEventListener('click', run(async () => {
-    const view = await call('createView', { appId: value('app'), name: value('name') });
+    const view = await call('createView', { appId: value('app'), name: value('name'), groupId: value('group') || null });
     element('name').value = '';
-    await refresh(view.viewId);
+    await refresh(view.viewId, view.groupId ?? '');
     return t('视图已登记');
+  }));
+  element('create-group').addEventListener('click', run(async () => {
+    const group = await call('createViewGroup', { appId: value('app'), name: value('name') });
+    element('name').value = '';
+    await refresh(selected()?.viewId, group.groupId);
+    return t('视图组已创建');
+  }));
+  element('rename-group').addEventListener('click', run(async () => {
+    const group = activeApp()?.groups.find(item => item.groupId === value('group'));
+    if (!group) return;
+    const name = value('name');
+    if (!name) {
+      element('name').value = group.name;
+      element('name').focus();
+      element('name').select();
+      return t('输入新名称后再次点击重命名');
+    }
+    await call('renameViewGroup', { groupId: group.groupId, name });
+    element('name').value = '';
+    await refresh(selected()?.viewId, group.groupId);
+    return t('视图组已重命名');
+  }));
+  element('remove-group').addEventListener('click', run(async () => {
+    const groupId = value('group');
+    if (!groupId || !window.confirm(t('移除该视图组并将其中的视图移到未分组？'))) return;
+    await call('removeViewGroup', { groupId });
+    await refresh(selected()?.viewId, '');
+    return t('视图组已移除');
+  }));
+  element('move').addEventListener('click', run(async () => {
+    const moved = await call('moveView', { viewId: selected()?.viewId, groupId: value('move-group') || null });
+    await refresh(moved.viewId, moved.groupId ?? '');
+    revealSelected();
+    return t('视图已移动');
   }));
   element('save').addEventListener('click', run(async () => {
     const region = parseRegion('region');
@@ -184,11 +383,11 @@
     const kind = value('kind');
     const params = value('threshold') ? { threshold: Number(value('threshold')) } : {};
     if (kind === 'text') Object.assign(params, { expectedText: value('text'), language: value('language') });
-    const saved = await call('createViewFeature', { viewId: value('select'), frameRef: reference, feature: {
+    const saved = await call('createViewFeature', { viewId: selected()?.viewId, frameRef: reference, feature: {
       kind, region, searchRegion: parseRegion('searchRegion'), params,
       role: value('role'), targetId: value('target') || undefined, state: value('state') || undefined,
     } });
-    await refresh(value('select'));
+    await refresh();
     refreshFeatures(saved.featureId);
     return t('特征已保存');
   }));
@@ -200,20 +399,17 @@
   }));
   element('update-role').addEventListener('click', run(async () => {
     await call('setViewFeatureRole', { featureId: value('feature'), role: value('role') });
-    await refresh(value('select'));
+    await refresh();
     return t('特征已保存');
   }));
   element('recognize').addEventListener('click', run(async () => {
-    const result = await call('recognizeView', { appId: value('app'), previousViewId: value('select') || undefined });
-    if (result.viewId && views.some(view => view.viewId === result.viewId)) {
-      element('select').value = result.viewId;
-      refreshFeatures();
-    }
+    const result = await call('recognizeView', { appId: value('app'), previousViewId: selected()?.viewId });
+    if (result.viewId) await showView(result.viewId);
     return resultText(result);
   }));
   element('locate').addEventListener('click', run(async () => {
     const targetId = value('target') || feature()?.targetId;
-    const result = await call('locateViewTarget', { viewId: value('select'), targetId });
+    const result = await call('locateViewTarget', { viewId: selected()?.viewId, targetId });
     return resultText(result);
   }));
 })();

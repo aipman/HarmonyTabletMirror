@@ -27,7 +27,18 @@ The device needs USB HDC debugging, AVScreenCapture Surface recording, and hardw
 
 ## Recognize a view locally
 
-Once mirroring is active, open **View recognition**, enter an application ID, and register a view. Capture a frame, select a stable title or icon, choose an algorithm, and save it as a required feature. Enter a button ID to register a button, with an optional state and search region. Capture an independent frame to test the feature. Use **Recognize view** or **Locate button** for live results. MCP uses the same view and feature definitions.
+Open **View recognition** to browse the view library by application and group. Enter an application ID and a name to create a group or register a view. Existing views appear under **Ungrouped** and can be moved to another group in the same app. MCP shares the view library with the desktop UI.
+
+Once mirroring is active, capture a frame, select a stable title or icon, choose an algorithm, and save it as a required feature. Enter a button ID to register a button, with an optional state and search region. Capture an independent frame to test the feature. Use **Recognize view** or **Locate button** for live results.
+
+With the desktop app running, call the view library from the release directory:
+
+```powershell
+.\hmt-view.cmd list_view_library
+'{"appId":"game","name":"Daily"}' | .\hmt-view.cmd create_view_group -
+```
+
+Use `./hmt-view` on macOS or `npm run view -- list_view_library` when running from source. The CLI connects to the local desktop app and uses the same view command names and arguments as MCP. `capture_view_reference` gets a CLI `frameRef` for registration or testing.
 
 ## Build the packages
 

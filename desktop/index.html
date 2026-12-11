@@ -69,7 +69,30 @@
       <form method="dialog"><button type="submit" data-i18n>关闭</button></form>
     </div>
     <div class="view-layout">
-      <div class="view-preview">
+      <aside class="view-library" aria-labelledby="view-library-heading">
+        <h3 id="view-library-heading" data-i18n>视图库</h3>
+        <div id="view-tree"></div>
+        <div class="view-organize">
+          <label><span data-i18n>应用标识</span><input id="view-app" maxlength="120" autocomplete="off" list="view-apps"></label>
+          <datalist id="view-apps"></datalist>
+          <label><span data-i18n>视图组</span><select id="view-group"></select></label>
+          <div class="view-row view-group-actions">
+            <button type="button" id="view-rename-group" data-i18n>重命名</button>
+            <button type="button" id="view-remove-group" data-i18n>移除分组</button>
+          </div>
+          <label><span data-i18n>视图或分组名称</span><input id="view-name" maxlength="120"></label>
+          <div class="view-row view-group-actions">
+            <button type="button" id="view-create" data-i18n>登记视图</button>
+            <button type="button" id="view-create-group" data-i18n>新建分组</button>
+          </div>
+        </div>
+      </aside>
+      <div class="view-workspace">
+        <div class="view-selection">
+          <h3 id="view-selection" data-i18n>请选择视图</h3>
+          <button type="button" id="view-recognize" data-i18n>识别视图</button>
+        </div>
+        <div class="view-preview">
         <div class="view-row">
           <button type="button" id="view-capture" data-i18n>抓取当前帧</button>
           <label><span data-i18n>框选范围</span>
@@ -86,13 +109,12 @@
         <label><span data-i18n>特征区域</span><input type="text" id="view-region" placeholder="x, y, w, h"></label>
         <label><span data-i18n>搜索区域</span><input type="text" id="view-searchRegion" placeholder="x, y, w, h"></label>
       </div>
-      <div class="view-controls">
-        <label><span data-i18n>应用标识</span><input id="view-app" maxlength="120" autocomplete="off"></label>
+      <fieldset class="view-controls" id="view-editor" disabled>
+        <legend class="visually-hidden" data-i18n>视图特征</legend>
         <div class="view-row">
-          <label class="view-grow"><span data-i18n>新视图名称</span><input id="view-name" maxlength="120"></label>
-          <button type="button" id="view-create" data-i18n>登记视图</button>
+          <label class="view-grow"><span data-i18n>移动到分组</span><select id="view-move-group"></select></label>
+          <button type="button" id="view-move" data-i18n>移动视图</button>
         </div>
-        <label><span data-i18n>当前视图</span><select id="view-select"></select></label>
         <div class="view-row">
           <label class="view-grow"><span data-i18n>视觉算法</span><select id="view-kind"></select></label>
           <label><span data-i18n>阈值</span><input id="view-threshold" type="number" min="0" max="1" step="0.01"></label>
@@ -117,9 +139,17 @@
         <div class="view-row view-actions">
           <button type="button" id="view-test" data-i18n>用当前截图复测</button>
           <button type="button" id="view-update-role" data-i18n>更新角色</button>
-          <button type="button" id="view-recognize" data-i18n>识别视图</button>
           <button type="button" id="view-locate" data-i18n>定位按钮</button>
         </div>
+        <details id="view-targets" hidden>
+          <summary data-i18n>按钮目标</summary>
+          <ul id="view-target-list"></ul>
+        </details>
+        <details id="view-links" hidden>
+          <summary data-i18n>跳转关系</summary>
+          <ul id="view-link-list"></ul>
+        </details>
+      </fieldset>
       </div>
     </div>
     <p id="view-status" role="status" aria-live="polite"></p>

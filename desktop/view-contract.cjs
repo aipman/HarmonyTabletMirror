@@ -48,7 +48,13 @@ const feature = z.strictObject({
 
 const sampleFrameRefs = z.array(frameRef).max(4).default([]);
 const viewSchemas = {
-  createView: z.strictObject({ appId: id, name: id }),
+  createView: z.strictObject({ appId: id, name: id, groupId: id.nullable().optional() }),
+  listViewLibrary: z.strictObject({}),
+  getViewDetails: z.strictObject({ viewId: id }),
+  createViewGroup: z.strictObject({ appId: id, name: id }),
+  renameViewGroup: z.strictObject({ groupId: id, name: id }),
+  removeViewGroup: z.strictObject({ groupId: id }),
+  moveView: z.strictObject({ viewId: id, groupId: id.nullable() }),
   listViews: z.strictObject({ appId: id }),
   linkViews: z.strictObject({ fromViewId: id, toViewId: id, action: id.optional() }),
   listFeatureAlgorithms: z.strictObject({}),
@@ -67,4 +73,23 @@ function visionError(code, message) {
   return Object.assign(new Error(message), { code });
 }
 
-module.exports = { viewSchemas, visionError };
+const viewTools = [
+  ['create_view', 'createView', '按应用登记一个视图'],
+  ['list_view_library', 'listViewLibrary', '浏览应用、视图组和已登记视图'],
+  ['get_view_details', 'getViewDetails', '查看单个视图的特征、按钮状态和跳转关系'],
+  ['create_view_group', 'createViewGroup', '为应用创建视图组'],
+  ['rename_view_group', 'renameViewGroup', '重命名视图组'],
+  ['remove_view_group', 'removeViewGroup', '移除视图组并将其中的视图放回未分组'],
+  ['move_view', 'moveView', '将视图移到同一应用的指定分组或未分组'],
+  ['list_views', 'listViews', '查询应用的视图、特征和跳转关系'],
+  ['link_views', 'linkViews', '登记同一应用内的有向视图跳转'],
+  ['list_feature_algorithms', 'listFeatureAlgorithms', '列出本地视觉算法和可调参数'],
+  ['probe_view_features', 'probeViewFeatures', '用截图的 artifact.uri 批量试验局部特征'],
+  ['create_view_feature', 'createViewFeature', '从截图的 artifact.uri 登记视图或按钮特征'],
+  ['test_view_feature', 'testViewFeature', '用独立截图复测已保存的特征'],
+  ['set_view_feature_role', 'setViewFeatureRole', '设置已登记特征的验证角色'],
+  ['recognize_view', 'recognizeView', '从当前投屏画面识别已登记的视图'],
+  ['locate_view_target', 'locateViewTarget', '在已确认的视图里找视觉按钮，返回归一化位置和状态'],
+];
+
+module.exports = { viewSchemas, viewTools, visionError };

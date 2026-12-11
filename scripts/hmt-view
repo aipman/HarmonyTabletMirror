@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+for bundle in "$root"/*.app; do
+    executable="$bundle/Contents/MacOS/HarmonyTabletMirror"
+    if [ -x "$executable" ]; then
+        ELECTRON_RUN_AS_NODE=1 exec "$executable" "$bundle/Contents/Resources/app.asar/desktop/view-cli-client.cjs" "$@"
+    fi
+done
+printf '%s\n' 'HarmonyTabletMirror.app was not found next to hmt-view.' >&2
+exit 1

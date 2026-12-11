@@ -34,6 +34,8 @@ Games and custom interfaces can be recognized directly from mirrored pixels. Col
 
 `list_views` lists saved features. `set_view_feature_role` updates required, supporting, or draft roles. `link_views` records transitions within an app. Pass `previousViewId` to `recognize_view` to compare related views first.
 
+`list_view_library` browses the same applications, view groups, and views shown in the desktop tree. Call `create_view_group` with `appId` and `name`. Set `groupId` when creating a view or use `move_view` to organize an existing view. Pass `groupId: null` to move it to Ungrouped. Moving a view preserves its ID, features, and transitions.
+
 ## Send input
 
 Coordinates are normalized to the device screen. The top-left is `(0,0)` and the bottom-right is `(1,1)`. Use coordinates from the captured frame.

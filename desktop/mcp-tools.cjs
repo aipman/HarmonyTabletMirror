@@ -6,7 +6,7 @@ const { z } = require('zod');
 const { maxInputTextLength } = require('./control.cjs');
 const { keyCodeFor } = require('./keyboard.cjs');
 const { translator, localizeDiagnostic } = require('./i18n.js');
-const { viewSchemas } = require('./view-contract.cjs');
+const { viewSchemas, viewTools } = require('./view-contract.cjs');
 
 const inlineFrameLimit = 1024 * 1024;
 
@@ -126,19 +126,7 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN') {
     durationSeconds: z.number().min(1).max(60).describe(t('录像时长，单位为秒')),
   }, (args, signal) => capture('video', args, signal));
 
-  const visualTools = [
-    ['create_view', 'createView', '按应用登记一个视图'],
-    ['list_views', 'listViews', '查询应用的视图、特征和跳转关系'],
-    ['link_views', 'linkViews', '登记同一应用内的有向视图跳转'],
-    ['list_feature_algorithms', 'listFeatureAlgorithms', '列出本地视觉算法和可调参数'],
-    ['probe_view_features', 'probeViewFeatures', '用截图的 artifact.uri 批量试验局部特征'],
-    ['create_view_feature', 'createViewFeature', '从截图的 artifact.uri 登记视图或按钮特征'],
-    ['test_view_feature', 'testViewFeature', '用独立截图复测已保存的特征'],
-    ['set_view_feature_role', 'setViewFeatureRole', '设置已登记特征的验证角色'],
-    ['recognize_view', 'recognizeView', '从当前投屏画面识别已登记的视图'],
-    ['locate_view_target', 'locateViewTarget', '在已确认的视图里找视觉按钮，返回归一化位置和状态'],
-  ];
-  for (const [tool, method, description] of visualTools) {
+  for (const [tool, method, description] of viewTools) {
     add(tool, description, viewSchemas[method].shape, async (args, signal) => {
       const { preview, ...result } = await actions.view(method, args, { signal, readFrame: uri => artifacts.readFrame(uri) });
       if (!preview) return reply('视图操作完成。', result);
