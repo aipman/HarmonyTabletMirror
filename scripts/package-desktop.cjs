@@ -149,7 +149,6 @@ function stageTouchAgents(scratch) {
 function zipWindowsPackage(output, scratch) {
   const archive = path.join(dist, `HarmonyTabletMirror-${version}-windows-x64.zip`);
   const temporary = path.join(scratch, path.basename(archive));
-  fs.copyFileSync(path.join(root, '使用说明.txt'), path.join(output, '使用说明.txt'));
   if (windowsHost) {
     execFileSync(windowsSystemTool('tar.exe'), ['-a', '-cf', temporary, '-C', path.dirname(output), path.basename(output)]);
   } else {
@@ -224,6 +223,7 @@ async function main() {
     const resources = [assets, hdc, stageTouchAgents(scratch), stageDevEcoCli(scratch),
       stageSigningRuntime(scratch, hdc)].filter(Boolean);
     const [output] = await packageDesktop(resources);
+    fs.copyFileSync(path.join(root, '使用说明.md'), path.join(output, '使用说明.md'));
     process.stdout.write(output + '\n');
     if (windows) zipWindowsPackage(output, scratch);
   } finally {
