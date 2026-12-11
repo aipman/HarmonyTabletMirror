@@ -198,7 +198,7 @@ handle('install-signed', async id => {
 function startTouch(current) {
   const { id, attempt } = current;
   current.touchRecovery = new TouchRecovery({
-    create: onDisconnect => new LiveTouchSession({ hdcPath: hdc, deviceId: id, studio, onDisconnect }),
+    create: onDisconnect => new LiveTouchSession({ hdcPath: hdc, deviceId: id, studio, resourcesPath, onDisconnect }),
     onState: state => {
       if (active === current && !current.closing) event('touch-state', { attempt, ...state });
     },

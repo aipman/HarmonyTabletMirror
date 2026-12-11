@@ -37,3 +37,24 @@ test('uses the HDC and USB DLL shipped with the Windows app when the SDK is abse
   files.delete(dll);
   assert.equal(devEcoPaths(options).hdc, 'hdc.exe');
 });
+
+test('prefers the macOS HDC and libusb shipped with the app over DevEco Studio', () => {
+  const resourcesPath = '/Applications/投屏.app/Contents/Resources';
+  const packaged = resourcesPath + '/hdc/hdc';
+  const sdk = '/Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc';
+  const dylib = resourcesPath + '/hdc/libusb_shared.dylib';
+  const files = new Set([packaged, dylib, sdk]);
+  const options = { platform: 'darwin', env: {}, resourcesPath, exists: file => files.has(file) };
+  assert.equal(devEcoPaths(options).hdc, packaged);
+  assert.equal(devEcoPaths(options).devEcoHdc, packaged);
+  files.delete(dylib);
+  assert.equal(devEcoPaths(options).hdc, sdk);
+});
+
+test('selects a bundled signing runtime when present without requiring DEVECO_HOME', () => {
+  const resourcesPath = 'D:\\投屏\\resources';
+  const portable = resourcesPath + '\\deveco-runtime';
+  const marker = portable + '\\product-info.json';
+  const options = { platform: 'win32', resourcesPath, env: {}, exists: file => file === marker };
+  assert.equal(devEcoPaths(options).studio, portable);
+});

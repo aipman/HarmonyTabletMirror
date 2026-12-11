@@ -1,6 +1,6 @@
 {
   "string": [
     { "name": "app_name", "value": "鸿蒙USB投屏" },
-    { "name": "pc_client_version", "value": "对应 PC 端版本 0.1.14" }
+    { "name": "pc_client_version", "value": "对应 PC 端版本 0.1.15" }
   ]
 }

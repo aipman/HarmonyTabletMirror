@@ -160,6 +160,16 @@ test('finds the bundled Windows CLI and can run it before DevEco Studio is insta
   assert.equal(await accountStatus({ studio: path.join(base, 'missing studio'), platform: 'win32', resourcesPath }), true);
 });
 
+test('runs the macOS bundled DevEco CLI through the app runtime without a script interpreter on PATH', async t => {
+  const { base } = await fixture(t);
+  const { accountStatus } = require('../desktop/sign-install.cjs');
+  const resourcesPath = path.join(base, 'Portable Mirror.app', 'Contents', 'Resources');
+  const entry = path.join(resourcesPath, 'deveco-cli/node_modules/@deveco/deveco-cli/dist/cli.js');
+  await fs.mkdir(path.dirname(entry), { recursive: true });
+  await fs.writeFile(entry, 'console.log(process.argv.slice(2).join(" ") === "auth status" ? "Current user: test" : "");');
+  assert.equal(await accountStatus({ studio: path.join(base, 'missing studio'), platform: 'darwin', resourcesPath }), true);
+});
+
 test('reuses a matching local IDE profile without rotating the team certificate', async t => {
   const f = await fixture(t);
   const localProject = f.options.template;

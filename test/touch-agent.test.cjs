@@ -3,6 +3,8 @@
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
 const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
 const { test } = require('node:test');
 const { ensureTouchAgent } = require('../desktop/touch-agent.cjs');
 
@@ -131,4 +133,17 @@ test('selects DevEco Studio variants for supported ARM64 versions and x86', asyn
     await ensureTouchAgent({ hdcPath, deviceId: id, run, studio }, deps);
     assert.equal(installedSpec(), name, `${arch} UiTest ${version}`);
   }
+});
+
+test('loads the packaged device agent before consulting DevEco Studio and rejects corrupted assets', async t => {
+  const { loadOfficialAgent } = require('../desktop/touch-agent.cjs');
+  const resourcesPath = await fs.mkdtemp(path.join(os.tmpdir(), 'bundled-uitest-'));
+  t.after(() => fs.rm(resourcesPath, { recursive: true, force: true }));
+  const spec = { name: 'uitest_agent_test.so', digest: checksum };
+  const target = path.join(resourcesPath, 'uitest', spec.name);
+  await fs.mkdir(path.dirname(target));
+  await fs.writeFile(target, payload);
+  assert.deepEqual(await loadOfficialAgent(undefined, spec, resourcesPath), payload);
+  await fs.writeFile(target, 'corrupted');
+  await assert.rejects(loadOfficialAgent(undefined, spec, resourcesPath), { code: 'TOUCH_AGENT_UNAVAILABLE' });
 });

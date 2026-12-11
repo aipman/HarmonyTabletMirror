@@ -1,10 +1,12 @@
 'use strict';
 
 const { execFileSync } = require('node:child_process');
+const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { windowsHdcFiles, windowsSystemTool } = require('../desktop/host-tools.cjs');
+const { macHdcFiles, windowsHdcFiles, windowsSystemTool } = require('../desktop/host-tools.cjs');
+const { touchAgentAssets } = require('../desktop/touch-agent.cjs');
 
 const root = path.resolve(__dirname, '..');
 const dist = path.resolve(root, process.env.HMT_RELEASE_DIR || 'dist');
@@ -12,6 +14,10 @@ const assets = path.join(dist, 'signing-assets');
 const studio = process.env.DEVECO_HOME || '/Applications/DevEco-Studio.app/Contents';
 const windows = process.argv.includes('--win-x64');
 const windowsHost = process.platform === 'win32';
+const platform = windows ? 'win32' : 'darwin';
+const arch = windows ? 'x64' : process.env.HMT_MAC_ARCH || process.arch;
+const hostTools = path.join(root, 'dist', 'host-tools');
+const platformTools = path.join(hostTools, `${platform}-${arch}`);
 const prebuiltAssets = process.argv.includes('--prebuilt-assets') || (windows && windowsHost);
 const { version } = require('../package.json');
 
@@ -24,9 +30,7 @@ function validateAssets() {
   if (!/['"]?signingConfigs['"]?\s*:\s*\[\s*\]/.test(fs.readFileSync(profile, 'utf8'))) {
     throw new Error('签名素材包含本地签名配置，请使用无凭据的发布模板。');
   }
-  const readEntry = name => windowsHost
-    ? execFileSync(windowsSystemTool('tar.exe'), ['-xOf', hap, name])
-    : execFileSync('/usr/bin/unzip', ['-p', hap, name]);
+  const readEntry = name => readArchiveEntry(hap, name);
   const expected = JSON.parse(fs.readFileSync(path.join(root, 'device/AppScope/app.json5'), 'utf8')).app;
   const actual = JSON.parse(readEntry('module.json')).app;
   if (actual.bundleName !== expected.bundleName || actual.versionName !== expected.versionName ||
@@ -73,19 +77,72 @@ function prepareAssets() {
   }
 }
 
-function stageWindowsHdc(scratch) {
-  const source = process.env.HDC_WINDOWS_DIR || path.join(dist, 'hdc');
-  for (const file of windowsHdcFiles) {
-    if (!fs.statSync(path.join(source, file), { throwIfNoEntry: false })?.isFile()) {
-      throw new Error(`缺少 Windows HDC 文件 ${file}。请将 Windows SDK 中的 HDC 和 DLL 放入 dist/hdc，或设置 HDC_WINDOWS_DIR。`);
+function readArchiveEntry(archive, entry) {
+  const options = { maxBuffer: 8 * 1024 * 1024 };
+  return windowsHost
+    ? execFileSync(windowsSystemTool('tar.exe'), ['-xOf', archive, entry], options)
+    : execFileSync('/usr/bin/unzip', ['-p', archive, entry], options);
+}
+
+function assertTargetBinary(file) {
+  const data = fs.readFileSync(file);
+  const expectedCpu = arch === 'arm64' ? 0x0100000c : 0x01000007;
+  let matches = false;
+  if (windows && data.length >= 64 && data.toString('ascii', 0, 2) === 'MZ') {
+    const header = data.readUInt32LE(60);
+    matches = header + 6 <= data.length && data.readUInt32LE(header) === 0x4550 &&
+      data.readUInt16LE(header + 4) === 0x8664;
+  } else if (!windows && data.length >= 8) {
+    const magic = data.readUInt32BE(0);
+    if (magic === 0xcffaedfe) matches = data.readUInt32LE(4) === expectedCpu;
+    if (magic === 0xfeedfacf) matches = data.readUInt32BE(4) === expectedCpu;
+    if (magic === 0xcafebabe || magic === 0xcafebabf) {
+      const entrySize = magic === 0xcafebabf ? 32 : 20;
+      const count = data.readUInt32BE(4);
+      for (let index = 0; index < count && 8 + entrySize * (index + 1) <= data.length; index++) {
+        if (data.readUInt32BE(8 + index * entrySize) === expectedCpu) matches = true;
+      }
     }
   }
+  if (!matches) throw new Error(`${path.basename(file)} 与发布目标 ${platform}-${arch} 的平台或架构不匹配。`);
+}
+
+function stageHdc(scratch) {
+  const files = windows ? windowsHdcFiles : macHdcFiles;
+  const defaultDir = path.join(platformTools, 'hdc');
+  const candidates = windows ? [process.env.HDC_WINDOWS_DIR, defaultDir, path.join(root, 'dist', 'hdc')]
+    : [process.env.HDC_MAC_DIR, defaultDir];
+  const source = candidates.filter(Boolean).find(dir => files.every(file => fs.statSync(path.join(dir, file), { throwIfNoEntry: false })?.isFile()));
+  if (!source) {
+    throw new Error(`缺少 ${platform}-${arch} 的 HDC。请将 ${files.join(' 和 ')} 放入 ${path.relative(root, defaultDir)}。`);
+  }
+  for (const file of files) assertTargetBinary(path.join(source, file));
   const destination = path.join(scratch, 'hdc');
   fs.mkdirSync(destination);
-  for (const file of [...windowsHdcFiles, 'NOTICE.txt']) {
+  for (const file of [...files, 'NOTICE.txt']) {
     const input = path.join(source, file);
     if (fs.existsSync(input)) fs.copyFileSync(input, path.join(destination, file));
   }
+  if (!windows) fs.chmodSync(path.join(destination, files[0]), 0o755);
+  return destination;
+}
+
+function stageTouchAgents(scratch) {
+  const archive = process.env.HMT_UITEST_SDK || path.join(hostTools, 'hosScrcpy-1.0.18-beta.jar');
+  if (!fs.existsSync(archive)) throw new Error(`缺少官方 HOScrcpy SDK：${archive}`);
+  const destination = path.join(scratch, 'uitest');
+  fs.mkdirSync(destination);
+  for (const { name, digest } of Object.values(touchAgentAssets)) {
+    const payload = readArchiveEntry(archive, name);
+    if (createHash('sha256').update(payload).digest('hex') !== digest) {
+      throw new Error(`UiTest 组件 ${name} 的 SHA-256 与支持版本不匹配。`);
+    }
+    fs.writeFileSync(path.join(destination, name), payload);
+  }
+  const license = readArchiveEntry(archive, 'META-INF/LICENSE.txt');
+  fs.writeFileSync(path.join(destination, 'NOTICE.txt'), Buffer.concat([
+    Buffer.from('HOScrcpy SDK: https://gitcode.com/OpenHarmonyToolkitsPlaza/HOScrcpy\n\n'), license,
+  ]));
   return destination;
 }
 
@@ -102,21 +159,50 @@ function zipWindowsPackage(output, scratch) {
   process.stdout.write(archive + '\n');
 }
 
-function stageWindowsCli(scratch) {
+function stageDevEcoCli(scratch) {
   const destination = path.join(scratch, 'deveco-cli');
   const npmCli = process.env.npm_execpath;
-  if (!npmCli) throw new Error('请通过 npm run package:win 构建 Windows 便携包。');
+  if (!npmCli) throw new Error('请通过 npm run package:win 或 npm run package:mac 构建。');
   execFileSync(process.execPath, [npmCli, 'install', '--prefix', destination, '--omit=dev',
     '--ignore-scripts', '--no-bin-links', '--no-audit', '--no-fund', '--no-save',
+    `--os=${platform}`, `--cpu=${arch}`,
     '@deveco/deveco-cli@1.3.1-stable'], { stdio: 'inherit' });
+  return destination;
+}
+
+function stageSigningRuntime(scratch, hdc) {
+  const source = path.join(platformTools, 'deveco-runtime');
+  if (!fs.existsSync(source)) return undefined;
+  const contents = windows ? source : path.join(source, 'Contents');
+  const node = path.join(contents, windows ? 'tools/node/node.exe' : 'tools/node/bin/node');
+  const java = path.join(contents, windows ? 'jbr/bin/java.exe' : 'jbr/Contents/Home/bin/java');
+  for (const file of [node, java]) assertTargetBinary(file);
+  for (const file of [windows ? 'product-info.json' : 'Info.plist',
+    'sdk/default/openharmony/toolchains/lib/hap-sign-tool.jar', 'tools/hvigor/hvigor-ohos-plugin/src/utils/decipher-util.js',
+    'tools/hvigor/bin/hvigorw.js', 'tools/ohpm/bin/pm-cli.js']) {
+    if (!fs.existsSync(path.join(contents, file))) throw new Error(`包内签名运行时缺少 ${file}`);
+  }
+  const destination = path.join(scratch, 'deveco-runtime');
+  const target = windows ? destination : path.join(destination, 'Contents');
+  const toolchains = 'sdk/default/openharmony/toolchains';
+  const components = [windows ? 'product-info.json' : 'Info.plist', 'tools/node', 'tools/ohpm', 'tools/hvigor',
+    'jbr', `${toolchains}/lib/hap-sign-tool.jar`];
+  for (const entry of components) {
+    fs.cpSync(path.join(contents, entry), path.join(target, entry), {
+      recursive: true,
+      verbatimSymlinks: true,
+      filter: item => !/\.(?:p12|p7b|cer|csr)$/i.test(item),
+    });
+  }
+  const sdkTools = path.join(target, toolchains);
+  fs.cpSync(hdc, sdkTools, { recursive: true });
   return destination;
 }
 
 async function packageDesktop(extraResource) {
   const { packager } = await import('@electron/packager');
   return packager({
-    dir: root, out: dist, platform: windows ? 'win32' : 'darwin',
-    arch: windows ? 'x64' : process.env.HMT_MAC_ARCH || process.arch,
+    dir: root, out: dist, platform, arch,
     electronZipDir: process.env.ELECTRON_ZIP_DIR,
     executableName: 'HarmonyTabletMirror',
     ...(windows ? { name: 'HarmonyTabletMirror', win32metadata: { ProductName: '鸿蒙高性能投屏' } }
@@ -128,20 +214,18 @@ async function packageDesktop(extraResource) {
 
 async function main() {
   if (process.argv.includes('--assets-only')) return prepareAssets();
+  if (!['x64', 'arm64'].includes(arch)) throw new Error(`不支持的桌面架构 ${arch}`);
   if (!prebuiltAssets) prepareAssets();
   validateAssets();
-  if (!windows) {
-    for (const output of await packageDesktop(assets)) process.stdout.write(output + '\n');
-    return;
-  }
-
   fs.mkdirSync(dist, { recursive: true });
-  const scratch = fs.mkdtempSync(path.join(dist, 'windows-package-'));
+  const scratch = fs.mkdtempSync(path.join(dist, `${platform}-${arch}-package-`));
   try {
-    const hdc = stageWindowsHdc(scratch);
-    const [output] = await packageDesktop([assets, hdc, stageWindowsCli(scratch)]);
+    const hdc = stageHdc(scratch);
+    const resources = [assets, hdc, stageTouchAgents(scratch), stageDevEcoCli(scratch),
+      stageSigningRuntime(scratch, hdc)].filter(Boolean);
+    const [output] = await packageDesktop(resources);
     process.stdout.write(output + '\n');
-    zipWindowsPackage(output, scratch);
+    if (windows) zipWindowsPackage(output, scratch);
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true });
   }

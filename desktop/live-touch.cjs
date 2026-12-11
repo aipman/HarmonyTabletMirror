@@ -182,6 +182,7 @@ class LiveTouchSession {
   #hdcPath;
   #deviceId;
   #studio;
+  #resourcesPath;
   #ensureAgent;
   #run;
   #delay;
@@ -200,7 +201,7 @@ class LiveTouchSession {
   #gesture;
   #lastTouch;
 
-  constructor({ hdcPath, deviceId, studio, onDisconnect = () => {} }, {
+  constructor({ hdcPath, deviceId, studio, resourcesPath, onDisconnect = () => {} }, {
     run = runHdc, reservePort = reserveLocalPort, delay: pause = delay, hasLocalClient = hasLoopbackClient,
     ensureAgent = options => require('./touch-agent.cjs').ensureTouchAgent(options),
   } = {}) {
@@ -208,6 +209,7 @@ class LiveTouchSession {
     this.#hdcPath = hdcPath;
     this.#deviceId = deviceId;
     this.#studio = studio;
+    this.#resourcesPath = resourcesPath;
     this.#ensureAgent = ensureAgent;
     this.#run = run;
     this.#reservePort = reservePort;
@@ -406,7 +408,9 @@ class LiveTouchSession {
   }
 
   async #connect() {
-    await this.#ensureAgent({ hdcPath: this.#hdcPath, deviceId: this.#deviceId, studio: this.#studio, run: this.#run });
+    await this.#ensureAgent({
+      hdcPath: this.#hdcPath, deviceId: this.#deviceId, studio: this.#studio, resourcesPath: this.#resourcesPath, run: this.#run,
+    });
     this.#checkOpen();
     await this.#startDaemon();
     this.#endpoint = await this.#findIdleListener();

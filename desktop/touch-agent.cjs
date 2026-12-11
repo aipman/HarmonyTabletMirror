@@ -9,7 +9,7 @@ const agent = '/data/local/tmp/agent.so';
 const missing = /no such file or directory/i;
 
 // The selected variants and hashes come from DevEco Studio's screen-mirroring hosScrcpy 1.0.20-beta archive.
-const assets = {
+const touchAgentAssets = {
   x86: {
     name: 'uitest_agent_x86_1.1.12.so',
     digest: 'b7aee90fa38ea2ee79b2b91a2add750e27a3e0bb7c3e0dcea0e837a99c9d7563',
@@ -51,15 +51,25 @@ function selectAgent(architecture, output) {
   if (!version || compareVersion(version, [4, 1, 4, 0]) < 0) {
     throw unavailable('设备的 UiTest 版本暂不支持自动配置连续触控');
   }
-  if (architecture === 'x86_64') return assets.x86;
+  if (architecture === 'x86_64') return touchAgentAssets.x86;
   if (architecture !== 'aarch64' && architecture !== 'arm64') throw unavailable(`暂不支持设备架构 ${architecture}`);
-  if (compareVersion(version, [5, 1, 1, 2]) <= 0) return assets.arm51;
-  if (compareVersion(version, [5, 1, 1, 3]) === 0) return assets.arm513;
-  if (compareVersion(version, [6, 0, 2, 1]) <= 0) return assets.arm60;
-  return assets.armCurrent;
+  if (compareVersion(version, [5, 1, 1, 2]) <= 0) return touchAgentAssets.arm51;
+  if (compareVersion(version, [5, 1, 1, 3]) === 0) return touchAgentAssets.arm513;
+  if (compareVersion(version, [6, 0, 2, 1]) <= 0) return touchAgentAssets.arm60;
+  return touchAgentAssets.armCurrent;
 }
 
-async function loadOfficialAgent(studio, spec) {
+async function loadOfficialAgent(studio, spec, resourcesPath) {
+  if (resourcesPath) {
+    const bundled = await fs.readFile(path.join(resourcesPath, 'uitest', spec.name)).catch(error => {
+      if (error.code === 'ENOENT') return undefined;
+      throw error;
+    });
+    if (bundled) {
+      if (digest(bundled) === spec.digest) return bundled;
+      throw unavailable(`包内 UiTest 连续触控组件 ${spec.name} 校验失败`);
+    }
+  }
   const directory = typeof studio === 'string' && path.isAbsolute(studio)
     ? path.join(studio, 'plugins/screen-mirroring/lib')
     : null;
@@ -95,7 +105,7 @@ async function checkIdle(shell) {
   if (await shell('pidof', 'uitest')) throw new Error('设备上的 UiTest 正在运行，暂时无法自动配置连续触控');
 }
 
-async function ensureTouchAgent({ hdcPath, deviceId, run, studio }, { loadAgent = loadOfficialAgent } = {}) {
+async function ensureTouchAgent({ hdcPath, deviceId, run, studio, resourcesPath }, { loadAgent = loadOfficialAgent } = {}) {
   if (!/^[a-zA-Z0-9][\w.-]{0,159}$/.test(deviceId)) throw new Error('USB 设备标识无效');
   const target = (...args) => run(hdcPath, ['-t', deviceId, ...args]);
   const shell = (...args) => target('shell', ...args);
@@ -103,7 +113,7 @@ async function ensureTouchAgent({ hdcPath, deviceId, run, studio }, { loadAgent 
   await checkIdle(shell);
   const architecture = await shell('uname', '-m');
   const version = await shell('uitest', '--version');
-  const payload = await loadAgent(studio, selectAgent(architecture, version));
+  const payload = await loadAgent(studio, selectAgent(architecture, version), resourcesPath);
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'hmt-uitest-'));
   const local = path.join(temporary, 'agent.so');
   const staged = `/data/local/tmp/hmt-uitest-${randomUUID()}.so`;
@@ -128,4 +138,4 @@ async function ensureTouchAgent({ hdcPath, deviceId, run, studio }, { loadAgent 
   }
 }
 
-module.exports = { ensureTouchAgent };
+module.exports = { ensureTouchAgent, loadOfficialAgent, touchAgentAssets };

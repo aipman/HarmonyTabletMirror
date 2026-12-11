@@ -11,21 +11,26 @@ const { installAndLaunchCapture } = require('./install.cjs');
 
 const exec = promisify(execFile);
 
-function windowsCliEntry(directory) {
+function npmCliEntry(directory) {
   return path.join(directory, 'node_modules', '@deveco', 'deveco-cli', 'dist', 'cli.js');
+}
+
+function bundledCliEntry(resourcesPath) {
+  return resourcesPath && npmCliEntry(path.join(resourcesPath, 'deveco-cli'));
 }
 
 function cliPath(platform, resourcesPath) {
   const custom = process.env.DEVECO_CLI_PATH;
   if (custom) return custom;
+  const bundled = bundledCliEntry(resourcesPath);
+  if (bundled && existsSync(bundled)) return bundled;
   if (platform === 'win32') {
     const prefixes = [
-      resourcesPath && path.join(resourcesPath, 'deveco-cli'),
       process.env.npm_config_prefix,
       process.env.APPDATA && path.join(process.env.APPDATA, 'npm'),
       ...(process.env.PATH || '').split(path.delimiter),
     ];
-    return prefixes.filter(Boolean).map(windowsCliEntry).find(existsSync) || 'devecocli.exe';
+    return prefixes.filter(Boolean).map(npmCliEntry).find(existsSync) || 'devecocli.exe';
   }
   const installed = [
     path.join(os.homedir(), '.local/share/harmony-tablet-mirror/deveco-cli/node_modules/.bin/devecocli'),
@@ -36,7 +41,7 @@ function cliPath(platform, resourcesPath) {
   return installed.find(file => existsSync(file)) || 'devecocli';
 }
 
-function cliInvocation(file, args, studio, platform) {
+function cliInvocation(file, args, studio, platform, resourcesPath) {
   const toolPaths = platform === 'win32'
     ? [path.join(studio, 'tools', 'node')]
     : [path.join(studio, 'tools/node/bin'), '/opt/homebrew/bin', '/usr/local/bin'];
@@ -47,16 +52,14 @@ function cliInvocation(file, args, studio, platform) {
     DEVECO_CLI_DISABLE_UPDATE: 'all',
     PATH: [...toolPaths, process.env.PATH].filter(Boolean).join(path.delimiter),
   };
-  if (platform === 'win32') {
-    if (path.basename(file).toLowerCase() === 'devecocli.cmd') {
-      file = windowsCliEntry(path.dirname(file));
-    }
-    if (/\.js$/i.test(file)) {
-      const studioNode = path.join(toolPaths[0], 'node.exe');
-      if (existsSync(studioNode)) return [studioNode, [file, ...args], env];
-      if (process.versions.electron) env.ELECTRON_RUN_AS_NODE = '1';
-      return [process.execPath, [file, ...args], env];
-    }
+  if (platform === 'win32' && path.basename(file).toLowerCase() === 'devecocli.cmd') {
+    file = npmCliEntry(path.dirname(file));
+  }
+  if (/\.js$/i.test(file)) {
+    const studioNode = path.join(toolPaths[0], platform === 'win32' ? 'node.exe' : 'node');
+    if (file !== bundledCliEntry(resourcesPath) && existsSync(studioNode)) return [studioNode, [file, ...args], env];
+    if (process.versions.electron) env.ELECTRON_RUN_AS_NODE = '1';
+    return [process.execPath, [file, ...args], env];
   }
   return [file, args, env];
 }
@@ -96,14 +99,14 @@ function browserLogin(file, args, options) {
 
 function cliError(error) {
   if (error.code === 'ENOENT') {
-    return new Error('找不到华为 DevEco CLI（需 1.3.0 或更新版本）。请安装官方 CLI，或设置 DEVECO_CLI_PATH。');
+    return new Error('找不到华为 DevEco CLI。请使用包含 DevEco CLI 的完整客户端，或安装官方 CLI 1.3.0 及以上版本。');
   }
   return error;
 }
 
 async function accountStatus({ studio, platform = process.platform, resourcesPath, cli = cliPath(platform, resourcesPath) }, { run = runTool } = {}) {
   try {
-    const [file, args, env] = cliInvocation(cli, ['auth', 'status'], studio, platform);
+    const [file, args, env] = cliInvocation(cli, ['auth', 'status'], studio, platform, resourcesPath);
     const result = await run(file, args, { env });
     return /(?:Current user|当前用户)\s*[:：]/i.test(result);
   } catch (error) {
@@ -117,7 +120,7 @@ async function loginHuawei(options, { run = runTool, login = browserLogin } = {}
   const cli = options.cli || cliPath(platform, options.resourcesPath);
   if (await accountStatus({ ...options, cli }, { run })) return;
   try {
-    const [file, args, env] = cliInvocation(cli, ['auth', 'login'], studio, platform);
+    const [file, args, env] = cliInvocation(cli, ['auth', 'login'], studio, platform, options.resourcesPath);
     await login(file, args, { env, cwd: options.cwd, signal: options.signal });
     if (!await accountStatus({ ...options, cli }, { run })) {
       throw new Error('登录未完成');
@@ -184,14 +187,14 @@ async function signAndInstall({
     if (await identifyTarget(hdc, id, run, true) !== udid) throw new Error('选中的设备已变化。');
     await checkSigningTools();
     onProgress('请在浏览器完成华为账号授权…');
-    await loginHuawei({ cli, studio, platform, signal }, { run, login });
+    await loginHuawei({ cli, studio, platform, resourcesPath, signal }, { run, login });
     if (!await authorizeGeneration()) return false;
     if (await identifyTarget(hdc, id, run, true) !== udid) throw new Error('选中的设备已变化。');
 
     onProgress('正在为选中的设备生成调试签名材料…');
     if (!existsSync(project)) await fs.cp(template, project, { recursive: true, errorOnExist: true, force: false });
     try {
-      const [file, args, env] = cliInvocation(cli, ['signature', 'generate', '--product', 'default'], studio, platform);
+      const [file, args, env] = cliInvocation(cli, ['signature', 'generate', '--product', 'default'], studio, platform, resourcesPath);
       await run(file, args, {
         cwd: project, env, timeout: 180_000,
       });

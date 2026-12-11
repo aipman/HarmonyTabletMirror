@@ -1,24 +1,30 @@
 鸿蒙高性能投屏
 
-Mac 端
-  需要 Node.js 22.12 或更新版本、DevEco Studio 提供的 HDC 和签名工具，
-  以及华为官方 DevEco CLI 1.3.0 或更新版本。可使用 npm 安装：
-    npm install -g @deveco/deveco-cli@stable
-  安装说明见华为 DevEco CLI 官方快速入门。可用 DEVECO_CLI_PATH、HDC_PATH
-  或 DEVECO_HOME 指定非默认安装位置。
-  源码开发时执行 npm ci、npm run prepare:signing、npm start。
-  npm run package:mac 在 dist 生成带未签名 HAP 的可独立启动的 Mac 应用。
+macOS
+  下载与电脑架构对应的 Apple Silicon 或 Intel 版，解压后打开「鸿蒙高性能投屏.app」。
 
-Windows x64 试用版
-  解压完整 ZIP 后，打开 HarmonyTabletMirror.exe。客户端内置 Windows 版 HDC，
-  可以直接查找已授权的 USB 设备。需要指定其他 HDC 时可设置 HDC_PATH。
-  Windows 包内置官方 DevEco CLI，可以从客户端发起华为账号授权。生成调试签名
-  需要 Windows 版 DevEco Studio 的签名工具，自定义安装目录可通过 DEVECO_HOME 指定。
-  已有签名适用于当前设备的 HAP 时，点击「安装hap包」即可安装。
-  构建 Windows 包前，把 Windows SDK 的 hdc.exe 和同目录的 libusb_shared.dll 放入
-  dist/hdc，或用 HDC_WINDOWS_DIR 指定这两个文件所在的目录。然后运行 npm run package:win。
-  在 Mac 上交叉构建时由 DevEco Studio 生成签名素材。在 Windows 上构建时，先将
-  Mac 上 npm run prepare:signing 生成的 dist/signing-assets 整个目录复制到本机 dist。
+Windows x64
+  解压完整 ZIP 后，打开 HarmonyTabletMirror.exe。
+
+客户端内置各平台的 HDC、USB 依赖和 DevEco CLI，也会自动为受支持的鸿蒙设备准备 UiTest 连续触控组件。
+  投屏、控制与华为账号授权使用包内工具，无需安装 Node.js 或设置环境变量。
+  首次安装采集应用时，「签名并安装」使用包内签名运行时或本机默认位置的 DevEco Studio。
+  已有适用于该设备的签名 HAP 时，可以直接点击「安装hap包」。
+
+构建发布包
+  构建机需要 Node.js 22.12 或更新版本，并执行 npm ci。
+  把各平台 OpenHarmony SDK 的 HDC、libusb_shared 和 NOTICE.txt 放到对应目录：
+    dist/host-tools/win32-x64/hdc（hdc.exe 和 libusb_shared.dll）
+    dist/host-tools/darwin-arm64/hdc（hdc 和 libusb_shared.dylib）
+    dist/host-tools/darwin-x64/hdc（hdc 和 libusb_shared.dylib）
+  从 OpenHarmonyToolkitsPlaza/HOScrcpy 的 v1.0.16-beta 发行版下载 hosScrcpy-1.0.18-beta.jar，
+  放入 dist/host-tools。打包会核对五个 UiTest 组件的 SHA-256。
+  如需内置签名运行时，构建时在对应平台目录下提供官方 DevEco 工具的 deveco-runtime 目录。
+  Windows 使用 Studio 根目录布局，macOS 使用 Contents 布局。打包仅选取签名需要的组件，不携带本机证书。
+  Mac 可用 npm run prepare:signing 生成 dist/signing-assets，然后运行 npm run package:mac。
+  在 Windows 构建时，先复制当次发布的 dist/signing-assets，再运行 npm run package:win。
+  使用当前版本的预生成签名素材在其他主机打包 macOS 时，运行 npm run package:mac -- --prebuilt-assets，
+  并在构建时用 HMT_MAC_ARCH 指定 arm64 或 x64。
   如需使用已下载并校验的 Electron ZIP，可用 ELECTRON_ZIP_DIR 指定其所在目录。
 
 鸿蒙设备端
@@ -40,7 +46,7 @@ Windows x64 试用版
      点击画面后，电脑的物理键位会映射到设备，文字由设备输入法处理。
      按 Ctrl + Esc 或点击画面外可退出键盘控制。
      实时拖动使用设备上的 Hypium UiTest agent。设备缺少组件时，客户端会
-     从本机 DevEco Studio 安装中选用兼容组件；已有组件会保留。
+     从包内按设备架构与 UiTest 版本选择兼容组件；已有组件会保留。
      如果本机没有匹配版本，可先用 DevEco Testing 对该设备投屏一次。
      设备旋转时会结束会话，按新的屏幕方向重新开启投屏即可。
 
