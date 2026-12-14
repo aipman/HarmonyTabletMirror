@@ -7,27 +7,49 @@ const path = require('node:path');
 const historyLimit = 300;
 const resultFields = [
   'status', 'code', 'reason', 'viewName', 'viewType', 'name', 'targetId', 'role', 'state',
-  'viewId', 'featureId', 'featureKind', 'groupId', 'width', 'height', 'retryAfterMs', 'elapsedMs', 'score', 'threshold', 'ok',
+  'viewId', 'featureId', 'featureKind', 'groupId', 'width', 'height', 'retryAfterMs', 'elapsedMs', 'score', 'threshold', 'ok', 'count',
 ];
 
-function safeText(value) {
-  return typeof value === 'string' ? value.replace(/\bBearer\s+[A-Za-z0-9._~-]+/gi, 'Bearer [redacted]').slice(0, 140) : '';
+// Only expose fields used by the mirror tools. Never walk raw MCP content,
+// headers, uploads, OCR text, input buffers or arbitrary vendor metadata.
+const detailFields = new Set([...resultFields, ...`
+  appId previousViewId diagnostics mode scope coverage complete assessedViews totalViews searchMode view views matches matchFeature similarity needsReview
+  linkId linkIds fromState expectTargetId expectState expectedViewId expect type steps failedIndex checkedFrames
+  beforeFrameId stableFrames evidenceUnavailable destination maxSteps dryRun sampleId expectedMissing verdict
+  counts correct wrong missed ambiguous index released releasedBytes missing
+  matchedFeatureCount featureCount featureGroupId variantOf variants evidence support bounds searchedRegion searchStage observed point x y
+  description groups apps targets states links fromViewId toViewId action sameRowAs draft
+  feature features kind region searchRegion params samples expected results hit positive negative falseHit
+  uncertain algorithms algorithmId algorithmVersion version defaults parameters prepareMs matchMs aspect
+  scaleFactors color colorTolerance colorWeight edgeThreshold language textMode textMatch
+  frameId frameRef sampleFrameRefs capturedAt viewport previewRef previewUnavailable
+  devices deviceId activeDeviceId screen id label quality grayscale durationSeconds durationMs points repeat
+  artifact mime bytes tools message key truncated enabled timeoutMs
+`.trim().split(/\s+/)]);
+
+function safeText(value, token, limit = 140) {
+  if (typeof value !== 'string') return '';
+  if (value.length > 1024 || (token && value.includes(token)) ||
+      /authorization|\bbearer\s|\bbasic\s|password|passphrase|secret|token|api[_ -]?key|private[_ -]?key|密码|密钥|令牌|data:|base64|[\w+/]{44,}|[\w+/]{8,}={1,2}$/i.test(value)) {
+    return '[redacted]';
+  }
+  return value.slice(0, limit);
 }
 
-function summarizeActivity(value) {
+function summarizeActivity(value, token) {
   const data = value?.structuredContent ?? value;
   const result = {};
   if (Array.isArray(data)) return { count: data.length };
   if (!data || typeof data !== 'object') return result;
   for (const key of resultFields) {
     const field = data[key];
-    if (typeof field === 'string') result[key] = safeText(field);
+    if (typeof field === 'string') result[key] = safeText(field, token);
     else if (typeof field === 'boolean' || Number.isFinite(field)) result[key] = field;
   }
   if (data.matchFeature) {
     const { featureId, kind, score, threshold } = data.matchFeature;
-    if (typeof featureId === 'string') result.featureId = safeText(featureId);
-    if (typeof kind === 'string') result.featureKind = safeText(kind);
+    if (typeof featureId === 'string') result.featureId = safeText(featureId, token);
+    if (typeof kind === 'string') result.featureKind = safeText(kind, token);
     if (Number.isFinite(score)) result.score = score;
     if (Number.isFinite(threshold)) result.threshold = threshold;
   }
@@ -36,6 +58,64 @@ function summarizeActivity(value) {
     else if (Number.isFinite(data[key])) result[key] = data[key];
   }
   return result;
+}
+
+function boundedDetails(value, token) {
+  let remaining = 8192;
+  let truncated = false;
+  function copy(item, depth) {
+    if (depth > 8 || remaining <= 0) {
+      truncated = true;
+      return;
+    }
+    if (typeof item === 'string' || typeof item === 'boolean' || item === null || Number.isFinite(item)) {
+      const scalar = typeof item === 'string' ? safeText(item, token, 500) : item;
+      remaining -= Buffer.byteLength(JSON.stringify(scalar));
+      if (remaining < 0) {
+        truncated = true;
+        return;
+      }
+      return scalar;
+    }
+    if (typeof item !== 'object' || ArrayBuffer.isView(item) || item instanceof ArrayBuffer) return;
+    const array = Array.isArray(item);
+    const output = array ? [] : {};
+    remaining -= 2;
+    const keys = array ? item.keys() : Object.keys(item);
+    for (const key of keys) {
+      if (remaining <= 0 || (array && key >= 64)) {
+        truncated = true;
+        break;
+      }
+      if (!array && !detailFields.has(key)) continue;
+      if (key === 'bytes' && !Number.isFinite(item[key])) continue;
+      if (key === 'key' && !['back', 'home', 'recent', 'volumeUp', 'volumeDown', 'power'].includes(item[key])) continue;
+      remaining -= array ? 1 : key.length + 4;
+      const field = copy(item[key], depth + 1);
+      if (field !== undefined) output[key] = field;
+    }
+    return output;
+  }
+  const details = value && typeof value === 'object' && !Array.isArray(value) ? copy(value, 0) : {};
+  if (truncated) details.truncated = true;
+  return details ?? {};
+}
+
+function mcpActivity({ command, status, args, result, response }, token) {
+  const sensitive = command === 'input_text' || command === 'keyboard';
+  const fields = { args: sensitive ? { redacted: true } : boundedDetails(args, token) };
+  if (status === 'running') return fields;
+  const ok = status === 'completed';
+  fields.result = sensitive ? { ok } : summarizeActivity(result ?? response, token);
+  const structured = response ?? result?.structuredContent;
+  // Error messages can echo arbitrary input or local paths. Only keep the
+  // machine-readable failure summary, even for an unstructured MCP error.
+  const testOutcome = ['execute_step', 'run_test', 'navigate_to_view'].includes(command) &&
+    ['not_executed', 'sent_unconfirmed', 'failed'].includes(structured?.status);
+  fields.response = !sensitive && (ok || testOutcome) && structured
+    ? boundedDetails(structured, token) : { ...fields.result, ok };
+  if (!ok && !fields.response.code && !fields.response.reason) fields.response.reason = 'tool_error';
+  return fields;
 }
 
 function createActivityLog({ file, onChange }) {
@@ -53,10 +133,13 @@ function createActivityLog({ file, onChange }) {
     if (!Array.isArray(rows)) return;
     for (const row of rows.slice(-historyLimit)) {
       if (!row?.id || !Number.isFinite(row.startedAt) || entries.has(row.id)) continue;
-      if (row.status === 'running') {
-        row.status = 'interrupted';
-      }
-      entries.set(row.id, row);
+      const summary = {
+        id: row.id, source: safeText(row.source), actor: safeText(row.actor), command: safeText(row.command),
+        startedAt: row.startedAt, status: row.status === 'running' ? 'interrupted' : safeText(row.status),
+      };
+      if (Number.isFinite(row.finishedAt)) summary.finishedAt = row.finishedAt;
+      if (row.result) summary.result = summarizeActivity(row.result);
+      entries.set(summary.id, summary);
     }
     trim();
   }).catch(error => {
@@ -70,7 +153,8 @@ function createActivityLog({ file, onChange }) {
       await fs.mkdir(path.dirname(file), { recursive: true });
       const temporary = file + '.' + randomUUID() + '.tmp';
       try {
-        await fs.writeFile(temporary, JSON.stringify(ordered()), { flag: 'wx', mode: 0o600 });
+        const summaries = ordered().map(({ args, response, ...row }) => row);
+        await fs.writeFile(temporary, JSON.stringify(summaries), { flag: 'wx', mode: 0o600 });
         await fs.rename(temporary, file);
       } finally {
         await fs.rm(temporary, { force: true }).catch(() => {});
@@ -79,15 +163,14 @@ function createActivityLog({ file, onChange }) {
     return writes;
   }
 
-  function record({ id, source, actor, command, status, at = Date.now(), result }) {
+  function record({ id, source, actor, command, status, at = Date.now(), result, args, response }) {
     if (closed) return;
     const previous = entries.get(id);
     const entry = { id, source, actor: safeText(actor), command: safeText(command),
       startedAt: previous?.startedAt ?? at, status };
-    if (status !== 'running') {
-      entry.finishedAt = at;
-      entry.result = summarizeActivity(result);
-    }
+    if (status !== 'running') entry.finishedAt = at;
+    if (source === 'mcp') Object.assign(entry, mcpActivity({ command, status, args: args ?? previous?.args, result, response }));
+    else if (status !== 'running') entry.result = summarizeActivity(result);
     entries.set(id, entry);
     if (entries.size > historyLimit) trim();
     try { onChange?.(entry); }
@@ -106,7 +189,8 @@ function createActivityLog({ file, onChange }) {
     record({ ...entry, status: 'running' });
     try {
       const result = await operation();
-      record({ ...entry, status: result?.isError ? 'failed' : 'completed', result });
+      const failed = result?.isError || ['not_executed', 'sent_unconfirmed', 'failed'].includes(result?.status);
+      record({ ...entry, status: failed ? 'failed' : 'completed', result });
       return result;
     } catch (error) {
       record({ ...entry, status: 'failed', result: error });
@@ -125,4 +209,4 @@ function createActivityLog({ file, onChange }) {
   };
 }
 
-module.exports = { createActivityLog, summarizeActivity };
+module.exports = { createActivityLog, summarizeActivity, mcpActivity, safeText };

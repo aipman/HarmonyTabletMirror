@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HarmonyTabletMirror · 视图识别开发指南</title>
+<style>
+:root{color-scheme:light;--paper:#f6f8f6;--white:#fff;--ink:#182722;--muted:#485e54;--line:#cfdad3;--accent:#08644e;--soft:#e5f1ec;--deep:#142c25;--code:#eef3f0}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.7 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+a{color:var(--accent);text-underline-offset:.16em}
+:focus-visible{outline:3px solid #218469;outline-offset:3px}
+h1,h2,h3,p{margin-top:0}
+h1,h2,h3{line-height:1.25;text-wrap:balance}
+h1{font-size:clamp(2.1rem,5.2vw,4.1rem);margin-bottom:1rem;letter-spacing:-.035em}
+h2{font-size:clamp(1.55rem,3.2vw,2.2rem);margin:0 0 1rem}
+h3{font-size:1.15rem;margin:1.3rem 0 .55rem}
+p,ul,ol{margin-bottom:1rem}
+ul,ol{padding-inline-start:1.4rem}
+li+li{margin-top:.4rem}
+code{font: .9em ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anywhere}
+:not(pre)>code{background:var(--code);border-radius:4px;padding:.1em .25em}
+pre{background:var(--deep);color:#eefaf1;padding:1rem 1.1rem;border-radius:10px;overflow:auto;line-height:1.55;margin:0 0 1rem;tab-size:2}
+pre code{overflow-wrap:normal}
+.hero{background:var(--deep);color:#f5fbf6;border-bottom:5px solid #3d9f7c}
+.hero-inner{max-width:1320px;margin:auto;padding:clamp(26px,5vw,68px) clamp(16px,4vw,48px)}
+.hero p{max-width:73ch;margin-bottom:0;color:#d9e9df}
+.hero code{background:#29473b;color:#f0f9f4}
+.hero .eyebrow{font-size:.85rem;letter-spacing:.08em;color:#b6dbc9;margin-bottom:.8rem}
+.layout{max-width:1320px;margin:auto;padding:clamp(16px,4vw,48px);display:grid;grid-template-columns:minmax(180px,218px) minmax(0,1fr);gap:clamp(20px,4vw,56px);align-items:start}
+.toc{position:sticky;top:1.2rem;max-height:calc(100vh - 2.4rem);overflow:auto}
+.toc p{font-size:.85rem;font-weight:700;margin-bottom:.5rem;color:var(--muted)}
+.toc ol{list-style:none;padding:0;margin:0}
+.toc li{margin:0}
+.toc a{display:block;padding:.33rem .55rem;border-radius:6px;color:var(--muted);text-decoration:none;font-size:.91rem}
+.toc a:hover,.toc a:focus-visible{background:var(--soft);color:var(--accent)}
+main{min-width:0}
+section{padding:0 0 1.6rem;margin:0 0 1.7rem;border-bottom:1px solid var(--line);scroll-margin-top:1.5rem}
+section:last-child{margin-bottom:0}
+[id]{scroll-margin-top:1.5rem}
+.callout,.card{background:var(--white);border:1px solid var(--line);border-radius:10px;padding:.9rem 1rem}
+.callout{background:var(--soft);border-inline-start:4px solid var(--accent);margin:0 0 1rem}
+.callout p:last-child,.card p:last-child{margin-bottom:0}
+.grid,.pipeline{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,202px),1fr));gap:.7rem;margin:0 0 1rem}
+.grid h3,.pipeline h3{margin:0 0 .4rem}
+.pipeline span{display:block;color:var(--muted);font-size:.92rem}
+.table-wrap{overflow:auto;background:var(--white);border:1px solid var(--line);border-radius:10px;margin:0 0 1rem}
+table{width:100%;border-collapse:collapse;font-size:.94rem}
+th,td{padding:.62rem .76rem;text-align:left;vertical-align:top;border-bottom:1px solid var(--line)}
+thead th{background:var(--soft)}
+tbody tr:last-child>*{border-bottom:0}
+th[scope=row]{font-weight:600}
+.api-table th:first-child{width:23%}
+.meta{color:var(--muted);font-size:.91rem}
+footer{padding-top:.7rem;color:var(--muted);font-size:.88rem}
+@media(max-width:760px){.layout{grid-template-columns:1fr;gap:1.2rem}.toc{position:static;max-height:none;border-bottom:1px solid var(--line);padding-bottom:.8rem}.toc ol{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr))}.toc a{padding:.3rem}.api-table th:first-child{width:auto}}
+@media print{.hero{background:white;color:#111;padding:0;border-bottom:1px solid #555}.hero-inner{padding:0 0 1rem}.hero p,.hero .eyebrow{color:#333}.layout{display:block;padding:0}.toc{position:static;max-height:none;margin-bottom:1rem}.toc ol{columns:2}pre{white-space:pre-wrap;background:#f4f4f4;color:#111}h2,h3{break-after:avoid}tr,.card{break-inside:avoid}}
+</style>
+</head>
+<body>
+<header class="hero">
+<div class="hero-inner">
+<p class="eyebrow">HARMONY TABLET MIRROR · IMPLEMENTATION GUIDE</p>
+<h1>高性能投屏与视图识别开发指南</h1>
+<p>基线为 <code>aipman/HarmonyTabletMirror</code> 的 <code>main</code> 提交 <code>6f8d28f</code>。本文包含目标、现有源码入口、拟议接口、实现顺序及验收方式，可独立交给开发 Agent。</p>
+</div>
+</header>
+<div class="layout">
+<nav class="toc" aria-label="开发指南目录">
+<p>开发指南目录</p>
+<ol>
+<li><a href="#brief">01 · 开发任务与边界</a></li>
+<li><a href="#existing">02 · 现有系统与源码入口</a></li>
+<li><a href="#design">03 · 目标架构与数据契约</a></li>
+<li><a href="#flow">04 · Agent 使用流程</a></li>
+<li><a href="#api">05 · 内部 API 与入口映射</a></li>
+<li><a href="#feature-lab">06 · 局部特征登记与调参</a></li>
+<li><a href="#local-recognition">07 · 本地算法与实时识别</a></li>
+<li><a href="#structure">08 · 实时组件树</a></li>
+<li><a href="#implementation">09 · 开发顺序</a></li>
+<li><a href="#verify">10 · 测试与验收</a></li>
+</ol>
+</nav>
+<main id="content">
+<section id="brief">
+<h2>01 · 开发任务与边界</h2>
+<div class="callout"><p><strong>首要目标</strong>是让客户端在本地快速判定当前帧属于哪个已登记视图。Agent 在首次登记时看图、选特征、调参数。日常命中后凭视图 ID 和少量结构化信息继续操作，节省模型读图的时间和输入 token。</p></div>
+<div class="grid">
+<div class="card"><h3>视图管理</h3><p>按应用创建视图、登记局部特征、关联跳转。文档、API 和界面统一用「视图」。</p></div>
+<div class="card"><h3>本地识别</h3><p>颜色、图像模板、轮廓和文字是四类本地证据。视觉路径可独立用于游戏、自绘 UI 等拿不到组件树的画面。</p></div>
+<div class="card"><h3>Agent 调参</h3><p>客户端负责快速提取、批量比较、诊断和保存参数。Agent 选择区域、算法、阈值以及识别率与速度的取舍。</p></div>
+</div>
+<p>以共享内部 API 为实现主线。桌面界面、MCP 和 CLI 都调用同一套视图服务。实时组件树提供额外的观察维度，可在登记视图时使用，也可在再次识别之后按需读取。</p>
+<p class="meta">这是一份可单独复制的 HTML。样式、目录、表格和示例都内嵌，离线即可阅读。源码路径相对于目标计算机上的仓库根目录。接手时在目标工作区定位 <code>aipman/HarmonyTabletMirror</code>，先核对当前提交，再参考本指南的基线和源码入口。</p>
+</section>
+
+<section id="existing">
+<h2>02 · 现有系统与源码入口</h2>
+<p class="meta">本章描述仓库基线。后续章节定义拟议的开发契约。算法候选和参数默认值由真实投屏样本验证后确定。</p>
+<div class="pipeline" aria-label="现有投屏链路">
+<div class="card"><h3>设备采集</h3><span>录屏授权 → 原生采集 → H.264 编码 → HMT1 成帧</span></div>
+<div class="card"><h3>桌面接收</h3><span>USB / HDC 端口转发 → Electron 主进程接收流</span></div>
+<div class="card"><h3>解码与取帧</h3><span>渲染进程 WebCodecs 解码 → Canvas 显示 → 按需截图</span></div>
+</div>
+<div class="table-wrap" tabindex="0" role="region" aria-label="现有源码入口">
+<table><thead><tr><th scope="col">现有能力</th><th scope="col">从这些文件开始</th><th scope="col">开发时关注</th></tr></thead><tbody>
+<tr><th scope="row">鸿蒙采集与传输</th><td><code>device/entry/src/main/cpp/capture.cpp</code>、<code>desktop/transport.cjs</code></td><td>识别使用已经解码的桌面帧，沿用现有采集和 HMT1 视频链路。</td></tr>
+<tr><th scope="row">渲染与捕帧 IPC</th><td><code>desktop/renderer.js</code>、<code>desktop/capture-renderer.js</code>、<code>desktop/capture.cjs</code>、<code>desktop/preload.cjs</code></td><td>目前截图支持原尺寸 PNG、压缩 JPEG、可选灰度。沿用现有请求取消和超时处理，增加识别所需的帧引用和元数据。</td></tr>
+<tr><th scope="row">会话与输入</th><td><code>desktop/main.cjs</code>、<code>desktop/control.cjs</code>、<code>desktop/live-touch.cjs</code></td><td>主进程拥有当前设备会话。HDC、UiTest 等负责触控、文本和键盘输入。UiTest 输入链路可供设备会话和能力探测参考，取树另行接入。</td></tr>
+<tr><th scope="row">MCP 与截图资源</th><td><code>desktop/mcp-tools.cjs</code>、<code>desktop/mcp-server.cjs</code></td><td><code>capture_frame</code> 已输出 <code>width</code>、<code>height</code>、<code>artifact.uri</code>。增加受控的内部帧引用解析，沿用现有 MCP 参数校验和资源鉴权方式。</td></tr>
+<tr><th scope="row">采集端部署</th><td><code>desktop/sign-install.cjs</code>、<code>scripts/package-desktop.cjs</code>、<code>package.json</code></td><td>Mac 开发模式缺签名资源时，具备 DevEco 构建环境后运行 <code>npm run prepare:signing</code>。离线算法和 MCP 单元测试可独立运行。</td></tr>
+</tbody></table>
+</div>
+<p>基线已有投屏、输入、截图、MCP 和签装。视图库、特征试验、本地视图识别、实时组件树及其新入口属于本次开发范围。</p>
+</section>
+
+<section id="design">
+<h2>03 · 目标架构与数据契约</h2>
+<div class="pipeline" aria-label="入口共享内部视图服务">
+<div class="card"><h3>调用入口</h3><span>桌面 UI 经 Electron IPC，MCP 经现有工具层，CLI 经本机进程间通信。</span></div>
+<div class="card"><h3>共享视图服务</h3><span>统一参数校验、活动设备会话、视图库、帧绑定、特征试验和识别结果。</span></div>
+<div class="card"><h3>本地能力</h3><span>匹配核心读取像素，取树适配器读取实时组件树，持久化层保存视图、特征与有向边。</span></div>
+</div>
+<p>先实现内部服务和能直接用静态像素调用的匹配核心，再接三种入口。MCP 和 UI 可共享已存在的会话管理，CLI 连接正在运行的桌面端。适配器复用内部 API 的语义、参数校验和错误。</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="关键数据对象">
+<table><thead><tr><th scope="col">对象</th><th scope="col">契约</th></tr></thead><tbody>
+<tr><th scope="row">视图</th><td>归属 <code>appId</code>，有稳定的 <code>viewId</code>、名称和关联的特征。应用与设备会话分别标识，避免混用不同应用或设备的画面和配置。</td></tr>
+<tr><th scope="row">跳转关系</th><td><code>fromViewId</code>、<code>toViewId</code>、可选触发操作。底层是有向图。例如「主页」和「通知中心」都能到「设备」；展示层可按主入口组织层级。历史操作仅用于候选排序。</td></tr>
+<tr><th scope="row">帧</th><td>登记和调参使用确定的 <code>frameRef</code>。MCP 用现有 <code>artifact.uri</code> 作为引用入口。内部需要取得不可变像素、尺寸、方向、采集时间及会话信息。实时识别为一次请求固定当前已解码帧，返回其 <code>frameId</code>。</td></tr>
+<tr><th scope="row">区域</th><td><code>{x, y, width, height}</code> 相对于实际截图宽高，左上角为原点，宽高为正，矩形完全位于画面内。登记区域贴住目标，搜索范围单独配置。相同比例可映射分辨率，横竖屏或重排采用相应布局的特征。</td></tr>
+<tr><th scope="row">特征</th><td>每次创建追加一条，返回独立 <code>featureId</code>。保留类型、算法版本、实际生效的提取与匹配参数、区域及其参考布局、持久化的提取产物和角色。角色为待验证、必要或辅助。截图资源过期后，已保存的产物仍可匹配。</td></tr>
+<tr><th scope="row">识别结果</th><td>包含命中、未识别或多个候选，以及当前帧标识。默认返回精简结果。逐特征原始分数、匹配位置、失败原因和预览由调用方按需获取。</td></tr>
+</tbody></table>
+</div>
+<p>帧引用须按当前资源授权解析。过期引用、越界区域、无可用活动帧、会话切换、算法版本或参数不受支持，均应有可区分的返回。持久化写入完整后再返回成功。失败或取消应保留视图原有特征与配置。</p>
+</section>
+
+<section id="flow">
+<h2>04 · Agent 使用流程</h2>
+<h3>首次登记</h3>
+<ol>
+<li>连接设备，在目标视图调用现有 <code>capture_frame</code>。用返回图像和尺寸框选固定标题、独特形状或选中颜色。组件树可用于定位文字、标识和控件位置。</li>
+<li>对目标区域调用 <code>list_feature_algorithms</code> 和 <code>probe_view_features</code>。用同视图的不同状态及易混淆的其他视图试验，选出区分度和耗时合适的配置。</li>
+<li>查询或创建视图，逐条调用 <code>create_view_feature</code> 保存选中配置。根据裁剪预览核对目标，再用独立帧调用 <code>test_view_feature</code> 验证。</li>
+<li>调用 <code>set_view_feature_role</code> 指定必要或辅助证据。确认实际跳转后用 <code>link_views</code> 写入有向关系。</li>
+</ol>
+<h3>再次识别</h3>
+<ol>
+<li>Agent 调用 <code>recognize_view</code>，客户端读取同一设备会话的当前帧，返回精简的视图结果。</li>
+<li>命中时 Agent 根据视图 ID 继续操作。例如识别出「设备」后，若需找「添加设备」按钮，可以申请当前组件树的大小和快照 ID，再读取相关节点。</li>
+<li>候选有歧义或当前证据不足时，Agent 可请求特征诊断、等待下一帧后重试、获取组件树，或主动取截图请模型判断。</li>
+</ol>
+<p>示例路径为「登录 → 主页 → 我的 / 设备 / 地块 / 通知中心」。点「设备」后可优先检查「设备」及尚未发生跳转的「主页」。通知告警也可能直接跳到「设备」。两条边指向同一条视图记录。</p>
+</section>
+
+<section id="api">
+<h2>05 · 内部 API 与入口映射</h2>
+<p>以下是拟议的语义和命名。MCP 建议沿用现有下划线命名。桌面 UI 和 CLI 共享相同字段、状态和错误。<code>capture_frame</code> 已存在，表内其余条目为新增能力。</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="接口映射与契约">
+<table class="api-table"><thead><tr><th scope="col">内部 API</th><th scope="col">MCP 工具</th><th scope="col">输入与结果</th></tr></thead><tbody>
+<tr><th scope="row"><code>createView</code></th><td><code>create_view</code></td><td>应用标识、视图名称 → 稳定 <code>viewId</code>。</td></tr>
+<tr><th scope="row"><code>listViews</code></th><td><code>list_views</code></td><td>按应用查询已登记视图和基本信息。</td></tr>
+<tr><th scope="row"><code>linkViews</code></th><td><code>link_views</code></td><td>源视图、目标视图、可选触发操作 → 已保存的有向关系。</td></tr>
+<tr><th scope="row"><code>listFeatureAlgorithms</code></th><td><code>list_feature_algorithms</code></td><td>返回当前支持的算法 ID、版本、参数描述、范围、单位、默认值和分数方向。</td></tr>
+<tr><th scope="row"><code>probeViewFeatures</code></th><td><code>probe_view_features</code></td><td>参考帧、区域、可选同视图的辅助样本帧、测试帧与候选配置列表 → 批量试验结果。创建视图前也可调用。</td></tr>
+<tr><th scope="row"><code>createViewFeature</code></th><td><code>create_view_feature</code></td><td>视图 ID、帧引用、区域和具体算法配置 → <code>featureId</code>、实际保存参数及裁剪预览引用 <code>previewRef</code>。可附加多帧样本。</td></tr>
+<tr><th scope="row"><code>testViewFeature</code></th><td><code>test_view_feature</code></td><td>已保存的特征 ID 和独立测试帧引用 → 状态、分数、最佳匹配位置及可选诊断。</td></tr>
+<tr><th scope="row"><code>setViewFeatureRole</code></th><td><code>set_view_feature_role</code></td><td>特征 ID、必要或辅助角色 → 确认生效的角色。待验证特征可试跑。</td></tr>
+<tr><th scope="row"><code>recognizeView</code></th><td><code>recognize_view</code></td><td>设备会话、应用标识、可选导航上下文与诊断选项 → 状态、<code>frameId</code>、命中 <code>viewId</code> 或候选。诊断按需展开。</td></tr>
+<tr><th scope="row"><code>captureViewStructure</code></th><td><code>capture_view_structure</code></td><td>会话和可选目标应用或窗口 → <code>snapshotId</code>、<code>byteSize</code>、采集时间、窗口、来源与可用状态。</td></tr>
+<tr><th scope="row"><code>readViewStructure</code></th><td><code>read_view_structure</code></td><td>快照 ID 和读取范围 → 指定节点、子树或完整快照的资源引用。读取对应同一次采集。</td></tr>
+</tbody></table>
+</div>
+<p>试验结果区分单条特征的命中、未命中和无法判定。视图识别使用独立的三态契约。无活动会话、帧过期、参数无效、执行取消和组件树不可用应有机器可读的原因，Agent 可以据此重试、换配置或改用其他证据。</p>
+</section>
+
+<section id="feature-lab">
+<h2>06 · 局部特征登记与调参</h2>
+<p>目标是让 Agent 可以在一块区域快速反复实验。算法注册表至少提供策略及版本、提取参数、匹配参数、阈值、默认值、范围、单位、依赖条件、分数方向。实际生效的完整配置要随结果返回，方便复现和持久化。</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="四类特征的参数与诊断">
+<table><thead><tr><th scope="col">特征</th><th scope="col">可调参数</th><th scope="col">按需诊断</th></tr></thead><tbody>
+<tr><th scope="row"><code>color</code></th><td>目标色范围、面积比例、连通域面积、位置偏差。</td><td>覆盖比例、色块位置、实际面积、掩码引用。</td></tr>
+<tr><th scope="row"><code>template</code></th><td>匹配方法、掩码、稳定像素阈值、相位样本数、搜索偏移、缩放范围、命中阈值。</td><td>最佳位置和缩放、原始分数、有效像素比例、命中相位、裁剪预览。</td></tr>
+<tr><th scope="row"><code>contour</code></th><td>边缘阈值、边缘出现频率、像素偏差、轮廓覆盖率、搜索范围、距离阈值。</td><td>轮廓距离、有效边缘数、匹配覆盖率、轮廓叠加预览。</td></tr>
+<tr><th scope="row"><code>text</code></th><td>OCR 模式和语言、裁剪缩放、预期词列表、字符串匹配方式、最低置信度。</td><td>局部识别文字、OCR 置信度、位置与词匹配结果。</td></tr>
+</tbody></table>
+</div>
+<h3>批量试验的数据流</h3>
+<ol>
+<li>Agent 从一张实际看过的 <code>capture_frame</code> 圈出区域，用 <code>artifact.uri</code> 作为 <code>frameRef</code>。颜色登记应保留彩色，细小图标可使用 <code>quality: "original"</code>。微动效可追加同一视图的 <code>sampleFrameRefs</code>。</li>
+<li>Agent 明确列出要测试的不同算法、参数组合和测试帧。应命中的帧来自同一视图的多个状态，应拒绝的帧来自相似视图。未标注样本只做诊断。参考帧可以预览提取效果，独立测试帧用于评估实际命中。</li>
+<li>客户端复用同一批帧、裁剪和相同的预处理。仅修改命中阈值时，复用原始分数计算统计。批量试验支持取消与计算预算，返回已完成结果及未执行配置的原因。</li>
+<li>默认按配置返回生效参数、应命中组的命中数及分母、应拒绝组的误命中数及分母、无法判定数、典型失败样本、准备和匹配耗时。逐帧记录及预览按需获取。原始分数按各算法的单位解释，耗时标明复用情况。</li>
+<li>Agent 选定配置后，用相同的参考帧、区域、样本和完整生效参数保存正式特征。试验、已保存特征复测和实时匹配共享同一实现。试跑所产生的临时结果独立于正式视图库。</li>
+</ol>
+<h3 id="feature-registration">创建局部特征的请求示例</h3>
+<p>下面是 <code>create_view_feature</code> 的参数草案。引用需换成实际截图返回的 <code>artifact.uri</code>，算法 ID、版本与参数名来自算法列表。数值用于示意结构，由 Agent 根据试验结果选定。</p>
+<pre><code>{
+  "viewId": "devices",
+  "frameRef": "&lt;参考截图的 artifact.uri&gt;",
+  "sampleFrameRefs": ["&lt;同视图另一亮暗相位的 artifact.uri&gt;"],
+  "region": { "x": 0.03, "y": 0.05, "width": 0.08, "height": 0.10 },
+  "kind": "contour",
+  "algorithmId": "contour.chamfer",
+  "algorithmVersion": 1,
+  "extraction": { "minEdgeFrequency": 0.6 },
+  "matching": { "searchRadiusPx": 4, "maxMeanDistancePx": 2, "minCoverage": 0.7 }
+}</code></pre>
+<p>创建返回 <code>featureId</code>、<code>viewId</code>、实际保存的区域和配置、<code>previewRef</code>。例如 Agent 在同一区域比较两个轮廓覆盖阈值与一个带掩码的模板，先查看哪些配置在不同亮暗帧稳定命中，再查看相似按钮上的误命中与匹配耗时，最后保存选中的那一组。</p>
+</section>
+
+<section id="local-recognition">
+<h2>07 · 本地算法与实时识别</h2>
+<div class="callout"><p><strong>实时快路径</strong>从已解码的当前帧读取像素，在客户端匹配局部区域。登记阶段预计算参考特征，日常命中只回传精简结果。</p></div>
+<div class="table-wrap" tabindex="0" role="region" aria-label="算法基线和适用场景">
+<table><thead><tr><th scope="col">特征</th><th scope="col">首先实测的算法</th><th scope="col">提取与判断</th></tr></thead><tbody>
+<tr><th scope="row">颜色</th><td>HSV 阈值分割＋连通域</td><td>保存目标色范围及覆盖比例，查当前区域的色块位置、面积和宽高。适合选中标记、状态点、固定色块。</td></tr>
+<tr><th scope="row">图像模板</th><td>局部 ZNCC，或带掩码的归一化模板匹配</td><td>保存稳定图标的参考图块，在预期位置附近有限搜索。背景不稳定时，比较掩码覆盖的有效像素。纹理不足的区域用诊断提示。</td></tr>
+<tr><th scope="row">轮廓</th><td>边缘提取＋距离变换 Chamfer，Hu 矩可作为对照</td><td>保存有效边缘及位置、尺寸。在候选区域比较参考边缘到当前边缘的距离，检查轮廓覆盖和目标尺寸。适合外形稳定、颜色可变的图标。</td></tr>
+<tr><th scope="row">文字</th><td>固定区域裁剪＋本地 OCR＋预期词匹配</td><td>保存 <code>expectedText</code> 与区域。Mac 可对比 Apple Vision 的快速和准确模式，跨平台可实测 PaddleOCR 轻量文字识别模型。用实际投屏的字号、语言和字体判断。</td></tr>
+</tbody></table>
+</div>
+<p class="meta">算法原理与候选实现见 <a href="https://docs.opencv.org/4.x/da/d97/tutorial_threshold_inRange.html">OpenCV HSV 分割</a>、<a href="https://docs.opencv.org/4.x/df/dfb/group__imgproc__object.html">模板匹配</a>、<a href="https://docs.opencv.org/4.x/d7/d1b/group__imgproc__misc.html">距离变换</a>、<a href="https://developer.apple.com/documentation/vision/vnrecognizetextrequest/recognitionlevel">Apple Vision OCR</a>及 <a href="https://www.paddleocr.ai/latest/en/version3.x/module_usage/text_recognition.html">PaddleOCR 文字识别</a>。本文选型需要实测。</p>
+<h3 id="animated-features">闪烁按钮、微动图与粒子特效</h3>
+<ul>
+<li><strong>登记。</strong> 采样同视图的亮、暗及不同粒子位置。围绕主参考帧对齐局部区域，保存可检查的裁剪、掩码或轮廓预览。</li>
+<li><strong>模板。</strong> 保留多帧间稳定且有图案信息的像素，屏蔽光晕及扰动明显的区域。有规律的外观切换可保存少量代表性相位模板，同一帧内按需比较。有效区域过小或只剩通用边框时提示区分度不足。</li>
+<li><strong>轮廓。</strong> 保留对齐后反复出现的按钮外框和内部线条。匹配时约束距离、匹配点覆盖率、位置及尺寸，让短暂粒子边缘只贡献局部证据。</li>
+<li><strong>目标完全熄灭。</strong> 将按钮设为辅助特征，再借同帧的稳定标题或其他标志确认视图。当前帧证据不足时返回未识别，Agent 可在下一帧重试。登记用多帧分析，实时计算仍限制搜索范围及相位模板数。</li>
+</ul>
+<h3>识别调度与决策</h3>
+<ol>
+<li>一次请求锁定同一张当前帧。按应用切分候选，优先比较上一个确认视图和近期操作可达的视图，证据不足时按预算扩大。</li>
+<li>按配置复用区域裁剪及预处理。优先运行区分度高、开销低的局部特征。规则确实需要文字证据时，再做局部 OCR。批量试验和日常匹配工作与视频解码、绘制隔离。</li>
+<li>每条特征应用自身阈值。一个可确认的候选至少有一条必要特征，且必要特征全部命中。辅助特征用于区分候选。多个候选仍难以区分时返回多个候选，证据不足或计算预算耗尽时返回未识别和原因。</li>
+<li>返回当前帧 ID 与视图结果。模型读图、完整逐特征诊断和组件树都由 Agent 主动请求。导航历史用于优先级，当前帧证据用于最终决策。</li>
+</ol>
+</section>
+
+<section id="structure">
+<h2>08 · 实时组件树</h2>
+<p>对 Agent 提供一个统一的「查看视图结构」能力。内部可接 UiTest 布局树和 ArkUI Inspector 两种来源。两者保留各自的原始节点和来源标识。一次查询选择一种当前可用的来源，另一来源可作为有明确需要时的后备。开发时分别在目标系统版本、窗口及应用上验证能力、权限和返回结构。</p>
+<div class="grid">
+<div class="card"><h3>登记时</h3><p>用当前窗口的组件树帮助 Agent 选择固定文字、控件标识和位置，同时结合截图中的图案、颜色和轮廓。</p></div>
+<div class="card"><h3>再次识别后</h3><p>Agent 请求时重新从设备采集当前组件树。已登记的视图特征可持久化，实时按钮状态和列表内容随设备画面更新。</p></div>
+</div>
+<ol>
+<li>调用 <code>capture_view_structure</code> 获取 <code>snapshotId</code>、<code>byteSize</code>、采集时间、应用/窗口信息和来源。<code>byteSize</code> 指向同一快照的实际序列化字节数。</li>
+<li>调用 <code>read_view_structure</code> 查询指定文字、可点击节点或局部子树，或按需取得完整文件引用。读取绑定同一个快照 ID，调用方可依据字节大小选择范围。</li>
+<li>截图和组件树分别记录时间、会话和可用的窗口信息。采集期间检测到窗口或视图切换，或无法确认对应关系时，返回不同步或未知状态。没有可用来源时返回原因，Agent 仍可使用视觉识别。</li>
+</ol>
+<p>结构采集按需触发。验证 UiTest 取树能与现有输入会话配合，并核对 ArkUI Inspector 在目标设备和应用上的取树方式。绘制或游戏视图可以完全依赖局部视觉特征。</p>
+</section>
+
+<section id="implementation">
+<h2>09 · 开发顺序</h2>
+<p>按可独立验证的能力推进。首个端到端场景可选择两个外观相近的视图，例如共用底栏但标题和图标不同的「背包」与「商店」。阶段顺序是交接建议，最终交付覆盖四种特征和三个入口。</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="实现里程碑">
+<table><thead><tr><th scope="col">阶段</th><th scope="col">实现内容</th><th scope="col">阶段完成条件</th></tr></thead><tbody>
+<tr><th scope="row">1 · 离线识别切片</th><td>定义区域、帧引用、特征和结果契约。做算法注册表与本地匹配核心。先用颜色及图像模板贯通提取、试跑、匹配。</td><td>静态帧可独立运行。对比两个相似视图，能查参数、试多组配置并看到误命中和匹配位置。</td></tr>
+<tr><th scope="row">2 · 桌面与 MCP 闭环</th><td>建立视图库、跳转关系、帧引用解析，接现有会话和取帧。对接试验、保存、复测、设置角色及实时识别工具。</td><td>Agent 可以登记、调参、保存，再次直接调用实时识别。重启后可用原有 ID 和配置。过期截图、断连和会话切换有明确返回。</td></tr>
+<tr><th scope="row">3 · 完整识别与性能</th><td>补轮廓、局部 OCR、模板与轮廓的多帧登记。按预算调度识别，采集性能数据。</td><td>在真实投屏帧上覆盖闪烁、粒子、阴影变化、遮挡和转场。统计识别准确性和端到端耗时。</td></tr>
+<tr><th scope="row">4 · 组件树和其他入口</th><td>接 UiTest、ArkUI Inspector 的统一快照服务。将共享内部能力接桌面 UI 和 CLI。</td><td>登记和再次识别时都能按需取实时结构。三种入口通过同一服务工作，树不可用时视觉流程可继续。</td></tr>
+</tbody></table>
+</div>
+<h3>本地验证命令</h3>
+<pre><code>npm ci
+npm test
+npm start</code></pre>
+<p>基线开发环境使用 Node.js 22.12 或更新版本。开始改动前运行既有测试。针对取帧、MCP 与传输的快速回归可以单独运行下列测试。连接设备前按项目要求启动采集端、授权录屏并检查 HDC 连接。Mac 签装素材缺失时，再使用 <code>npm run prepare:signing</code>。</p>
+<pre><code>node --test test/capture.test.cjs test/mcp-tools.test.cjs test/mcp-server.test.cjs test/transport.test.cjs</code></pre>
+</section>
+
+<section id="verify">
+<h2>10 · 测试与验收</h2>
+<div class="table-wrap" tabindex="0" role="region" aria-label="验收用例与指标">
+<table><thead><tr><th scope="col">项目</th><th scope="col">验收内容</th></tr></thead><tbody>
+<tr><th scope="row">登记与持久化</th><td>同一视图登记两条特征得到不同 ID。登记请求与实时画面切换交错时，沿用指定参考帧。重启后特征与跳转关系可读取。验证过期引用、越界、写入失败及取消。</td></tr>
+<tr><th scope="row">批量试验</th><td>同一组帧比较多种算法或阈值，核对命中计数、分母、参数单位、实际生效值及未判定原因。取消后能读到已完成结果。选中配置保存后，使用同一参考帧与测试帧核对试验、复测与正式匹配的输出。</td></tr>
+<tr><th scope="row">识别正确性</th><td>按登记样本、调参样本和独立验收样本分别使用。覆盖同视图不同状态、相似其他视图、多个入口、点击未生效、不同布局、未知视图和有歧义候选。统计直接确认率、误识别率、未识别率和歧义率。</td></tr>
+<tr><th scope="row">小幅动画</th><td>验证亮态、暗态、熄灭、不同粒子位置、短暂遮挡及转场。加入从未用于提取的相位和有相同动效的其他视图，记录每类的直接确认率、误识别率与 P95。</td></tr>
+<tr><th scope="row">性能和 token</th><td>记录端到端识别耗时 P50、P95，拆分取帧、裁剪、匹配与 OCR。对比运行识别前后投屏帧率和延迟。在相同任务样本上记录模型看图次数、可观测的输入 token、任务耗时与截图回退比例。在相当的误识别率下比较直接确认率和耗时。</td></tr>
+<tr><th scope="row">实时组件树</th><td>分别验证两种采集方式的可用条件、窗口归属、大小与实际字节数、节点和子树读取。切换窗口时检查同步状态。覆盖大树、过期快照、来源不可用及从视觉流程继续操作。</td></tr>
+<tr><th scope="row">入口一致性</th><td>桌面 UI、MCP 和 CLI 针对同一会话、帧和配置返回一致的视图结论。基线投屏、截图、签装和设备输入通过回归。</td></tr>
+</tbody></table>
+</div>
+<p>交接时附可复现的样本来源、设备与应用环境、实际配置、观察到的误识别样本和性能数据。延迟与准确率目标依据真实样本基线确定。将未运行的真机、系统版本或入口验证列明。</p>
+</section>
+<footer>HarmonyTabletMirror · 视图管理、本地识别和组件树开发指南</footer>
+</main>
+</div>
+</body>
+</html>

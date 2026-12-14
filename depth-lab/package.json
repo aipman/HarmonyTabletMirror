@@ -1,0 +1,1 @@
+{"name":"depth-lab","private":true,"type":"module","scripts":{"dev":"vite","build":"vite build","test":"node --test test/*.test.js"},"dependencies":{"lucide":"1.91.0","three":"0.187.0"},"devDependencies":{"vite":"8.4.2"}}

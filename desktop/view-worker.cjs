@@ -8,7 +8,8 @@ const { visionError } = require('./view-contract.cjs');
 
 const ocr = createLocalOcr();
 
-function matcher(frame) {
+function matcher(frame, searchMode) {
+  const cache = {};
   const text = new Map();
   const readText = async (image, params) => {
     const { createHash } = require('node:crypto');
@@ -19,66 +20,178 @@ function matcher(frame) {
   const results = new Map();
   return (feature, restrict) => {
     const key = restrict ? feature.featureId + ':' + JSON.stringify(restrict) : feature.featureId;
-    if (!key) return match(frame, feature, { readText, restrict });
-    if (!results.has(key)) results.set(key, match(frame, feature, { readText, restrict }));
+    if (!key) return match(frame, feature, { readText, restrict, searchMode, cache });
+    if (!results.has(key)) results.set(key, match(frame, feature, { readText, restrict, searchMode, cache }));
     return results.get(key);
   };
 }
 
-async function evaluate(frame, compare, features, restrict) {
-  const relevant = features.filter(feature => feature.role !== 'draft' && sameLayout(feature.aspect, frame));
-  const required = relevant.filter(feature => feature.role === 'required');
+// A global retry must not turn a single icon into two independent pieces of evidence.
+function deduplicate(evidence, features) {
+  for (const [index, item] of evidence.entries()) {
+    if (item.status !== 'matched' || item.searchStage !== 'full') continue;
+    const duplicate = evidence.some((other, i) => other.status === 'matched' && other.kind === item.kind &&
+      (other.searchStage !== 'full' || i < index) && separate(features[index].region, features[i].region) &&
+      !separate(item.bounds, other.bounds));
+    if (duplicate) {
+      item.status = 'miss';
+      item.reason = 'reused_match';
+    }
+  }
+}
+
+function groupFeatures(features) {
+  const groups = new Map();
+  for (const feature of features) {
+    const groupId = feature.variantOf ?? feature.featureId;
+    if (!groups.has(groupId)) groups.set(groupId, []);
+    groups.get(groupId).push(feature);
+  }
+  return [...groups.values()];
+}
+
+async function compareGroup(compare, group, restrict, uniquePosition = false) {
+  const results = [];
+  for (const feature of group) {
+    const { featureId, kind, variantOf } = feature;
+    const evidence = { featureId, kind, threshold: feature.params.threshold,
+      ...(variantOf ? { variantOf } : {}), ...await compare(feature, restrict) };
+    results.push({ feature, evidence });
+  }
+  const matched = results.filter(item => item.evidence.status === 'matched');
+  const ambiguous = results.find(item => item.evidence.status === 'ambiguous');
+  const best = matched.length
+    ? matched.reduce((a, b) => a.evidence.score >= b.evidence.score ? a : b)
+    : ambiguous ?? results.find(item => item.evidence.status === 'miss') ?? results[0];
+  const evidence = { ...best.evidence };
+  const { feature } = best;
+  if (group.length > 1 || feature.variantOf) {
+    evidence.featureGroupId = feature.variantOf ?? feature.featureId;
+    evidence.variants = results.map(item => item.evidence);
+  }
+  if (uniquePosition && matched.length && (ambiguous || matched.some((item, index) =>
+    matched.slice(index + 1).some(other => separate(item.evidence.bounds, other.evidence.bounds))))) {
+    evidence.status = 'ambiguous';
+    evidence.reason = 'multiple_variant_positions';
+  }
+  return { feature, evidence };
+}
+
+function matchAnchor(evidence) {
+  const area = ({ bounds }) => bounds.width * bounds.height;
+  const anchor = evidence.reduce((a, b) => area(a) <= area(b) ? a : b);
+  const { bounds, featureId, kind, score, threshold, searchStage, featureGroupId, variantOf } = anchor;
+  const matchFeature = { featureId, kind, score, threshold, searchStage,
+    ...(featureGroupId ? { featureGroupId } : {}), ...(variantOf ? { variantOf } : {}) };
+  return { bounds, matchFeature };
+}
+
+async function evaluate(frame, compare, features, restrict, uniquePosition = false) {
+  const groups = groupFeatures(features.filter(feature => feature.role !== 'draft'));
+  const hasNativeRequired = features.some(item => item.role === 'required' && sameLayout(item.aspect, frame));
+  const relevant = hasNativeRequired ? groups.filter(group => group.some(item => sameLayout(item.aspect, frame))) : groups;
+  const required = relevant.filter(group => group.some(item => item.role === 'required'));
   const evidence = [];
   if (!required.length) return { status: 'unrecognized', evidence };
-  for (const item of required) {
-    const result = await compare(item, restrict);
-    evidence.push({ featureId: item.featureId, kind: item.kind, threshold: item.params.threshold, ...result });
+  const selected = [];
+  for (const group of required) {
+    const { feature, evidence: result } = await compareGroup(compare, group, restrict, uniquePosition);
+    evidence.push(result);
+    selected.push(feature);
     if (result.status !== 'matched') {
       return { status: result.status === 'ambiguous' ? 'ambiguous' : 'unrecognized', evidence };
     }
   }
+  deduplicate(evidence, selected);
+  if (evidence.some(item => item.status !== 'matched')) return { status: 'unrecognized', evidence };
 
+  const anchor = matchAnchor(evidence);
+  const requiredBounds = evidence.map(item => item.bounds);
   let support = 0;
-  const auxiliary = relevant.filter(feature => feature.role === 'support');
-  for (const item of auxiliary) {
-    const result = await compare(item, restrict);
-    evidence.push({ featureId: item.featureId, kind: item.kind, threshold: item.params.threshold, ...result });
+  const auxiliary = relevant.filter(group => group.every(item => item.role === 'support'));
+  for (const group of auxiliary) {
+    const { evidence: result } = await compareGroup(compare, group, restrict, uniquePosition);
+    evidence.push(result);
     if (result.status === 'matched') support++;
   }
-  const area = ({ bounds }) => bounds.width * bounds.height;
-  const anchor = evidence.slice(0, required.length).reduce((a, b) => area(a) <= area(b) ? a : b);
-  const { bounds, featureId, kind, score, threshold } = anchor;
-  return { status: 'matched', bounds, matchFeature: { featureId, kind, score, threshold }, evidence, support };
+  return { status: 'matched', ...anchor, evidence, support, requiredBounds };
 }
 
-async function recognize(frame, compare, views, diagnostics = false) {
+async function compareView(frame, compare, features) {
+  const groups = groupFeatures(features.filter(item => !item.targetId && item.role !== 'draft'));
+  const evidence = [];
+  const selected = [];
+  for (const group of groups) {
+    const { feature, evidence: result } = await compareGroup(compare, group);
+    evidence.push(result);
+    selected.push(feature);
+  }
+  deduplicate(evidence, selected);
+  const hits = evidence.filter(item => item.status === 'matched');
+  const uncertain = evidence.some(item => item.status === 'ambiguous');
+  if (!hits.length) return { status: uncertain ? 'ambiguous' : 'unrecognized', evidence };
+  return {
+    status: 'matched', ...matchAnchor(hits), evidence,
+    similarity: hits.reduce((sum, hit) => sum + Math.max(0, Math.min(1, hit.score)), 0) / groups.length,
+    matchedFeatureCount: hits.length, featureCount: groups.length,
+    needsReview: hits.length < groups.length || hits.length === 1 || hits.some(item => item.searchStage !== 'local'),
+  };
+}
+
+// Fast requests still check competing pages in the same frame. Only the search
+// area changes, so a local match does not claim uniqueness outside that area.
+function searchPlan(frame, { views, mode = 'normal', searchMode, expectedViewId, priorityViewIds = [] }) {
+  const quick = mode === 'fast' || mode === 'expected';
+  const effective = searchMode ?? (quick ? 'local' : undefined);
+  const compare = matcher(frame, effective);
+  if (quick && (expectedViewId || priorityViewIds.length)) {
+    const priority = new Set(priorityViewIds);
+    const order = view => view.viewId === expectedViewId ? 0 : priority.has(view.viewId) ? 1 : 2;
+    views = [...views].sort((a, b) => order(a) - order(b));
+  }
+  const complete = effective !== 'local';
+  const scope = mode === 'normal' ? undefined : {
+    mode, coverage: complete ? 'complete' : 'local', complete,
+    assessedViews: views.length, totalViews: views.length,
+    ...(expectedViewId ? { expectedViewId } : {}),
+  };
+  return { compare, views, scope, quick };
+}
+
+async function recognize(frame, { compare, views, scope }, diagnostics = false, strict = false, evidenceFor) {
   const matches = [];
   const uncertain = [];
   const details = [];
   for (const view of views) {
-    const result = await evaluate(frame, compare, view.features.filter(item => !item.targetId));
-    if (diagnostics) details.push({ viewId: view.viewId, ...result });
+    const result = strict
+      ? await evaluate(frame, compare, view.features.filter(item => !item.targetId))
+      : await compareView(frame, compare, view.features);
+    if (diagnostics || view.viewId === evidenceFor) details.push({ viewId: view.viewId, ...result });
     if (result.status === 'matched') {
-      const { bounds, matchFeature, support } = result;
-      matches.push({ viewId: view.viewId, bounds, matchFeature, support });
+      const { status, evidence, ...match } = result;
+      matches.push({ viewId: view.viewId, ...match });
     }
     if (result.status === 'ambiguous') uncertain.push(view.viewId);
   }
-  matches.sort((a, b) => b.support - a.support);
+  matches.sort((a, b) => strict ? b.support - a.support : b.similarity - a.similarity);
   const [first, next] = matches;
   let conclusion;
-  if (first && !uncertain.length && (!next || first.support > next.support)) {
+  if (first && !uncertain.length && (!next || (strict && first.support > next.support))) {
     const { viewId, bounds, matchFeature } = first;
     conclusion = { status: 'matched', viewId, bounds, matchFeature };
+    if (!strict) conclusion.needsReview = first.needsReview;
   } else if (first || uncertain.length) {
     conclusion = { status: 'ambiguous', candidates: [...matches.map(item => item.viewId), ...uncertain] };
   } else {
     conclusion = { status: 'unrecognized', reason: views.length ? 'no_matching_view' : 'no_registered_views' };
   }
-  return diagnostics ? { ...conclusion, diagnostics: details } : conclusion;
+  if (!strict) conclusion.matches = matches;
+  if (scope) conclusion.scope = scope;
+  if (diagnostics || evidenceFor) conclusion.diagnostics = details;
+  return conclusion;
 }
 
-async function locate(frame, compare, view, targetId, restrict) {
+async function locate(frame, compare, view, targetId, restrict, evidence) {
   const variants = new Map();
   for (const feature of view.features.filter(item => item.targetId === targetId)) {
     const state = feature.state ?? null;
@@ -89,11 +202,10 @@ async function locate(frame, compare, view, targetId, restrict) {
   const matches = [];
   const ambiguous = [];
   for (const [state, features] of variants) {
-    const result = await evaluate(frame, compare, features, restrict);
+    const result = await evaluate(frame, compare, features, restrict, true);
+    if (evidence) evidence.push(...result.evidence.map(item => ({ ...item, state })));
     if (result.status === 'matched') {
-      const bounds = result.evidence.filter(item => features.some(f => f.featureId === item.featureId && f.role === 'required'))
-        .map(item => item.bounds);
-      if (bounds.some(box => separate(box, result.bounds))) ambiguous.push(state);
+      if (result.requiredBounds.some(box => separate(box, result.bounds))) ambiguous.push(state);
       else matches.push({ state, bounds: result.bounds, matchFeature: result.matchFeature });
     }
     if (result.status === 'ambiguous') ambiguous.push(state);
@@ -111,15 +223,15 @@ function rowFor({ y, height }) {
 }
 
 const operations = {
-  extract({ frame, samples, feature }) {
-    const saved = extract(frame, samples, feature);
+  extract({ frame, samples, feature, referenceLayout }) {
     const decoded = decode(frame);
-    const box = pixelRect(feature.region, decoded);
+    const saved = extract({ ...decoded, mime: 'image/rgba' }, samples, feature, referenceLayout);
+    const box = pixelRect(saved.region, decoded);
     const preview = box.width * box.height <= 1_000_000 ? cropPng(decoded, box) : undefined;
     return { feature: saved, preview };
   },
-  async test({ frame, feature }) {
-    return matcher(decode(frame))(feature);
+  async test({ frame, feature, searchMode }) {
+    return matcher(decode(frame), searchMode)(feature);
   },
   async probe({ frame, references, samples, features }) {
     const decoded = decode(frame);
@@ -160,29 +272,55 @@ const operations = {
     }
     return { results };
   },
-  recognize({ frame, views, diagnostics }) {
+  async recognize({ frame, diagnostics, verifyExpected, ...options }) {
     const decoded = decode(frame);
-    return recognize(decoded, matcher(decoded), views, diagnostics);
+    const plan = searchPlan(decoded, options);
+    const observed = await recognize(decoded, plan, diagnostics, false, options.evidenceFor);
+    if (verifyExpected === true && options.mode === 'expected' &&
+        observed.status === 'matched' && observed.viewId === options.expectedViewId) {
+      const view = plan.views.find(item => item.viewId === observed.viewId);
+      const required = await evaluate(decoded, plan.compare, view.features.filter(item => !item.targetId));
+      if (required.status !== 'matched') {
+        return { status: 'unrecognized', reason: 'required_not_confirmed', matches: observed.matches,
+          scope: plan.scope, ...(observed.diagnostics ? { diagnostics: observed.diagnostics } : {}) };
+      }
+    }
+    return observed;
   },
-  async locate({ frame, views, viewId, targetId, sameRowAs }) {
+  async locate({ frame, viewId, targetId, sameRowAs, ...options }) {
     const decoded = decode(frame);
-    const compare = matcher(decoded);
-    const recognized = await recognize(decoded, compare, views);
+    const plan = searchPlan(decoded, options);
+    const { compare, views, scope, quick } = plan;
+    const coverage = scope ? { scope } : {};
+    // A strict parent check alone can hide a competing partial match. Use
+    // the same cached comparisons to veto unsafe actions before locating.
+    const observed = quick && await recognize(decoded, plan, false, false, options.evidenceFor);
+    if (quick && (observed.status !== 'matched' || observed.viewId !== viewId)) {
+      return { status: observed.status === 'ambiguous' ? 'ambiguous' : 'unrecognized',
+        reason: 'view_not_confirmed', observed, ...coverage };
+    }
+    const recognized = await recognize(decoded, plan, false, true);
+    if (options.evidenceFor && observed) {
+      recognized.matches = observed.matches;
+      recognized.diagnostics = observed.diagnostics;
+    }
     if (recognized.status !== 'matched' || recognized.viewId !== viewId) {
       return { status: recognized.status === 'ambiguous' ? 'ambiguous' : 'unrecognized',
-        reason: 'view_not_confirmed', observed: recognized };
+        reason: 'view_not_confirmed', observed: recognized, ...coverage };
     }
     const view = views.find(item => item.viewId === viewId);
     let restrict;
     if (sameRowAs) {
       const anchor = await locate(decoded, compare, view, sameRowAs);
-      if (anchor.status !== 'matched') return { status: anchor.status, reason: 'row_anchor_not_confirmed', observed: recognized };
+      if (anchor.status !== 'matched') return { status: anchor.status, reason: 'row_anchor_not_confirmed', observed: recognized, ...coverage };
       restrict = rowFor(anchor.bounds);
     }
-    const target = await locate(decoded, compare, view, targetId, restrict);
-    if (target.status !== 'matched') return { ...target, observed: recognized };
+    const targetEvidence = options.evidenceFor ? [] : undefined;
+    const target = await locate(decoded, compare, view, targetId, restrict, targetEvidence);
+    if (targetEvidence) target.targetEvidence = targetEvidence;
+    if (target.status !== 'matched') return { ...target, observed: recognized, ...coverage };
     const { x, y, width, height } = target.bounds;
-    return { ...target, point: { x: x + width / 2, y: y + height / 2 }, observed: recognized };
+    return { ...target, point: { x: x + width / 2, y: y + height / 2 }, observed: recognized, ...coverage };
   },
 };
 

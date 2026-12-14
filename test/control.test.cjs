@@ -27,6 +27,13 @@ async function capturedArguments(receipt) {
 
 const prefix = ['-t', 'TEST-USB', 'shell', 'uitest', 'uiInput'];
 
+test('a cancelled compatibility tap cannot launch HDC', async t => {
+  const { executable, receipt } = await fakeHdc(t);
+  await assert.rejects(sendControl(executable, 'TEST-USB', { kind: 'tap', x: 0.5, y: 0.5 },
+    100, 100, AbortSignal.abort()), { name: 'AbortError' });
+  await assert.rejects(fs.access(receipt), { code: 'ENOENT' });
+});
+
 test('maps taps and long presses to the physical display, including its edges', async (t) => {
   const { executable, receipt } = await fakeHdc(t);
   await sendControl(executable, 'TEST-USB', { kind: 'tap', x: 1, y: 0 }, 2880, 1920);

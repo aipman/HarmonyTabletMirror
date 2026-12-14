@@ -20,6 +20,24 @@ class Renderer extends EventEmitter {
 const png = Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10);
 const frame = { mime: 'image/png', width: 300, height: 400, data: png };
 
+test('accepts only normalized in-frame viewport metadata for screenshots', async () => {
+  const ipc = new EventEmitter();
+  const target = new Renderer();
+  function reply(viewport) {
+    const pending = requestCapture(target, { kind: 'frame' }, { ipc });
+    const { id } = target.messages.at(-1)[1];
+    ipc.emit('capture-result', { sender: target, senderFrame: target.mainFrame }, id, { ...frame, viewport });
+    return pending;
+  }
+  const viewport = { x: 0.25, y: 0, width: 0.5, height: 1 };
+  assert.deepEqual((await reply(viewport)).viewport, viewport);
+  assert.equal('viewport' in await reply(undefined), false);
+  for (const invalid of [null, { ...viewport, x: -0.01 }, { ...viewport, width: 0 },
+    { ...viewport, height: Infinity }, { ...viewport, y: 0.1 }, { ...viewport, x: '0.2' }]) {
+    await assert.rejects(reply(invalid), /无效/);
+  }
+});
+
 test('validates capture requests before doing any work in the renderer', async () => {
   const target = new Renderer();
   const ipc = new EventEmitter();

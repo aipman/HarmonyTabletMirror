@@ -1,12 +1,110 @@
 'use strict';
 
 const { DatabaseSync } = require('node:sqlite');
+const { createHash, randomUUID } = require('node:crypto');
+const { createReadStream } = require('node:fs');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { visionError } = require('./view-contract.cjs');
 
 const version = 1;
 const empty = () => ({ groups: [], views: [], links: [] });
+
+async function checksum(file) {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(file)) hash.update(chunk);
+  return hash.digest('hex');
+}
+
+function snapshotStore(db, file) {
+  const directory = path.join(path.dirname(file), 'view-snapshots');
+  async function prepare() {
+    await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+    if (!(await fs.lstat(directory)).isDirectory()) {
+      throw visionError('SNAPSHOT_UNAVAILABLE', '视图库快照目录不可用');
+    }
+    if (process.platform !== 'win32') await fs.chmod(directory, 0o700);
+    // The registry belongs to this installation. Portable copies contain only the four view tables.
+    db.exec(`CREATE TABLE IF NOT EXISTS library_snapshots (
+      id TEXT PRIMARY KEY, metadata TEXT NOT NULL, bytes INTEGER NOT NULL, digest TEXT NOT NULL
+    )`);
+  }
+
+  async function createSnapshot(data, label, automatic = false) {
+    await prepare();
+    const snapshotId = randomUUID();
+    const filename = snapshotId + '.sqlite';
+    const target = path.join(directory, filename);
+    const placeholder = await fs.open(target, 'wx', 0o600);
+    await placeholder.close();
+    try {
+      const copy = await openViewStore(target);
+      try {
+        copy.save(data);
+      } finally {
+        copy.close();
+      }
+      const metadata = {
+        snapshotId, filename, createdAt: Date.now(), ...(label ? { label } : {}), automatic,
+        viewCount: data.views.length, featureCount: data.views.reduce((n, view) => n + view.features.length, 0),
+        linkCount: data.links.length,
+      };
+      const { size } = await fs.stat(target);
+      const digest = await checksum(target);
+      db.prepare('INSERT INTO library_snapshots (id, metadata, bytes, digest) VALUES (?, ?, ?, ?)')
+        .run(snapshotId, JSON.stringify(metadata), size, digest);
+      return metadata;
+    } catch (error) {
+      await fs.rm(target, { force: true }).catch(() => {});
+      throw error;
+    }
+  }
+
+  async function listSnapshots() {
+    await prepare();
+    return db.prepare('SELECT metadata FROM library_snapshots ORDER BY rowid DESC').all()
+      .map(row => JSON.parse(row.metadata));
+  }
+
+  async function snapshotSource(snapshotId) {
+    await prepare();
+    const row = db.prepare('SELECT bytes, digest FROM library_snapshots WHERE id = ?').get(snapshotId);
+    if (!row) throw visionError('SNAPSHOT_NOT_FOUND', '找不到本机创建的视图库快照');
+    const source = path.join(directory, snapshotId + '.sqlite');
+    const info = await fs.lstat(source).catch(() => null);
+    const invalid = () => visionError('SNAPSHOT_CHANGED', '快照文件已丢失或被修改，无法恢复');
+    if (!info?.isFile() || info.nlink !== 1 || info.size !== row.bytes) throw invalid();
+    return { source, digest: row.digest, invalid };
+  }
+
+  async function snapshotFile(snapshotId) {
+    const { source, digest, invalid } = await snapshotSource(snapshotId);
+    if (await checksum(source) !== digest) throw invalid();
+    return source;
+  }
+
+  async function loadSnapshot(snapshotId) {
+    const { source, digest, invalid } = await snapshotSource(snapshotId);
+    // Open only the verified bytes in a private directory. A replaced original or adjacent
+    // SQLite journal must not influence the database between verification and reading.
+    const staging = await fs.mkdtemp(path.join(directory, '.restore-'));
+    try {
+      const target = path.join(staging, 'verified.sqlite');
+      await fs.copyFile(source, target);
+      if (await checksum(target) !== digest) throw invalid();
+      const copy = await openViewStore(target);
+      try {
+        return copy.read();
+      } finally {
+        copy.close();
+      }
+    } finally {
+      await fs.rm(staging, { recursive: true, force: true });
+    }
+  }
+
+  return { createSnapshot, listSnapshots, snapshotFile, loadSnapshot };
+}
 
 async function readLegacy(file) {
   if (!file) return empty();
@@ -72,6 +170,13 @@ async function openViewStore(file, legacyFile) {
       for (const id of existing.keys()) remove.run(id);
     }
 
+    function writeLinks(links) {
+      syncRows('view_links', links.map(link => {
+        link.linkId ??= randomUUID();
+        return [link.linkId, link];
+      }));
+    }
+
     function write(data) {
       syncRows('view_groups', data.groups.map(group => [group.groupId, group]));
       syncRows('views', data.views.map(({ features, ...view }) => [view.viewId, view]));
@@ -89,7 +194,7 @@ async function openViewStore(file, legacyFile) {
         }
       }
       for (const id of existing.keys()) remove.run(id);
-      syncRows('view_links', data.links.map(link => [JSON.stringify([link.fromViewId, link.toViewId, link.action]), link]));
+      writeLinks(data.links);
     }
 
     const all = table => db.prepare('SELECT payload FROM ' + table + ' ORDER BY rowid').all().map(row => JSON.parse(row.payload));
@@ -99,13 +204,16 @@ async function openViewStore(file, legacyFile) {
         if (!features.has(row.view_id)) features.set(row.view_id, []);
         features.get(row.view_id).push(JSON.parse(row.payload));
       }
+      const links = all('view_links');
+      // Older libraries keyed links by their endpoints and label, which can now have multiple buttons.
+      if (links.some(link => !link.linkId)) transaction(() => writeLinks(links));
       return {
-        groups: all('view_groups'), links: all('view_links'),
+        groups: all('view_groups'), links,
         views: all('views').map(view => ({ ...view, features: features.get(view.viewId) ?? [] })),
       };
     }
 
-    return { read, save: data => transaction(() => write(data)), close: () => db.close() };
+    return { read, save: data => transaction(() => write(data)), close: () => db.close(), ...snapshotStore(db, file) };
   } catch (error) {
     db.close();
     throw error;

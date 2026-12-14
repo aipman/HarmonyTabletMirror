@@ -9,8 +9,11 @@
   <script defer src="i18n.js"></script>
   <script defer src="avc.js"></script>
   <script defer src="renderer.js"></script>
+  <script defer src="view-viewport.js"></script>
   <script defer src="capture-renderer.js"></script>
   <script defer src="mcp-panel.js"></script>
+  <script defer src="view-browser.js"></script>
+  <script defer src="view-sample-panel.js"></script>
   <script defer src="view-panel.js"></script>
   <script defer src="activity-panel.js"></script>
 </head>
@@ -28,15 +31,31 @@
     </div>
   </header>
   <main>
-    <aside class="view-library" aria-labelledby="view-library-heading">
+    <aside class="view-library" id="view-library" aria-labelledby="view-library-heading">
       <div class="view-library-heading">
         <h2 id="view-library-heading" data-i18n>视图库</h2>
         <div class="view-library-actions">
+          <select id="view-quick-mode" aria-label="识别模式" data-i18n-aria>
+            <option value="normal" data-i18n>标准</option>
+            <option value="fast" data-i18n>快速（局部）</option>
+            <option value="exhaustive" data-i18n>穷举</option>
+          </select>
           <button type="button" id="view-quick-recognize" disabled data-i18n>识别视图</button>
           <button type="button" id="view-open" data-i18n>管理视图</button>
         </div>
       </div>
-      <div id="view-tree"></div>
+      <div class="view-browser">
+        <div class="view-browser-bar">
+          <button id="view-previous" type="button" aria-label="上一层" data-i18n-aria disabled>‹</button>
+          <button id="view-next" type="button" aria-label="下一层" data-i18n-aria disabled>›</button>
+          <span id="view-scope"></span>
+          <span id="view-level"></span>
+          <button id="view-matches" type="button" hidden></button>
+        </div>
+        <div id="view-tree" tabindex="0" aria-label="视图层级" data-i18n-aria>
+          <div id="view-track"><div id="view-columns"></div></div>
+        </div>
+      </div>
       <p id="view-sidebar-status" role="status"></p>
       <details class="activity-panel" open>
         <summary data-i18n>操作日志</summary>
@@ -45,7 +64,9 @@
         </div>
       </details>
     </aside>
-    <section id="stage" aria-label="设备画面" data-i18n-aria>
+    <div id="view-splitter" role="separator" tabindex="0" aria-orientation="vertical"
+      aria-controls="view-library" aria-label="调整视图库宽度" data-i18n-aria></div>
+    <section id="stage" data-display="fit" aria-label="设备画面" data-i18n-aria>
       <div id="placeholder">
         <strong data-i18n>等待设备画面</strong>
         <p><span data-i18n>用 USB 连接设备并开启调试。</span><br><span data-i18n>首次使用请点击「签名并安装投屏所需应用」，再在设备上开启投屏。</span></p>
@@ -61,11 +82,23 @@
       <button type="button" data-key="volumeDown" disabled data-i18n>音量 −</button>
       <button type="button" data-key="volumeUp" disabled data-i18n>音量 +</button>
       <button type="button" data-key="power" disabled data-i18n>电源</button>
+      <div class="display-modes" role="group" aria-label="画面显示方式" data-i18n-aria>
+        <button type="button" id="display-original" aria-label="原始大小（1:1）" data-i18n-aria aria-pressed="false">1:1</button>
+        <button type="button" id="display-fit" aria-label="等比适应完整画面" data-i18n-aria aria-pressed="true">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 8V4h4m10 0h4v4m0 8v4h-4M7 20H3v-4"/>
+            <rect x="7" y="8" width="10" height="8" rx="1"/>
+          </svg>
+        </button>
+      </div>
     </nav>
   </main>
   <footer>
     <span id="status" role="status" aria-live="polite" data-i18n>正在查找 USB 鸿蒙设备…</span>
     <div class="session-details">
+      <label class="mcp-toggle"><input type="checkbox" id="keep-awake" disabled><span data-i18n>测试常亮</span></label>
+      <span id="keep-awake-note" role="status" hidden></span>
       <span id="keyboard-hint" hidden></span>
       <span id="details"></span>
       <div class="mcp-panel">
@@ -84,7 +117,11 @@
   <dialog id="view-panel" aria-labelledby="view-heading">
     <div class="view-heading">
       <h2 id="view-heading" data-i18n>视图识别</h2>
-      <form method="dialog"><button type="submit" data-i18n>关闭</button></form>
+      <div class="view-row">
+        <button type="button" id="view-samples-open" data-i18n>识别样本</button>
+        <button type="button" id="view-snapshots-open" data-i18n>视图库快照</button>
+        <form method="dialog"><button type="submit" data-i18n>关闭</button></form>
+      </div>
     </div>
     <div class="view-layout">
       <div class="view-organize">
@@ -100,11 +137,31 @@
             <button type="button" id="view-create" data-i18n>登记视图</button>
             <button type="button" id="view-create-group" data-i18n>新建分组</button>
           </div>
+          <fieldset id="view-link-editor" class="view-controls" disabled>
+            <legend data-i18n>新增跳转</legend>
+            <label><span data-i18n>跳转到</span><select id="view-link-destination"></select></label>
+            <label><span data-i18n>操作说明（可选）</span><input id="view-link-action" maxlength="120"></label>
+            <label><span data-i18n>点击按钮</span><select id="view-link-target"></select></label>
+            <div id="view-link-checks" hidden>
+              <label><span data-i18n>点击前的按钮状态</span><select id="view-link-state"></select></label>
+              <label><span data-i18n>到达后检查</span><select id="view-link-expect"></select></label>
+              <label><span data-i18n>预期按钮状态</span><select id="view-link-expect-state"></select></label>
+              <label><span data-i18n>验证超时（毫秒）</span><input type="number" id="view-link-timeout" min="300" max="30000" required value="3000"></label>
+            </div>
+            <button type="button" id="view-link" data-i18n>关联视图</button>
+          </fieldset>
+          <details id="view-links" hidden open>
+            <summary data-i18n>跳转关系</summary>
+            <ul id="view-link-list"></ul>
+          </details>
       </div>
       <div class="view-workspace">
         <div class="view-selection">
           <h3 id="view-selection" data-i18n>请选择视图</h3>
-          <button type="button" id="view-recognize" data-i18n>识别视图</button>
+          <div class="view-row">
+            <select id="view-mode" aria-label="识别模式" data-i18n-aria></select>
+            <button type="button" id="view-recognize" data-i18n>识别视图</button>
+          </div>
         </div>
         <div class="view-preview">
         <div class="view-row">
@@ -122,10 +179,10 @@
         </div>
         <label><span data-i18n>特征区域</span><input type="text" id="view-region" placeholder="x, y, w, h"></label>
         <label><span data-i18n>搜索区域</span><input type="text" id="view-searchRegion" placeholder="x, y, w, h"></label>
-      </div>
-      <fieldset class="view-controls" id="view-editor" disabled>
-        <legend class="visually-hidden" data-i18n>视图特征</legend>
+        <fieldset class="view-controls" id="view-metadata" disabled>
+        <legend class="visually-hidden" data-i18n>视图信息</legend>
         <div class="view-row">
+          <label class="view-grow"><span data-i18n>视图名称</span><input id="view-selected-name" maxlength="120" required></label>
           <label class="view-grow"><span data-i18n>视图类型</span>
             <select id="view-type">
               <option value="page" data-i18n>普通页面</option>
@@ -133,17 +190,38 @@
               <option value="logo" data-i18n>Logo 页</option>
             </select>
           </label>
-          <button type="button" id="view-save-metadata" data-i18n>保存视图信息</button>
         </div>
         <label><span data-i18n>视图说明</span><input id="view-description" maxlength="500"></label>
+        <div class="view-row view-actions">
+          <button type="button" id="view-save-metadata" data-i18n>保存视图信息</button>
+          <button type="button" class="view-remove" id="view-remove" data-i18n>删除视图</button>
+        </div>
         <div class="view-row">
           <label class="view-grow"><span data-i18n>移动到分组</span><select id="view-move-group"></select></label>
           <button type="button" id="view-move" data-i18n>移动视图</button>
         </div>
+        </fieldset>
+        </div>
+      <fieldset class="view-controls" id="view-editor" disabled>
+        <legend class="visually-hidden" data-i18n>视图特征</legend>
+        <label><span data-i18n>已登记特征</span><select id="view-feature"></select></label>
         <div class="view-row">
           <label class="view-grow"><span data-i18n>视觉算法</span><select id="view-kind"></select></label>
           <label><span data-i18n>阈值</span><input id="view-threshold" type="number" min="0" max="1" step="0.01"></label>
         </div>
+        <label id="view-template-options" hidden>
+          <span data-i18n>颜色权重</span>
+          <input id="view-color-weight" type="number" min="0" max="1" step="0.01" value="0" required aria-describedby="view-color-weight-hint">
+          <span id="view-color-weight-hint" data-i18n>0 仅匹配灰度，0.5 兼顾外形和颜色。</span>
+        </label>
+        <label><span data-i18n>搜索策略</span>
+          <select id="view-search-mode">
+            <option value="" data-i18n>默认策略（固定颜色和按钮遵守搜索范围）</option>
+            <option value="auto" data-i18n>区域优先，未命中时全屏搜索</option>
+            <option value="local" data-i18n>仅登记区域</option>
+            <option value="full" data-i18n>直接全屏搜索</option>
+          </select>
+        </label>
         <div class="view-row" id="view-text-options" hidden>
           <label class="view-grow"><span data-i18n>预期文字</span><input id="view-text" maxlength="120"></label>
           <label><span data-i18n>文字语言</span><select id="view-language"><option value="chi_sim">简体中文</option><option value="eng">English</option></select></label>
@@ -159,25 +237,73 @@
             <option value="support" data-i18n>辅助</option>
           </select></label>
           <button type="button" id="view-save" data-i18n>保存特征</button>
+          <button type="button" id="view-update-feature" data-i18n>更新所选特征</button>
         </div>
-        <label><span data-i18n>已登记特征</span><select id="view-feature"></select></label>
         <div class="view-row view-actions">
           <button type="button" id="view-test" data-i18n>用当前截图复测</button>
-          <button type="button" id="view-update-role" data-i18n>更新角色</button>
+          <button type="button" id="view-variant" data-i18n>用当前截图追加外观</button>
           <button type="button" id="view-locate" data-i18n>定位按钮</button>
+          <button type="button" class="view-remove" id="view-remove-feature" data-i18n>删除所选特征</button>
         </div>
         <details id="view-targets" hidden>
           <summary data-i18n>按钮目标</summary>
           <ul id="view-target-list"></ul>
         </details>
-        <details id="view-links" hidden>
-          <summary data-i18n>跳转关系</summary>
-          <ul id="view-link-list"></ul>
-        </details>
       </fieldset>
       </div>
     </div>
     <p id="view-status" role="status" aria-live="polite"></p>
+  </dialog>
+  <dialog id="view-samples" aria-labelledby="view-samples-title">
+    <div class="view-heading">
+      <h2 id="view-samples-title" data-i18n>识别样本</h2>
+      <form method="dialog"><button type="submit" data-i18n>关闭</button></form>
+    </div>
+    <div class="view-layout">
+      <div class="view-controls">
+        <div class="view-sample">
+          <p id="view-samples-empty-frame" data-i18n>抓取画面后选择正确的视图，也可以标为未知页。</p>
+          <img id="view-samples-preview" alt="" hidden>
+        </div>
+        <button type="button" id="view-samples-capture" data-i18n>抓取当前帧</button>
+        <label><span data-i18n>预期视图</span><select id="view-samples-expected" required></select></label>
+        <label><span data-i18n>样本说明（可选）</span><input type="text" id="view-samples-label" maxlength="120"></label>
+        <p id="view-samples-privacy" data-i18n>仅在点击保存时将完整原始截图存到本机。请先检查画面中的账号等隐私信息。</p>
+        <div class="view-row view-actions">
+          <button type="button" id="view-samples-save" aria-describedby="view-samples-privacy" data-i18n>保存当前截图</button>
+          <button type="button" id="view-samples-cancel" hidden data-i18n>取消</button>
+        </div>
+      </div>
+      <div class="view-controls">
+        <div class="view-row view-actions">
+          <button type="button" id="view-samples-refresh" data-i18n>刷新</button>
+          <button type="button" id="view-samples-select" data-i18n>选取前 12 张</button>
+          <button type="button" id="view-samples-replay" disabled data-i18n>回放所选样本</button>
+        </div>
+        <p id="view-samples-count"></p>
+        <ol id="view-samples-list"></ol>
+      </div>
+    </div>
+    <p id="view-samples-status" role="status" aria-live="polite"></p>
+  </dialog>
+  <dialog id="view-snapshots" aria-labelledby="view-snapshots-title">
+    <div class="view-heading">
+      <h2 id="view-snapshots-title" data-i18n>视图库快照</h2>
+      <form method="dialog"><button type="submit" data-i18n>关闭</button></form>
+    </div>
+    <div class="view-layout">
+      <div class="view-row">
+        <label class="view-grow"><span data-i18n>快照说明（可选）</span><input id="view-snapshot-label" maxlength="120"></label>
+        <button type="button" id="view-snapshot-create" data-i18n>创建快照</button>
+      </div>
+      <label><span data-i18n>本机快照</span><select id="view-snapshot-list"></select></label>
+      <p id="view-snapshot-counts"></p>
+      <div class="view-row view-actions">
+        <button type="button" id="view-snapshot-reveal" disabled data-i18n>定位文件</button>
+        <button type="button" class="view-remove" id="view-snapshot-restore" disabled data-i18n>恢复所选快照</button>
+      </div>
+    </div>
+    <p id="view-snapshots-status" role="status" aria-live="polite"></p>
   </dialog>
 </body>
 </html>

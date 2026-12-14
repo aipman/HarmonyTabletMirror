@@ -72,14 +72,54 @@ test('help gives the normal device workflow and skill is downloadable without em
   assert.equal(downloaded.content.at(-1).uri, 'hmt://artifacts/test');
 });
 
+for (const locale of ['zh-CN', 'en']) {
+  test(`downloaded ${locale} skill covers published tools and uses valid automation examples`, async () => {
+    let guide;
+    const tools = createMcpTools({}, {
+      async addArtifact({ data, name, mime }) {
+        guide = data.toString('utf8');
+        return { uri: 'harmony-mirror://artifacts/guide', name, mime, bytes: data.length };
+      },
+    }, locale);
+    const byName = new Map(tools.map(tool => [tool.name, tool]));
+    await byName.get('download_skill').handler();
+    const missing = tools.filter(tool => !guide.includes('`' + tool.name + '`')).map(tool => tool.name);
+    assert.deepEqual(missing, []);
+    const examples = new Set();
+    for (const [, name, json] of guide.matchAll(/`([a-z_]+)` +`(\{[^`\n]*\})`/g)) {
+      assert.ok(byName.has(name), name);
+      z.strictObject(byName.get(name).inputSchema).parse(JSON.parse(json));
+      examples.add(name);
+    }
+    for (const name of ['execute_step', 'link_views', 'run_test', 'navigate_to_view', 'replay_view_samples']) {
+      assert.ok(examples.has(name), 'Missing example for ' + name);
+    }
+    for (const status of ['passed', 'planned', 'not_executed', 'sent_unconfirmed', 'failedIndex']) {
+      assert.ok(guide.includes('`' + status + '`'), 'Missing result guidance for ' + status);
+    }
+  });
+}
+
 test('screenshot has compact default arguments, inline image, and a retrievable artifact', async () => {
   const { invoke, calls } = fixture();
   const result = await invoke('capture_frame', { grayscale: true });
   assert.deepEqual(calls, [['capture', { kind: 'frame', quality: 'compressed', grayscale: true }, undefined]]);
   assert.equal(result.structuredContent.width, 1024);
   assert.equal(result.structuredContent.height, 640);
+  assert.equal('viewport' in result.structuredContent, false);
   assert.ok(result.content.some(content => content.type === 'image' && content.mimeType === 'image/jpeg'));
   assert.ok(result.content.some(content => content.type === 'resource_link'));
+});
+
+test('capture_frame exposes the detected app viewport in normalized frame coordinates', async () => {
+  const viewport = { x: 1 / 3, y: 0, width: 1 / 3, height: 1 };
+  const { invoke } = fixture({
+    async capture() {
+      return { data: Buffer.from('image'), mime: 'image/png', width: 1920, height: 1280, viewport };
+    },
+  });
+  const result = await invoke('capture_frame', { quality: 'original' });
+  assert.deepEqual(result.structuredContent.viewport, viewport);
 });
 
 test('large screenshots and recordings use resources without embedding binary payloads', async () => {
@@ -98,6 +138,26 @@ test('large screenshots and recordings use resources without embedding binary pa
   assert.ok(files[0].name.endsWith('.webm'));
   assert.ok(video.content.some(content => content.type === 'resource_link'));
   assert.ok(video.content.every(content => content.type !== 'image'));
+});
+
+test('set_keep_awake controls only the active session and reports unavailable devices', async () => {
+  const calls = [];
+  const { invoke } = fixture({
+    async setKeepAwake(enabled) {
+      calls.push(enabled);
+      return enabled ? { enabled, status: 'enabled', timeoutMs: 3600000 } : { enabled, status: 'disabled' };
+    },
+  });
+  assert.ok((await invoke('help')).structuredContent.tools.includes('set_keep_awake'));
+  assert.equal((await invoke('set_keep_awake', { enabled: true })).structuredContent.timeoutMs, 3600000);
+  assert.equal((await invoke('set_keep_awake', { enabled: false })).structuredContent.enabled, false);
+  assert.throws(() => invoke('set_keep_awake', { enabled: 'true' }));
+  assert.throws(() => invoke('set_keep_awake', { enabled: true, deviceId: 'other' }));
+  assert.deepEqual(calls, [true, false]);
+  const unsupported = fixture({ setKeepAwake: async () => ({ enabled: false, status: 'unavailable' }) });
+  const failure = await unsupported.invoke('set_keep_awake', { enabled: true });
+  assert.equal(failure.isError, true);
+  assert.equal(failure.structuredContent.code, 'KEEP_AWAKE_UNAVAILABLE');
 });
 
 test('dispatches connected device, touch, and keyboard operations with exact normalized arguments', async () => {

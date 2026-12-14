@@ -6,10 +6,16 @@ const limitBytes = 64 * 1024 * 1024;
 const activeRequests = new WeakMap();
 
 function captureOptions(options) {
-  const { kind, quality = 'original', grayscale = false, durationSeconds } = options ?? {};
+  const { kind, quality = 'original', grayscale = false, durationSeconds, afterFrameNumber } = options ?? {};
   if (!['frame', 'video', 'pixels'].includes(kind)) throw new Error('采集类型必须是单帧或视频');
   if (quality !== 'original' && quality !== 'compressed') throw new Error('请选择原画质或压缩画质');
   if (typeof grayscale !== 'boolean') throw new Error('灰度参数必须是布尔值');
+  if (afterFrameNumber !== undefined) {
+    if (kind !== 'pixels' || !Number.isSafeInteger(afterFrameNumber) || afterFrameNumber < 1) {
+      throw new Error('仅像素采集支持指定正整数帧号');
+    }
+    return { kind, quality, grayscale, afterFrameNumber };
+  }
   if (kind !== 'video') return { kind, quality, grayscale };
   if (!Number.isFinite(durationSeconds) || durationSeconds < 1 || durationSeconds > 60) {
     throw new Error('录像长度必须在 1 至 60 秒之间');
@@ -19,7 +25,17 @@ function captureOptions(options) {
 
 function captureResult(result, options) {
   if (typeof result?.error === 'string') throw new Error(result.error.slice(0, 300) || '画面采集失败');
-  const { data, mime, width, height } = result ?? {};
+  const { data, mime, width, height, frameId, capturedAt, attempt } = result ?? {};
+  if (result?.unchanged !== undefined) {
+    const frameNumber = typeof frameId === 'string' ? Number(frameId.split(':').at(-1)) : NaN;
+    if (result.unchanged !== true || options.kind !== 'pixels' || options.afterFrameNumber === undefined ||
+        !Number.isSafeInteger(attempt) || !Number.isFinite(capturedAt) || frameId !== attempt + ':' + frameNumber ||
+        !Number.isSafeInteger(frameNumber) || frameNumber < 1 || frameNumber > options.afterFrameNumber ||
+        data !== undefined) {
+      throw new Error('投屏页面返回了无效或过大的采集结果');
+    }
+    return { unchanged: true, frameId, capturedAt, attempt };
+  }
   const expectedMime = options.kind === 'video' ? 'video/webm'
     : options.kind === 'pixels' ? 'image/rgba'
       : options.quality === 'compressed' ? 'image/jpeg' : 'image/png';
@@ -28,9 +44,16 @@ function captureResult(result, options) {
       (options.kind === 'pixels' && data.byteLength !== width * height * 4)) {
     throw new Error('投屏页面返回了无效或过大的采集结果');
   }
-  const { frameId, capturedAt, attempt } = result;
   const resultMetadata = Number.isFinite(capturedAt) && Number.isSafeInteger(attempt) && typeof frameId === 'string'
     ? { frameId, capturedAt, attempt } : {};
+  if (options.kind === 'frame' && result.viewport !== undefined) {
+    const { x, y, width, height } = result.viewport ?? {};
+    if (![x, y, width, height].every(Number.isFinite) || x < 0 || y < 0 || width <= 0 || height <= 0 ||
+        x + width > 1 || y + height > 1) {
+      throw new Error('投屏页面返回了无效或过大的采集结果');
+    }
+    resultMetadata.viewport = { x, y, width, height };
+  }
   return { data: Buffer.from(data), mime, width, height, ...resultMetadata };
 }
 

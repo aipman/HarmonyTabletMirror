@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f7fb">
+  <link rel="icon" href="/mark.svg" type="image/svg+xml">
+  <title>Depth Lab · 界面深度实验室</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <img src="/mark.svg" alt="" width="36" height="36">
+    <h1>Depth Lab</h1>
+    <span class="subtitle">界面深度实验室</span>
+    <div class="fill"></div>
+    <span id="connection"><b></b>本地预览</span>
+    <button id="import" class="primary"><i data-lucide="image-plus"></i>导入截图</button>
+    <input type="file" id="file" accept="image/png,image/jpeg,image/webp,image/avif" hidden>
+  </header>
+  <main>
+    <section id="stage" aria-label="三维截图工作区">
+      <div id="viewport">
+        <canvas id="scene" aria-label="鼠标拖动旋转，滚轮缩放，点击选择特征点"></canvas>
+        <svg id="leaders" aria-hidden="true"></svg>
+        <div id="labels" aria-hidden="true"></div>
+        <div id="markers"></div>
+      </div>
+      <nav class="float" aria-label="显示模式">
+        <button data-mode="flat"><i data-lucide="image"></i>原图</button>
+        <button data-mode="space" class="selected"><i data-lucide="box"></i>3D 分层</button>
+        <button data-mode="map"><i data-lucide="layers"></i>深度图</button>
+      </nav>
+      <div id="empty" hidden>
+        <i data-lucide="image-plus"></i>
+        <strong>拖入或粘贴一张 App 截图</strong>
+        <span>图像仅在本机处理</span>
+      </div>
+      <div id="guides" class="float">
+        <button id="minus" title="缩小" aria-label="缩小"><i data-lucide="minus"></i></button>
+        <button id="zoom" title="还原缩放比例">100%</button>
+        <button id="plus" title="放大" aria-label="放大"><i data-lucide="plus"></i></button>
+        <span></span>
+        <button id="fit" title="适应画布" aria-label="适应画布"><i data-lucide="maximize"></i></button>
+        <button id="resetView" title="恢复默认视角" aria-label="恢复默认视角"><i data-lucide="rotate-ccw"></i></button>
+      </div>
+      <svg id="axes" viewBox="0 0 84 84" aria-hidden="true"></svg>
+      <div id="gesture"><i data-lucide="mouse"></i><span>拖动旋转 · 滚轮缩放 · 点击取点</span></div>
+      <div id="dragInfo" hidden>松开以导入截图</div>
+    </section>
+    <aside>
+      <section class="source">
+        <div class="heading"><h2>截图来源</h2>
+          <button id="restore" class="link" title="重新载入本机投屏快照"><i data-lucide="refresh-cw"></i>载入快照</button>
+        </div>
+        <div class="sourceRow">
+          <div class="preview"><canvas id="thumb"></canvas></div>
+          <div class="fileInfo">
+            <strong id="fileName">等待截图</strong>
+            <div id="size">—</div>
+          </div>
+          <label class="check" id="cropLabel" hidden>裁出应用<input type="checkbox" id="crop" checked><b></b></label>
+        </div>
+      </section>
+      <section>
+        <div class="heading">
+          <h2>深度参数</h2>
+          <button id="defaults" class="link" title="恢复默认参数"><i data-lucide="rotate-ccw"></i>重置</button>
+        </div>
+        <label for="method">估计方法</label>
+        <div class="select">
+          <i data-lucide="scan"></i>
+          <select id="method">
+            <option value="structure">界面结构</option>
+            <option value="gray">灰度映射</option>
+            <option value="contrast">局部对比度</option>
+          </select>
+          <i data-lucide="chevron-down"></i>
+        </div>
+        <p id="explain"></p>
+        <div class="param">
+          <label for="strength">深度倍率</label>
+          <output for="strength" id="multiplier"></output>
+          <input id="strength" type="range" min="0" max="200" value="100" step="5">
+        </div>
+        <div class="param" id="sensitivityRow">
+          <label for="sensitivity">边界灵敏度</label>
+          <output for="sensitivity" id="amount"></output>
+          <input id="sensitivity" type="range" min="1" max="100" value="60">
+        </div>
+      </section>
+      <section id="layerSection">
+        <div class="heading">
+          <h2>深度图层</h2>
+          <label class="check" id="tagLabel">标注<input type="checkbox" id="tags" checked><b></b></label>
+        </div>
+        <div id="layerList"></div>
+        <div id="scale" hidden><div></div><span>低 0.00</span><span>1.00 高</span></div>
+        <p id="notice" hidden>未检测到闭合区域，可调整灵敏度或切换方法。</p>
+      </section>
+      <section class="compare">
+        <div class="heading">
+          <h2>特征对比</h2>
+          <button id="clear" class="link" hidden>清除</button>
+        </div>
+        <div id="tip"><i data-lucide="scan-search"></i>点击截图选取两点，比较局部灰度和周边深度。</div>
+        <div id="points"></div>
+        <div id="scores" hidden></div>
+      </section>
+    </aside>
+  </main>
+  <div id="toast" role="status" hidden></div>
+  <script type="module" src="/main.js"></script>
+</body>
+</html>

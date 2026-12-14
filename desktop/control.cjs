@@ -84,11 +84,11 @@ async function runControlCommand(hdcPath, deviceId, command, { signal, includeCo
   if (failure) throw new Error(`设备控制失败：${failure.slice(0, 500)}`);
 }
 
-async function sendControl(hdcPath, deviceId, action, physicalWidth, physicalHeight) {
+async function sendControl(hdcPath, deviceId, action, physicalWidth, physicalHeight, signal) {
   validateDeviceId(deviceId);
   if (action?.kind !== 'key' || action.key !== 'recent') {
     const args = inputArguments(action, physicalWidth, physicalHeight);
-    return runControlCommand(hdcPath, deviceId, ['uitest', 'uiInput', ...args]);
+    return runControlCommand(hdcPath, deviceId, ['uitest', 'uiInput', ...args], { signal });
   }
   if (![physicalWidth, physicalHeight].every(size => Number.isSafeInteger(size) && size > 4)) {
     throw new Error('未获取设备屏幕分辨率。');
@@ -97,7 +97,7 @@ async function sendControl(hdcPath, deviceId, action, physicalWidth, physicalHei
   const bottom = String(physicalHeight - 2);
   const raised = String(Math.round(physicalHeight * 0.76));
   // Gesture navigation opens Recents when the bottom-edge swipe pauses before release.
-  return runControlCommand(hdcPath, deviceId, ['uinput', '-T', '-m', center, bottom, center, raised, '-k', '650', '380']);
+  return runControlCommand(hdcPath, deviceId, ['uinput', '-T', '-m', center, bottom, center, raised, '-k', '650', '380'], { signal });
 }
 
 async function sendText(hdcPath, deviceId, text, signal) {
@@ -112,4 +112,4 @@ async function sendText(hdcPath, deviceId, text, signal) {
   });
 }
 
-module.exports = { maxInputTextLength, sendControl, sendText };
+module.exports = { maxInputTextLength, pixel, sendControl, sendText };

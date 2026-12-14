@@ -46,7 +46,49 @@ test('attributes live tool activity to the initializing MCP client', async t => 
   await clients[0].callTool({ name: 'artifact_test', arguments: { body: 9 } });
   assert.equal(activity.at(-1).agent, 'navigation-agent');
   assert.equal(activity.at(-1).status, 'failed');
+  assert.equal(activity.at(-1).response.reason, 'invalid_tool_call');
   assert.ok(activity.every(entry => !JSON.stringify(entry).includes('private')));
+});
+
+test('MCP activity includes safe structured details without credentials, input, or pixels', async t => {
+  const events = [];
+  const server = await startMcpServer({
+    host: '127.0.0.1', port: 0, onActivity: entry => events.push(entry),
+    tools: () => [
+      { name: 'capture_frame', description: 'Test frame', inputSchema: { quality: z.string() },
+        handler: async () => ({
+          structuredContent: { ok: true, width: 120, height: 80, token: 'private', name: server.token,
+            message: 'Authorization: Bearer private', artifact: { name: 'frame.png', bytes: 20,
+              url: 'https://example.invalid/?password=private', base64: 'private' } },
+          content: [{ type: 'image', mimeType: 'image/png', data: 'cHJpdmF0ZQ==' }],
+        }) },
+      { name: 'input_text', description: 'Test input', inputSchema: { text: z.string() },
+        handler: async ({ text }) => ({ isError: true, structuredContent: { ok: false, name: text, message: text },
+          content: [{ type: 'text', text }] }) },
+      { name: 'tap', description: 'Test error', inputSchema: { x: z.number() },
+        handler: async () => { throw Object.assign(new Error('private'), { code: 'NOT_CONNECTED' }); } },
+    ],
+  });
+  t.after(() => server.close());
+  const client = new Client({ name: 'mirror-test', version: '1' });
+  t.after(() => client.close());
+  await client.connect(new StreamableHTTPClientTransport(new URL(server.url), {
+    requestInit: { headers: authenticated(server) },
+  }));
+  const result = await client.callTool({ name: 'capture_frame', arguments: { quality: 'original', password: 'private' } });
+  assert.equal(result.structuredContent.name, server.token);
+  assert.deepEqual(events[0].args, { quality: 'original' });
+  assert.deepEqual(events[1].args, events[0].args);
+  assert.equal(events[1].response.width, 120);
+  assert.equal(events[1].response.artifact.bytes, 20);
+  await client.callTool({ name: 'input_text', arguments: { text: 'private' } });
+  assert.equal(events.at(-1).response.ok, false);
+  await client.callTool({ name: 'tap', arguments: { x: 0.2 } });
+  assert.deepEqual(events.at(-1).args, { x: 0.2 });
+  assert.equal(events.at(-1).response.code, 'NOT_CONNECTED');
+  assert.equal(events.at(-1).status, 'failed');
+  assert.doesNotMatch(JSON.stringify(events), /private|cHJpdmF0ZQ==|Authorization/);
+  assert.ok(!JSON.stringify(events).includes(server.token));
 });
 
 function authenticated(server, headers = {}) {
@@ -84,8 +126,9 @@ test('registers a screenshot feature over MCP and reads it from the desktop view
     frameId: 'live', sessionId: 'device-session', grayscale: false };
   const service = createViewService({ capture: async () => frame });
   t.after(() => service.close());
+  const activity = [];
   const server = await startMcpServer({
-    host: '127.0.0.1', port: 0, tools: api => createMcpTools({
+    host: '127.0.0.1', port: 0, onActivity: entry => activity.push(entry), tools: api => createMcpTools({
       capture: async () => frame,
       view: (name, args, context) => service.call(name, args, context),
     }, api),
@@ -111,8 +154,14 @@ test('registers a screenshot feature over MCP and reads it from the desktop view
       region: { x: 0, y: 0, width: 0.5, height: 0.5 } },
   });
   assert.match(previewRef, /^harmony-mirror:/);
+  assert.equal(activity.at(-1).args.feature.region.width, 0.5);
+  assert.equal(activity.at(-1).response.featureId, featureId);
+  const variant = await call('add_view_feature_variant', { featureId, frameRef: artifact.uri });
+  assert.equal(variant.variantOf, featureId);
+  assert.equal(variant.role, 'required');
   const result = await call('recognize_view', { appId: 'game' });
   assert.equal(result.viewId, viewId);
+  assert.equal(result.matches[0].featureCount, 1);
   await call('update_view', { viewId, viewType: 'logo', description: 'Startup logo' });
   const startup = await client.callTool({ name: 'recognize_view', arguments: { appId: 'game' } });
   assert.deepEqual(startup.content.map(item => item.type), ['text']);
@@ -125,10 +174,24 @@ test('registers a screenshot feature over MCP and reads it from the desktop view
   const details = await service.call('getViewDetails', { viewId });
   assert.equal(details.view.groupId, null);
   assert.equal(details.view.features[0].featureId, featureId);
+  const system = await call('create_view', { appId: '@device', name: 'Home screen' });
+  await call('link_views', { fromViewId: viewId, toViewId: system.viewId, action: 'Home' });
+  await call('create_view_feature', {
+    viewId: system.viewId, frameRef: artifact.uri, feature: { kind: 'color', role: 'required',
+      region: { x: 0.5, y: 0.5, width: 0.5, height: 0.5 } },
+  });
+  const all = await call('recognize_view', { previousViewId: viewId });
+  assert.deepEqual(activity.at(-1).response.matches, all.matches);
+  assert.equal(all.status, 'ambiguous');
+  assert.deepEqual(all.matches.map(match => match.appId), ['game', '@device']);
+  assert.equal(all.matches[0].description, 'Startup logo');
+  assert.equal((await call('recognize_view', { appId: '@device' })).viewId, system.viewId);
+  assert.equal((await call('get_view_details', { viewId: system.viewId })).links[0].fromViewId, viewId);
   const rejected = await client.callTool({ name: 'test_view_feature',
     arguments: { featureId, frameRef: previewRef } });
   assert.equal(rejected.isError, true);
   assert.equal(rejected.structuredContent.code, 'FRAME_EXPIRED');
+  assert.equal(activity.at(-1).response.code, 'FRAME_EXPIRED');
 });
 
 test('rejects missing/incorrect tokens, external Origins and unrelated Host headers', async t => {

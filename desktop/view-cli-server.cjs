@@ -4,7 +4,7 @@ const { createServer } = require('node:http');
 const { randomBytes, randomUUID, timingSafeEqual } = require('node:crypto');
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { viewTools, visionError } = require('./view-contract.cjs');
+const { localViewTools: viewTools, visionError } = require('./view-contract.cjs');
 
 const portFile = 'view-cli.json';
 const maxRequest = 64 * 1024;

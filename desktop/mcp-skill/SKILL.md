@@ -10,7 +10,7 @@ description: Use when an agent needs to inspect or operate a USB-connected Harmo
 1. 在桌面软件右下角勾选「启用 MCP 服务」，使用「一键复制提示词接入 Agent」获取当前地址与授权。将 MCP 传输方式设为 Streamable HTTP，并在请求中使用 `Authorization: Bearer <TOKEN>`。端口或监听地址改变后，在桌面重新复制接入信息。
 2. 先调用 `help` 核对工具列表和上传地址。调用 `list_devices` 获取设备 ID 和当前投屏的 `activeDeviceId`，根据用户指定的目标选择设备。存在多台设备且目标不明时，请用户明确设备。
 3. 确认设备已授权 USB 调试。在鸿蒙设备打开「鸿蒙USB投屏」，点击「开启投屏」，按提示同意系统录屏授权。用 `connect` 连接设备。桌面已有同一设备的画面时，可直接调用采集或控制工具。
-4. 已登记的应用先用 `recognize_view` 检查当前画面和操作结果。遇到未知画面时用 `capture_frame`。用 `disconnect` 结束投屏会话。
+4. 用 `list_devices` 再核对 `activeDeviceId`。只操作用户明确选中的设备。投屏默认尝试临时常亮，用 `set_keep_awake` `{"enabled":true}` 切换，关闭传 `false`。结束时先 `disconnect` 再拔线，便于恢复原有熄屏设置。常亮不会解锁设备。
 
 ## 采集画面
 
@@ -23,24 +23,66 @@ description: Use when an agent needs to inspect or operate a USB-connected Harmo
 
 不超过 8 MiB 的文件可以把 `artifact.uri` 交给支持 MCP 资源的客户端调用 `resources/read`。较大的录像用 `artifact.url` 下载，并附带 MCP 接入时使用的 Bearer 头。需要把录屏或截图作为证据时，先下载并保存。临时文件闲置 30 分钟或服务关闭后失效。`download_skill` 用相同方式提供本文件。
 
-## 本地识别视图和按钮
+## 先判断任务
 
-游戏或自绘界面可直接从投屏像素识别。颜色、图像模板、轮廓和中英文 OCR 在桌面端本地运行。
+- 已有视图库时，先用 `recognize_view` `{"mode":"fast"}` 获取候选，再用 `get_view_details` 查看目标和跳转。已知起点和按钮时可直接调用 `execute_step`，它会复核起点、定位按钮、点击一次并等待结果。
+- 扫描新页面时，用 `capture_frame` 获取截图，按下文登记视图、特征和跳转，标出需要人复核的项目。先试跑单步，确认后再批量测试。
+- 用 `help` 核对当前服务提供的工具。`download_skill` 返回本指南的资源链接。下文尖括号中的 ID 和 URI 都要替换成实际返回值。
 
-先调用 `recognize_view`。命中 `viewType: "loading"` 或 `"logo"` 时，按返回的 `retryAfterMs` 等待后重试识别。正常转场只需要文本结果，只有持续未识别、出现歧义或需要登记新的视觉特征时才调用 `capture_frame`。为每个应用登记实际出现的 Logo 和加载页，使用固定的标题、标记或局部轮廓识别，别把动画中的内容当成必要特征。
+## 执行测试与判断结果
 
-命中时，`matchFeature` 给出对应高亮区域的特征 ID、类型（`kind`）、匹配度（`score`）及登记阈值（`threshold`）。调试多特征视图时，可用 `diagnostics: true` 查看每条证据的类型和匹配结果。
+已登记的跳转直接用 `execute_step` `{"linkId":"<linkId>"}`。仅可另加 `timeoutMs` 或 `stableFrames`。没有跳转记录时，用起点、点击目标和预期结果描述一次操作。
 
-探索页面时，确认一项就写入一项。遇到新页面先用 `create_view` 登记名称、`viewType` 和简短 `description`。有新观察时用 `update_view` 更新说明。看到一个按钮、状态或辨识特征，就用 `create_view_feature` 写入该视图，尚待验证的特征先用 `role: "draft"`。同一画面里的多个项目复用同一个 `artifact.uri`。独立样本复测后再用 `set_view_feature_role` 升级，确认跳转后立即调用 `link_views`。桌面视图树会随每次写入更新。
+`execute_step` `{"fromViewId":"<数据页ID>","action":{"type":"tap","targetId":"地块入口"},"expect":{"viewId":"<地块页ID>"},"timeoutMs":3000,"stableFrames":2}`
 
-1. 调用 `list_feature_algorithms` 查看参数。登记视图后用 `capture_frame` 保存一张彩色参考帧，复测时再取独立样本。
-2. 用 `create_view_feature` 登记必要的视图证据。示例结构为 `{"viewId":"<ID>","frameRef":"<artifact.uri>","feature":{"kind":"template","region":{"x":0.05,"y":0.12,"width":0.15,"height":0.1},"role":"required"}}`。以实际截图框选，区域以设备画面归一化宽高表示。
-3. 为按钮特征指定 `targetId`，可选填 `state`，例如同一目标的 `ready` 和 `done`。按钮可移动时加 `searchRegion`。文字特征提供 `params.expectedText`，默认整行匹配。`textMode: "sparse"` 可用来扫描短词。用 `probe_view_features` 对比标注为 `expected: true` 或 `false` 的样本，再用 `test_view_feature` 独立复测。
-4. 操作前调用 `recognize_view`。用 `get_view_details` 读取 `view.targets` 中的按钮。目标带 `point` 时，在同一视图和画面比例下可直接点击保存的位置。布局有变化、需要确认按钮状态或目标缺少 `point` 时，再传 `viewId`、`targetId` 调用 `locate_view_target`。可加 `sameRowAs` 将查找限制在另一目标所在行。操作后重新识别核对结果，出现 `ambiguous` 或 `unrecognized` 时等画面稳定后重试。
+按钮必须已登记。可以用 `fromView` 和 `expect.view` 传唯一名称，用 `appId` 限定应用。跨应用或同名页面优先用 ID。同页状态切换必须指定同一按钮的不同起止状态。列表中有重复按钮时，直接步骤的 `action.sameRowAs` 指向同一行的定位目标。
 
-`list_views` 查询已登记特征，`set_view_feature_role` 更新必要、辅助或待验证角色。`link_views` 记录同一应用内的跳转，配合 `recognize_view.previousViewId` 优先比较相关视图。
+`execute_step` `{"fromViewId":"<列表页ID>","action":{"type":"tap","targetId":"switch","state":"off","sameRowAs":"row-A"},"expect":{"viewId":"<列表页ID>","targetId":"switch","state":"on"}}`
 
-`list_view_library` 浏览与桌面树形界面共用的应用、视图组和视图。`create_view_group` 用 `appId` 和 `name` 创建分组。创建视图时可指定 `groupId`，也可以用 `move_view` 调整现有视图的分组。用 `groupId: null` 放回「未分组」。移动分组保留视图 ID、特征和跳转关系。
+- `run_test` `{"steps":[{"linkId":"<数据到地块>"},{"linkId":"<地块到详情>"}]}` 一次传 1 至 32 条首尾相接的步骤。先检查整条计划，再按顺序执行，首次失败即停。
+- `navigate_to_view` `{"viewId":"<详情页ID>","dryRun":true}` 从当前页沿可执行跳转规划最短路径。也可用唯一名称 `destination`。核对 `linkIds` 和每一步的影响，尤其是跨应用、提交或删除操作。只有用户授权执行整条路径时才传 `dryRun:false` 或省略该参数。`maxSteps` 默认 8，范围 1 至 16。
+- 步骤只支持点击。`timeoutMs` 范围 300 至 30000，默认 3000。`stableFrames` 范围 1 至 5，默认要求连续两张不同的新帧满足预期。验证期间不要并发发送其他输入。原始 `tap` 等命令只确认输入发送，结果需另行验证。
+
+读取 `structuredContent`，包括 `isError: true` 的响应。批量执行失败时，按从 0 开始的 `failedIndex` 读取 `steps[failedIndex]` 中的状态、`diagnostics` 和 `evidenceRef`。预检返回 `DISCONNECTED_STEPS` 且 `steps` 为空时，尚未发送输入，先修正相邻步骤的页面或状态衔接。
+
+| status | 处理 |
+| --- | --- |
+| `passed` | 已验证预期条件。记录 `observed`、`checkedFrames` 和 `elapsedMs` 等可用信息。 |
+| `planned` | 仅规划了路径，未发送输入。 |
+| `not_executed` | 当前步骤未点击。先解决 `reason` 指示的起点、按钮、会话或计划问题。 |
+| `sent_unconfirmed` | 可能已点击。先核实现状，禁止盲目重试或重复提交。 |
+| `failed` | 前面的步骤可能已经生效。检查失败步骤的状态，从已确认的位置恢复。 |
+
+`STALE_FRAME` 表示画面过旧，`NO_NEW_FRAME` 表示未检查到操作后的新帧。检查投屏、设备和方向，等待新帧。优先查看 `diagnostics.candidates`、`diagnostics.evidence` 和 `evidenceRef`。有截图引用时可直接用 `resources/read` 或作为 `frameRef`。缺少证据时重新抓帧。遇到请求超时或连接中断也先核对现状。
+
+## 本地识别与建库
+
+1. `list_view_library` 浏览应用和分组。用 `list_views` 加 `appId` 读取该应用的视图及出向跳转。系统桌面、最近任务等使用 `@device`。`recognize_view` 省略 `appId` 时搜索所有应用和设备视图，跨应用跳转后避免沿用旧应用过滤条件。
+2. 默认 `normal` 按已登记策略匹配。`fast` 和 `expected` 默认只查局部区域和映射后的应用窗口。`expected` 需传 `expectedViewId`，仍需核对实际 `viewId`。`previousViewId` 提高上个视图及相邻页的检查优先级。`scope.complete=false` 表示搜索范围受限。漏识别时用 `exhaustive` 复核全部候选，必要时指定 `searchMode` 为 `auto`、`local` 或 `full`。全屏搜索成本较高，共用图标容易误命中。
+3. `matches` 按 `similarity` 降序排列。部分特征命中即可入选，相似度为命中分数之和除以参与匹配的特征组数。单个共用图标也可能得到 100%。用 `diagnostics:true` 检查各特征及 `searchStage`。遇到多候选、`ambiguous`、`needsReview` 或描述不符时抓帧核对标题、布局、弹窗和上一步操作。加载页和 Logo 页可按 `retryAfterMs` 等待再识别。
+4. 确认新页面后用 `create_view` 登记 `appId`、`name`、`description` 和 `viewType`（`page`、`loading`、`logo`）。同应用同名会复用旧记录。用 `update_view` 修正名称、类型和说明。分组用 `create_view_group`、`rename_view_group`、`move_view`，移到未分组传 `groupId:null`。`remove_view_group` 保留组内视图。
+5. 用 `list_feature_algorithms` 查参数。颜色、模板、轮廓和中英文 OCR 均在本机运行。先用 `probe_view_features` 比较独立正样本和相邻页负样本。避免多个视图依赖同一个底栏或标题。把旧页误命中的新帧作为负样本，检查是否确为新页，再修正旧特征。
+6. `create_view_feature` `{"viewId":"<视图ID>","frameRef":"<artifact.uri>","feature":{"kind":"template","role":"draft","region":{"x":0.05,"y":0.12,"width":0.15,"height":0.1},"params":{"colorWeight":0.5}}}` 用彩色参考帧提取特征。`region`、可选的 `searchRegion` 和点击坐标均相对整帧归一化，即使返回了 `viewport` 也一样。模板 `colorWeight` 默认为 0，同形异色可从 0.5 起试。文字特征提供 `params.expectedText`。微动区域可传同一会话的 `sampleFrameRefs`，最多 4 张。
+7. 页面证据不填 `targetId`。按钮特征填 `targetId`，可加 `state`。用 `test_view_feature` 在独立截图上复测，再用 `set_view_feature_role` 将 `draft` 调成 `required` 或 `support`。深浅色等替代外观用 `add_view_feature_variant` `{"featureId":"<特征ID>","frameRef":"<新截图URI>"}`，命中任一外观只计一次。每个可执行页面和按钮都需要 `required` 证据。
+8. `get_view_details` 返回 `view.targets` 及进出跳转。`locate_view_target` 用 `viewId`、`targetId` 和可选的 `sameRowAs` 在同一帧严格检查父页和按钮。出现 `view_not_confirmed` 或位置歧义时停下核查，避免点击旧 `point`。
+
+## 换设备后排查漏识别
+
+1. 在同一张彩色原图上用 `test_view_feature` 对比 `local` 和 `full` 的 `searchedRegion`、`bounds`、`score` 和阈值。先检查搜索框是否覆盖实际图标。底栏常共用选中色，全屏查色只用于诊断，不能据此判定当前页。
+2. 横屏平板换到竖屏手机后，小范围页面特征可能在局部未命中时再按应用窗口投影。证据中的 `inferredViewport` 表示旧记录缺少窗口信息，临时按居中的 1:2 竖窗估算。核实截图，尤其是标签位置和底部留白。此估算不用于定位按钮。
+3. 部分命中可列为页面候选，执行前仍需核对必需特征。跨屏布局差别较大时，用 `add_view_feature_variant` 给原特征补一份手机外观，显式传新帧的 `region` 和 `searchRegion`。保留原阈值，先用另一帧和相邻页面回放，确认没有串页。
+
+## 登记跳转与人工纠错
+
+`link_views` `{"fromViewId":"<数据页ID>","toViewId":"<地块页ID>","targetId":"地块入口","action":"打开地块","timeoutMs":3000}`
+
+支持跨应用及设备系统视图。这里的 `action` 是说明文字。省略 `targetId` 只记关系，不能执行。可用 `fromState` 限定起始状态，用 `expectTargetId` 和 `expectState` 验证到达后的按钮。保存返回的 `linkId`。同页切换须指定同一目标和两个不同状态。
+
+- 让人核对新页面的说明、可疑命中和跳转终点。`update_view_feature` 可修正参数、搜索范围 `searchRegion`、角色和目标状态。修改按钮标识或状态会同步同组外观。改变提取区域 `region` 时，先建新特征并复测，再停用旧特征。
+- 用 `unlink_views` 按 `linkId` 解除错误关系，确认后再用 `remove_view_feature` 删除特征。`remove_view` 会连同特征和所有进出关系一起删除。批量纠错前可请用户在桌面创建视图库快照，恢复仅限本机。
+- `replay_view_samples` `{"samples":[{"frameRef":"<截图URI>","expectedViewId":"<正确页ID>"},{"frameRef":"<未知页截图URI>","expectedViewId":null}]}` 离线回放 1 至 12 张，比较修正前后的 `counts.correct`、`wrong`、`missed`、`ambiguous` 和每项候选。回放不会操作设备。
+- 经用户同意保留完整截图时，用 `save_view_sample` 提交 `frameRef`、`expectedViewId` 和可选 `label`。未知页传 `null`。本地样本独立于分享的视图库快照。用 `list_view_samples` 查元数据，用 `label_view_sample` 修正标注，复测时传 `{"samples":[{"sampleId":"<样本ID>"}]}`。`expectedMissing` 表示原标注视图已删除。用 `remove_view_sample` 移除不再需要的本地样本。
+- `release_artifacts` `{"uris":["<artifact.uri>"]}` 释放用完的临时截图、预览或录像。截图等临时资源和上传共用 64 个文件名额。先保存所需证据，释放后原 URI 失效。
 
 ## 操作设备
 
@@ -77,7 +119,7 @@ curl --fail --request POST \
 
 ## 处理失败
 
-- USB 设备列表为空时检查数据线和调试授权。正在使用另一台设备时，先断开现有投屏会话。
+- USB 设备列表为空时检查数据线和调试授权。若当前投屏是另一台设备，暂停操作，确认用户允许切换后再连接目标设备。
 - 采集提示无画面时，让用户完成录屏授权并等到桌面收到首帧，再试 `capture_frame`。
 - 触控工具报连续触控未就绪时，核对桌面触控状态。无法确认动作是否执行时先取帧再决定是否重试。
 - 安装失败时保留设备返回的具体签名、兼容性或权限错误。出现设备锁屏时请用户解锁。

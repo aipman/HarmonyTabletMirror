@@ -4,7 +4,8 @@ const { randomUUID } = require('node:crypto');
 const path = require('node:path');
 const { Worker } = require('node:worker_threads');
 const { viewSchemas, visionError } = require('./view-contract.cjs');
-const { algorithms } = require('./view-matching.cjs');
+const { algorithms, defaultSearchMode } = require('./view-matching.cjs');
+const { createAutomation } = require('./view-automation.cjs');
 
 const frameLifetime = 5 * 60 * 1000;
 const maxFrameBytes = 40 * 1024 * 1024;
@@ -78,8 +79,14 @@ function createMatcher() {
   return { run, close };
 }
 
-function createViewService({ file, legacyFile, capture, isCurrent = () => true, onChanged, onRecognized }) {
+function createViewService({ file, legacyFile, capture, withInput, isCurrent = () => true, onChanged, onRecognized }) {
   const references = new Map();
+  let sampleStore;
+  function localSamples() {
+    sampleStore ??= require('./view-samples.cjs').createSampleStore(
+      file && path.join(path.dirname(file), 'private', path.basename(file) + '.samples.sqlite'));
+    return sampleStore;
+  }
   const matcher = createMatcher();
   let database;
   let persistence;
@@ -101,11 +108,29 @@ function createViewService({ file, legacyFile, capture, isCurrent = () => true, 
     return database;
   }
 
-  function update(change, signal) {
+  function serialized(signal, operation) {
     const mutation = writeTail.then(async () => {
       signalCheck(signal);
-      const data = structuredClone(await store());
-      const value = change(data);
+      return operation(await store());
+    });
+    writeTail = mutation.catch(() => {});
+    return mutation;
+  }
+
+  async function snapshotOperation(operation) {
+    if (!persistence) throw visionError('SNAPSHOT_UNAVAILABLE', '快照需要本地 SQLite 视图库');
+    try {
+      return await operation(persistence);
+    } catch (error) {
+      if (error.code?.startsWith('SNAPSHOT_')) throw error;
+      throw visionError('SNAPSHOT_FAILED', '快照操作失败，请检查本机存储空间和文件权限');
+    }
+  }
+
+  function update(change, signal) {
+    return serialized(signal, async current => {
+      const data = structuredClone(current);
+      const value = await change(data);
       signalCheck(signal);
       try {
         persistence?.save(data);
@@ -121,8 +146,6 @@ function createViewService({ file, legacyFile, capture, isCurrent = () => true, 
       }
       return value;
     });
-    writeTail = mutation.catch(() => {});
-    return mutation;
   }
 
   function getView(data, id) {
@@ -139,6 +162,92 @@ function createViewService({ file, legacyFile, capture, isCurrent = () => true, 
     throw visionError('FEATURE_NOT_FOUND', '找不到已登记的特征');
   }
 
+  function featureOwner(data, feature) {
+    return data.views.find(view => view.features.includes(feature));
+  }
+
+  function validateLink(data, link) {
+    const from = getView(data, link.fromViewId);
+    const to = getView(data, link.toViewId);
+    if (!link.targetId) {
+      if (link.fromState || link.expectTargetId || link.expectState || link.timeoutMs !== undefined) {
+        throw visionError('INVALID_ARGUMENT', '只有指定 targetId 的跳转才能设置状态、预期按钮或超时');
+      }
+      return;
+    }
+    if (link.expectState && !link.expectTargetId) {
+      throw visionError('INVALID_ARGUMENT', '指定 expectState 时必须同时指定 expectTargetId');
+    }
+    if (from === to && (!link.fromState || !link.expectState || link.targetId !== link.expectTargetId ||
+        link.fromState === link.expectState)) {
+      throw visionError('INVALID_ARGUMENT', '同页跳转需要指定同一按钮的不同起始和预期状态');
+    }
+    const required = (view, targetId, state) => view.features.some(item =>
+      item.role === 'required' && item.targetId === targetId && (!state || item.state === state));
+    if (!required(from) || !required(to)) {
+      throw visionError('LINK_VIEW_NOT_READY', '可执行跳转的起点和终点均需有必要的页面特征');
+    }
+    if (!required(from, link.targetId, link.fromState) || (link.sameRowAs && !required(from, link.sameRowAs)) ||
+        (link.expectTargetId && !required(to, link.expectTargetId, link.expectState))) {
+      throw visionError('LINK_TARGET_NOT_READY', '跳转指定的按钮及状态需有必要特征');
+    }
+  }
+
+  function checkFeatureLinks(data, view) {
+    for (const link of data.links) {
+      if (!link.targetId || (link.fromViewId !== view.viewId && link.toViewId !== view.viewId)) continue;
+      try {
+        validateLink(data, link);
+      } catch (error) {
+        if (!['LINK_VIEW_NOT_READY', 'LINK_TARGET_NOT_READY'].includes(error.code)) throw error;
+        throw visionError('FEATURE_IN_USE', '该特征被可执行跳转使用，请先补充必要特征或解除关联');
+      }
+    }
+  }
+
+  function variantRoot(view, feature) {
+    const base = view.features.find(item => item.featureId === feature.variantOf);
+    if (!base || base.targetId !== feature.targetId || base.state !== feature.state) {
+      throw visionError('INVALID_ARGUMENT', '不同外观必须属于同一视图、按钮和状态');
+    }
+    return base.variantOf ?? base.featureId;
+  }
+
+  function editFeature({ featureId, role, targetId, state, params, searchRegion }, { signal }) {
+    return update(data => {
+      const item = getFeature(data, featureId);
+      const view = featureOwner(data, item);
+      const root = item.variantOf ?? featureId;
+      for (const other of view.features) {
+        if ((other.variantOf ?? other.featureId) !== root) continue;
+        if (targetId === null) {
+          delete other.targetId;
+          delete other.state;
+        } else if (targetId !== undefined) other.targetId = targetId;
+        if (state === null) delete other.state;
+        else if (state !== undefined) other.state = state;
+      }
+      if (role) item.role = role;
+      if (searchRegion === null) delete item.searchRegion;
+      else if (searchRegion) item.searchRegion = searchRegion;
+      const schema = viewSchemas.createViewFeature.shape.feature;
+      const parsed = schema.safeParse({
+        kind: item.kind, region: item.region, searchRegion: item.searchRegion, role: item.role,
+        targetId: item.targetId, state: item.state, params: { ...item.params, ...params },
+      });
+      if (!parsed.success) throw visionError('INVALID_ARGUMENT', parsed.error.issues[0].message);
+      // These settings affected the saved points during extraction. Never reinterpret stale data.
+      if ((params?.edgeThreshold !== undefined && params.edgeThreshold !== item.params.edgeThreshold) ||
+          (params?.colorWeight > 0 && !(item.signature?.points?.[0]?.length >= 5))) {
+        throw visionError('REEXTRACTION_REQUIRED', '该参数需要从截图重新提取特征');
+      }
+      item.params = parsed.data.params;
+      if (params?.color) item.signature = [...Buffer.from(params.color.slice(1), 'hex')];
+      checkFeatureLinks(data, view);
+      return publicFeature(item);
+    }, signal);
+  }
+
   function getGroup(data, groupId) {
     const group = data.groups.find(item => item.groupId === groupId);
     if (!group) throw visionError('GROUP_NOT_FOUND', '找不到视图组');
@@ -152,7 +261,7 @@ function createViewService({ file, legacyFile, capture, isCurrent = () => true, 
   }
 
   function publicFeature({ signature, ...feature }) {
-    return feature;
+    return { ...feature, params: { searchMode: defaultSearchMode(feature), ...feature.params } };
   }
 
   function targetsFor(view) {
@@ -168,9 +277,10 @@ function createViewService({ file, legacyFile, capture, isCurrent = () => true, 
       if (required.length !== 1 || required[0].searchRegion) {
         return { targetId, states, ...(features.every(feature => feature.role === 'draft') ? { draft: true } : {}) };
       }
-      const { region, aspect } = required[0];
+      const { region, aspect, viewport } = required[0];
       const { x, y, width, height } = region;
-      return { targetId, states, aspect, region, point: { x: x + width / 2, y: y + height / 2 } };
+      return { targetId, states, aspect, region, ...(viewport ? { viewport } : {}),
+        point: { x: x + width / 2, y: y + height / 2 } };
     });
   }
 
@@ -234,37 +344,67 @@ function createViewService({ file, legacyFile, capture, isCurrent = () => true, 
   }
 
   function viewsFor(data, appId, previousViewId) {
-    const views = data.views.filter(view => view.appId === appId);
+    const views = data.views.filter(view => appId === undefined || view.appId === appId);
     const nearby = new Set(data.links.filter(link => link.fromViewId === previousViewId).map(link => link.toViewId));
     const priority = view => view.viewId === previousViewId ? 0 : nearby.has(view.viewId) ? 1 : 2;
     return views.sort((a, b) => priority(a) - priority(b));
   }
 
-  async function live(operation, args, signal) {
+  async function live(operation, args, signal, suppliedFrame) {
     signalCheck(signal);
     const start = performance.now();
-    const frame = await capture(signal);
+    const frame = suppliedFrame ?? await capture(signal);
     const { observed, ...result } = await matcher.run(operation, { ...args, frame }, signal);
     if (!isCurrent(frame)) throw visionError('SESSION_CHANGED', '投屏会话或画面方向已变化，请重新识别');
     const { frameId, capturedAt, width, height } = frame;
     const recognized = operation === 'recognize' ? result : observed;
-    const view = args.views.find(item => item.viewId === recognized?.viewId);
-    const viewType = view?.viewType ?? 'page';
-    const metadata = view ? {
-      viewName: view.name, viewType,
-      ...(viewType === 'page' ? {} : { retryAfterMs: viewType === 'logo' ? 650 : 900 }),
-    } : {};
+    const viewsById = new Map(args.views.map(view => [view.viewId, view]));
+    const metadataFor = viewId => {
+      const view = viewsById.get(viewId);
+      if (!view) return {};
+      const viewType = view.viewType ?? 'page';
+      return {
+        appId: view.appId, viewName: view.name, viewType, description: view.description ?? '',
+        ...(viewType === 'page' ? {} : { retryAfterMs: viewType === 'logo' ? 650 : 900 }),
+      };
+    };
+    const metadata = metadataFor(recognized?.viewId);
+    const matches = recognized?.matches?.map(match => ({ ...match, ...metadataFor(match.viewId) }));
     try {
       onRecognized?.({ status: recognized?.status, viewId: recognized?.viewId, bounds: recognized?.bounds,
         matchFeature: recognized?.matchFeature,
-        frameId, capturedAt, ...metadata });
+        frameId, capturedAt, ...metadata, ...(matches ? { matches } : {}),
+        ...(result.scope ? { scope: result.scope } : {}) });
     }
     catch (error) { console.error('Unable to report the recognized view:', error.message); }
-    return { frameId, capturedAt, width, height, ...result, ...(operation === 'recognize' ? metadata : {}),
-      ...(result.reason === 'view_not_confirmed' ? { observed } : {}), elapsedMs: performance.now() - start };
+    return { frameId, capturedAt, width, height, ...result, ...(operation === 'recognize' ? { ...metadata, matches } : {}),
+      ...(suppliedFrame && observed ? { observed: { ...observed, ...metadata, matches } }
+        : result.reason === 'view_not_confirmed' ? { observed } : {}), elapsedMs: performance.now() - start };
   }
 
+  const automation = createAutomation({ store, validateLink, withInput, isCurrent, capture, live, holdFrame });
+
   const methods = {
+    createLibrarySnapshot({ label }, { signal }) {
+      return serialized(signal, data => snapshotOperation(store => store.createSnapshot(data, label)));
+    },
+    listLibrarySnapshots(args, { signal }) {
+      return serialized(signal, () => snapshotOperation(async store => ({ snapshots: await store.listSnapshots() })));
+    },
+    snapshotFile({ snapshotId }, { signal }) {
+      return serialized(signal, () => snapshotOperation(store => store.snapshotFile(snapshotId)));
+    },
+    restoreLibrarySnapshot({ snapshotId }, { signal }) {
+      return update(data => snapshotOperation(async store => {
+        const restored = await store.loadSnapshot(snapshotId);
+        const backup = await store.createSnapshot(data, undefined, true);
+        Object.assign(data, restored);
+        return {
+          snapshotId, backupSnapshotId: backup.snapshotId, viewCount: data.views.length,
+          featureCount: data.views.reduce((n, view) => n + view.features.length, 0), linkCount: data.links.length,
+        };
+      }), signal);
+    },
     createView({ appId, name, groupId, viewType, description }, { signal }) {
       return update(data => {
         checkGroup(data, appId, groupId);
@@ -279,12 +419,27 @@ function createViewService({ file, legacyFile, capture, isCurrent = () => true, 
         return describeView(view);
       }, signal);
     },
-    updateView({ viewId, viewType, description }, { signal }) {
+    updateView({ viewId, name, viewType, description }, { signal }) {
       return update(data => {
         const view = getView(data, viewId);
+        if (name !== undefined) {
+          if (data.views.some(other => other !== view && other.appId === view.appId && other.name === name)) {
+            throw visionError('VIEW_NAME_EXISTS', '该应用已有同名视图');
+          }
+          view.name = name;
+        }
         if (viewType !== undefined) view.viewType = viewType;
         if (description !== undefined) view.description = description;
         return describeView(view);
+      }, signal);
+    },
+    removeView({ viewId }, { signal }) {
+      return update(data => {
+        const view = getView(data, viewId);
+        const before = data.links.length;
+        data.links = data.links.filter(link => link.fromViewId !== viewId && link.toViewId !== viewId);
+        data.views = data.views.filter(item => item !== view);
+        return { viewId, removedFeatures: view.features.length, removedLinks: before - data.links.length };
       }, signal);
     },
     async listViewLibrary() {
@@ -307,7 +462,7 @@ function createViewService({ file, legacyFile, capture, isCurrent = () => true, 
       const view = getView(data, viewId);
       return {
         view: describeView(view),
-        links: data.links.filter(link => link.fromViewId === viewId || link.toViewId === viewId),
+        links: data.links.filter(link => link.fromViewId === viewId || link.toViewId === viewId).map(link => ({ ...link })),
       };
     },
     createViewGroup({ appId, name }, { signal }) {
@@ -353,49 +508,94 @@ function createViewService({ file, legacyFile, capture, isCurrent = () => true, 
       const data = await store();
       const views = viewsFor(data, appId);
       const ids = new Set(views.map(view => view.viewId));
-      return { views: views.map(describeView), links: data.links.filter(link => ids.has(link.fromViewId)) };
+      return { views: views.map(describeView), links: data.links.filter(link => ids.has(link.fromViewId)).map(link => ({ ...link })) };
     },
     linkViews(args, { signal }) {
       return update(data => {
-        if (getView(data, args.fromViewId).appId !== getView(data, args.toViewId).appId) {
-          throw visionError('INVALID_ARGUMENT', '跳转关系的两个视图必须属于同一个应用');
+        validateLink(data, args);
+        const existing = data.links.find(item => item.fromViewId === args.fromViewId && item.targetId === args.targetId &&
+          (args.targetId ? (!item.fromState || !args.fromState || item.fromState === args.fromState)
+            : item.toViewId === args.toViewId && item.action === args.action));
+        if (existing) {
+          if (existing.fromState !== args.fromState || existing.toViewId !== args.toViewId ||
+              existing.expectTargetId !== args.expectTargetId || existing.expectState !== args.expectState) {
+            throw visionError('LINK_CONFLICT', '该按钮的起始状态已有其他跳转，请先解除冲突的关联');
+          }
+          if (args.action !== undefined) existing.action = args.action;
+          if (args.timeoutMs !== undefined) existing.timeoutMs = args.timeoutMs;
+          return { ...existing };
         }
-        if (!data.links.some(item => item.fromViewId === args.fromViewId && item.toViewId === args.toViewId && item.action === args.action)) {
-          data.links.push(args);
-        }
-        return args;
+        const link = { ...args, linkId: randomUUID() };
+        if (link.targetId) link.timeoutMs ??= 3000;
+        data.links.push(link);
+        return { ...link };
+      }, signal);
+    },
+    unlinkViews({ linkId }, { signal }) {
+      return update(data => {
+        const link = data.links.find(item => item.linkId === linkId);
+        if (!link) throw visionError('LINK_NOT_FOUND', '找不到已登记的跳转');
+        data.links = data.links.filter(item => item !== link);
+        return { linkId, fromViewId: link.fromViewId, toViewId: link.toViewId };
       }, signal);
     },
     listFeatureAlgorithms() {
       return { algorithms };
     },
+    async addViewFeatureVariant({ featureId, frameRef, sampleFrameRefs, region, searchRegion, params }, context) {
+      const data = await store();
+      const base = getFeature(data, featureId);
+      const { viewId } = featureOwner(data, base);
+      const { kind, role, targetId, state } = base;
+      // Color samples belong to the old theme. Infer the new color unless explicitly supplied.
+      const { color, ...settings } = publicFeature(base).params;
+      const feature = {
+        variantOf: base.variantOf ?? featureId, kind, role, targetId, state,
+        region: region ?? base.region, searchRegion: searchRegion ?? (region ? undefined : base.searchRegion),
+        params: { ...settings, ...params },
+      };
+      const referenceLayout = region || searchRegion ? undefined : { aspect: base.aspect, viewport: base.viewport };
+      return call('createViewFeature', { viewId, frameRef, sampleFrameRefs, feature }, { ...context, referenceLayout });
+    },
     async createViewFeature({ viewId, frameRef, sampleFrameRefs, feature }, context) {
-      getView(await store(), viewId);
+      const owner = getView(await store(), viewId);
+      if (feature.variantOf) feature.variantOf = variantRoot(owner, feature);
       const [frame, ...samples] = await loadFrames([frameRef, ...sampleFrameRefs], context);
       if (samples.some(sample => sample.sessionId !== frame.sessionId)) {
         throw visionError('SESSION_CHANGED', '参考样本必须来自同一次投屏会话');
       }
-      const prepared = await matcher.run('extract', { frame, samples, feature }, context.signal);
+      const prepared = await matcher.run('extract', { frame, samples, feature, referenceLayout: context.referenceLayout }, context.signal);
       const saved = await update(data => {
         const view = getView(data, viewId);
         if (view.features.length >= maxFeaturesPerView) throw visionError('LIMIT_REACHED', '该视图的特征数量已达上限');
         const item = { ...prepared.feature, featureId: randomUUID() };
+        // The root can be edited or removed while the worker is extracting the new appearance.
+        if (item.variantOf) item.variantOf = variantRoot(view, item);
         view.features.push(item);
         return { viewId, ...publicFeature(item) };
       }, context.signal);
       return { ...saved, ...(prepared.preview ? { preview: prepared.preview } : {}) };
     },
-    async testViewFeature({ featureId, frameRef }, context) {
+    async testViewFeature({ featureId, frameRef, searchMode }, context) {
       const feature = getFeature(await store(), featureId);
       const [frame] = await loadFrames([frameRef], context);
       return { featureId, frameId: frame.frameId, kind: feature.kind, threshold: feature.params.threshold,
-        ...await matcher.run('test', { frame, feature }, context.signal) };
+        ...await matcher.run('test', { frame, feature, searchMode }, context.signal) };
     },
-    setViewFeatureRole({ featureId, role }, { signal }) {
+    setViewFeatureRole: editFeature,
+    updateViewFeature: editFeature,
+    removeViewFeature({ featureId }, { signal }) {
       return update(data => {
-        const feature = getFeature(data, featureId);
-        feature.role = role;
-        return publicFeature(feature);
+        const item = getFeature(data, featureId);
+        const view = featureOwner(data, item);
+        view.features = view.features.filter(other => other !== item);
+        const [next, ...rest] = view.features.filter(other => other.variantOf === featureId);
+        if (next) {
+          delete next.variantOf;
+          for (const other of rest) other.variantOf = next.featureId;
+        }
+        checkFeatureLinks(data, view);
+        return { viewId: view.viewId, featureId, ...(next ? { promotedFeatureId: next.featureId } : {}) };
       }, signal);
     },
     async probeViewFeatures(args, context) {
@@ -407,14 +607,67 @@ function createViewService({ file, legacyFile, capture, isCurrent = () => true, 
       const samples = args.samples.map((sample, i) => ({ expected: sample.expected, frame: rest[references.length + i] }));
       return matcher.run('probe', { frame, references, samples, features: args.features }, context.signal);
     },
-    async recognizeView({ appId, previousViewId, diagnostics }, { signal }) {
-      return live('recognize', { views: viewsFor(await store(), appId, previousViewId), diagnostics }, signal);
+    async recognizeView({ appId, previousViewId, diagnostics, searchMode, mode, expectedViewId }, { signal }) {
+      const data = await store();
+      const views = viewsFor(data, appId, previousViewId);
+      if ((mode === 'expected' || expectedViewId) && !views.some(view => view.viewId === expectedViewId)) {
+        throw visionError('INVALID_ARGUMENT', '请指定当前范围内的预期视图');
+      }
+      return live('recognize', { views, diagnostics, searchMode, mode, expectedViewId }, signal);
     },
-    async locateViewTarget({ viewId, targetId, sameRowAs }, { signal }) {
+    async locateViewTarget({ viewId, targetId, sameRowAs, searchMode, mode }, { signal }) {
       const data = await store();
       const view = getView(data, viewId);
-      const result = await live('locate', { views: viewsFor(data, view.appId, viewId), viewId, targetId, sameRowAs }, signal);
+      const result = await live('locate', { views: viewsFor(data, view.appId, viewId), viewId, targetId,
+        sameRowAs, searchMode, mode, expectedViewId: viewId }, signal);
       return { ...result, viewId, targetId };
+    },
+    executeStep: (args, context) => automation.run('executeStep', args, context),
+    runTest: (args, context) => automation.run('runTest', args, context),
+    navigateToView: (args, context) => automation.run('navigateToView', args, context),
+    async saveViewSample({ frameRef, expectedViewId, label }, context) {
+      if (expectedViewId) getView(await store(), expectedViewId);
+      const frame = await readFrame(frameRef, context);
+      return localSamples().save(frame, { expectedViewId, label });
+    },
+    async listViewSamples() {
+      const ids = new Set((await store()).views.map(view => view.viewId));
+      const samples = await localSamples().list();
+      return { samples: samples.sort((a, b) => b.createdAt - a.createdAt).map(sample =>
+        sample.expectedViewId && !ids.has(sample.expectedViewId) ? { ...sample, expectedMissing: true } : sample) };
+    },
+    async previewViewSample({ sampleId }) {
+      const { frame } = await localSamples().get(sampleId);
+      const { data, mime } = await require('./view-pixels.cjs').encodedFrame(frame);
+      return { width: frame.width, height: frame.height, url: 'data:' + mime + ';base64,' + data.toString('base64') };
+    },
+    async labelViewSample({ sampleId, expectedViewId, label }) {
+      if (expectedViewId) getView(await store(), expectedViewId);
+      return localSamples().label(sampleId, { expectedViewId, label });
+    },
+    removeViewSample: ({ sampleId }) => localSamples().remove(sampleId),
+    async replayViewSamples({ appId, samples }, context) {
+      const views = viewsFor(await store(), appId);
+      const counts = { correct: 0, wrong: 0, missed: 0, ambiguous: 0 };
+      const results = [];
+      for (const [index, item] of samples.entries()) {
+        signalCheck(context.signal);
+        const { sample: { expectedViewId }, frame } = item.sampleId
+          ? await localSamples().get(item.sampleId)
+          : { sample: item, frame: await readFrame(item.frameRef, context) };
+        if (expectedViewId && !views.some(view => view.viewId === expectedViewId)) {
+          throw visionError('INVALID_ARGUMENT', '请指定当前范围内的预期视图');
+        }
+        const { status, viewId, matches, candidates, needsReview } = await matcher.run('recognize', {
+          frame, views, mode: 'exhaustive',
+        }, context.signal);
+        const verdict = status === 'ambiguous' ? 'ambiguous' : (viewId ?? null) === expectedViewId ? 'correct'
+          : viewId ? 'wrong' : 'missed';
+        counts[verdict]++;
+        results.push({ index, frameId: frame.frameId, expectedViewId, verdict, viewId, needsReview, candidates,
+          matches: matches.map(({ viewId, similarity }) => ({ viewId, similarity })) });
+      }
+      return { counts, results };
     },
   };
 
@@ -432,7 +685,9 @@ function createViewService({ file, legacyFile, capture, isCurrent = () => true, 
 
   async function close() {
     closed = true;
+    automation.stop();
     await matcher.close();
+    await sampleStore?.close();
     await writeTail;
     await database?.catch(() => {});
     persistence?.close();

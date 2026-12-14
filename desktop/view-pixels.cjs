@@ -3,6 +3,7 @@
 const jpeg = require('jpeg-js');
 const { PNG } = require('pngjs');
 const { visionError } = require('./view-contract.cjs');
+const { detectViewport } = require('./view-viewport.js');
 
 function decode(frame) {
   const { width, height, mime } = frame;
@@ -60,4 +61,13 @@ function cropPng(frame, rect, scale = 1) {
   return PNG.sync.write({ data, width, height });
 }
 
-module.exports = { decode, pixelRect, normalize, grayscale, cropPng };
+async function encodedFrame(frame) {
+  if (frame.mime !== 'image/rgba') return { data: Buffer.from(frame.data), mime: frame.mime };
+  const { width, height, data } = decode(frame);
+  const image = new PNG({ width, height, deflateLevel: 2 });
+  image.data = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+  const packed = new (require('node:stream').Readable)().wrap(image.pack());
+  return { data: await require('node:stream/consumers').buffer(packed), mime: 'image/png' };
+}
+
+module.exports = { decode, pixelRect, normalize, grayscale, cropPng, detectViewport, encodedFrame };

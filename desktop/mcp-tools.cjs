@@ -20,7 +20,7 @@ function resourceLink(artifact) {
   };
 }
 
-function createMcpTools(actions, artifacts, locale = 'zh-CN') {
+function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal) {
   const definitions = [];
   const t = translator(locale);
   const skillPath = path.join(__dirname, 'mcp-skill', locale === 'en' ? 'SKILL.en.md' : 'SKILL.md');
@@ -56,7 +56,11 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN') {
       name, description: t(description), inputSchema,
       async handler(args = {}, extra) {
         try {
-          return await run(args, extra?.signal);
+          const signal = serviceSignal && extra?.signal
+            ? AbortSignal.any([serviceSignal, extra.signal])
+            : serviceSignal ?? extra?.signal;
+          signal?.throwIfAborted();
+          return await run(args, signal);
         } catch (error) {
           return errorReply(error);
         }
@@ -72,19 +76,21 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN') {
   }
 
   async function capture(kind, args, signal) {
-    const { mime, data, width, height, frameId, capturedAt, sessionId, grayscale } = await actions.capture({ kind, ...args }, signal);
+    const { mime, data, width, height, frameId, capturedAt, sessionId, grayscale, viewport } =
+      await actions.capture({ kind, ...args }, signal);
+    const viewportInfo = kind === 'frame' && viewport ? { viewport } : {};
     const bytes = Buffer.isBuffer(data) ? data : Buffer.from(data);
     const extension = kind === 'video' ? 'webm' : mime === 'image/png' ? 'png' : 'jpg';
     const artifact = await artifacts.addArtifact({
       name: (kind === 'video' ? 'recording' : 'frame') + '.' + extension, mime, data: bytes,
-      ...(kind === 'frame' && frameId ? { frame: { frameId, capturedAt, sessionId, grayscale, width, height } } : {}),
+      ...(kind === 'frame' && frameId ? { frame: { frameId, capturedAt, sessionId, grayscale, width, height, ...viewportInfo } } : {}),
     });
     const content = [resourceLink(artifact)];
     if (kind === 'frame' && bytes.length <= inlineFrameLimit) {
       content.push({ type: 'image', data: bytes.toString('base64'), mimeType: mime });
     }
     return reply(kind === 'video' ? '录像已生成。' : '已取得一帧画面。', {
-      width, height, artifact, ...(kind === 'frame' && frameId ? { frameId, capturedAt } : {}),
+      width, height, artifact, ...viewportInfo, ...(kind === 'frame' && frameId ? { frameId, capturedAt } : {}),
     }, content);
   }
 
@@ -92,11 +98,25 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN') {
     '先调用 list_devices 选择 USB 设备。在设备上点击「开启投屏」，再用设备 ID 调用 connect 并同意系统录屏授权。用 capture_frame 检查画面。点击文本框后，用 input_text 直接输入中文等文字，用 keyboard 发送 Enter 等物理按键。调用 download_skill 获取详细用法。',
     {
       tools: definitions.map(tool => tool.name),
+      testing: t('先用 link_views 登记带 targetId 的跳转，再传 linkId 调用 execute_step 或 run_test。仅 passed 表示验证通过。sent_unconfirmed 表示可能已点击，请检查现场，勿重复提交。navigate_to_view 可用 dryRun=true 先查看路径。'),
+      examples: {
+        execute_step: { fromViewId: '<source>', action: { type: 'tap', targetId: '<button>' }, expect: { viewId: '<destination>' } },
+        run_test: { steps: [{ linkId: '<link>' }] },
+        replay_view_samples: { samples: [{ frameRef: '<artifact.uri>', expectedViewId: '<view>' }] },
+      },
+      samples: t('只在需要长期保留时用 save_view_sample 保存完整截图。复测可用 sampleId，临时截图用完后请调用 release_artifacts。'),
+      keepAwake: t('投屏时默认尝试临时常亮。调用 set_keep_awake 可切换，断开时恢复，不会解锁设备。'),
       upload: { url: artifacts.uploadUrl, method: 'POST', filenameHeader: 'X-Filename', contentType: 'application/octet-stream' },
       artifactDownload: t('小文件可用 resources/read 读取 artifact.uri，较大视频请用与 MCP 相同的 Bearer 授权下载 artifact.url。'),
-      visualRecognition: t('先用 recognize_view 识别画面。命中加载页或 Logo 页时按 retryAfterMs 等待后再识别。探索新页面时，每确认一项就用 create_view、update_view 或 create_view_feature 登记。'),
+      visualRecognition: t('先用 recognize_view 查询按相似度排序的 matches。出现多个候选或 needsReview 时，用截图和候选描述复核。确认加载页或 Logo 页后，按 retryAfterMs 等待再识别。'),
+      viewSearch: t('viewport 为应用窗口在整帧中的归一化范围。region、searchRegion 和点击坐标仍相对整帧。固定标签用 params.searchMode=local，移动目标用 auto。绿色与灰色状态可用彩色模板 params.colorWeight=0.5。识别时可临时传 searchMode，diagnostics=true 可查看各特征的 searchStage。'),
     },
   ));
+
+  add('release_artifacts', '释放已用完的截图、预览或录像等临时文件，使用 artifact.uri，重复释放无影响', {
+    uris: z.array(z.string().min(1).max(200)).min(1).max(64)
+      .describe(t('仅接受本服务的 artifact.uri，不接受文件路径、下载网址或上传标识')),
+  }, async ({ uris }) => reply('已处理临时文件释放请求。', await artifacts.releaseArtifacts(uris)));
 
   add('download_skill', '下载可安装到 Agent 的 SKILL.md 使用说明', {}, async () => {
     const artifact = await artifacts.addArtifact({
@@ -118,6 +138,19 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN') {
   action('disconnect', '断开当前投屏会话', {},
     () => actions.disconnect(), '已断开投屏会话。');
 
+  add('set_keep_awake', '设置当前投屏会话的临时常亮，断开时恢复', {
+    enabled: z.boolean().describe(t('是否开启临时常亮')),
+  }, async ({ enabled }, signal) => {
+    const state = await actions.setKeepAwake(enabled, signal);
+    if (state.status === 'unavailable' || state.status === 'restore_failed') {
+      const restoring = state.status === 'restore_failed';
+      const message = restoring ? '无法确认设备自动熄屏时间已恢复。' : '设备不支持临时常亮或已有其他超时设置。';
+      const code = restoring ? 'KEEP_AWAKE_RESTORE_FAILED' : 'KEEP_AWAKE_UNAVAILABLE';
+      return { ...reply(message, { ...state, ok: false, code }), isError: true };
+    }
+    return reply('已更新当前投屏会话的常亮状态。', state);
+  });
+
   add('capture_frame', '获取投屏中的最新一帧，支持原始投屏尺寸、压缩和灰度', quality,
     (args, signal) => capture('frame', args, signal));
 
@@ -128,7 +161,27 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN') {
 
   for (const [tool, method, description] of viewTools) {
     add(tool, description, viewSchemas[method].shape, async (args, signal) => {
-      const { preview, ...result } = await actions.view(method, args, { signal, readFrame: uri => artifacts.readFrame(uri) });
+      let evidence;
+      const { preview, ...result } = await actions.view(method, args, {
+        signal, readFrame: uri => artifacts.readFrame(uri),
+        async saveEvidence(frame) {
+          const { width, height, frameId, capturedAt, sessionId, grayscale } = frame;
+          const { data, mime } = await require('./view-pixels.cjs').encodedFrame(frame);
+          evidence = await artifacts.addArtifact({
+            name: mime === 'image/jpeg' ? 'observation.jpg' : 'observation.png', data, mime,
+            frame: { frameId, capturedAt, sessionId, grayscale, width, height },
+          });
+          return evidence.uri;
+        },
+      });
+      if (['executeStep', 'runTest', 'navigateToView'].includes(method)) {
+        if (result.status === 'planned') return reply('已规划路径，尚未操作设备。', result);
+        if (result.status === 'passed') return reply('步骤验证通过。', result);
+        const phase = result.steps?.at(-1)?.status ?? result.status;
+        const message = phase === 'sent_unconfirmed' ? '操作可能已发送，结果未确认。请检查现场，勿直接重试。'
+          : '当前步骤未执行，请检查前置条件。';
+        return { ...reply(message, { ...result, ok: false }, evidence ? [resourceLink(evidence)] : []), isError: true };
+      }
       if (!preview) return reply('视图操作完成。', result);
       let artifact;
       try {

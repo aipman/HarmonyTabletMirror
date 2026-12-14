@@ -11,7 +11,7 @@ const { pipeline } = require('node:stream/promises');
 const { McpServer, ResourceTemplate } = require('@modelcontextprotocol/sdk/server/mcp.js');
 const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/server/streamableHttp.js');
 const { isInitializeRequest } = require('@modelcontextprotocol/sdk/types.js');
-const { summarizeActivity } = require('./activity-log.cjs');
+const { mcpActivity, safeText } = require('./activity-log.cjs');
 const { version } = require('../package.json');
 
 const mcpBodyLimit = 1024 * 1024;
@@ -22,7 +22,7 @@ const storageLimit = 512 * 1024 * 1024;
 const fileLimit = 64;
 const agentLimit = 128;
 const lifetime = 30 * 60 * 1000;
-const identifier = /^[a-f0-9-]{36}$/;
+const identifier = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const resourceRoot = 'harmony-mirror://artifacts';
 
 class HttpError extends Error {
@@ -128,23 +128,40 @@ async function startMcpServer({ host, port, tools, onActivity }) {
     storage += size;
   }
 
+  async function removeFile(files, id, item) {
+    // Claim the entry synchronously. Expiry and simultaneous releases must only free a slot once.
+    files.delete(id);
+    pendingFiles++;
+    try {
+      if (item.readers?.size) await Promise.allSettled(item.readers);
+      await fs.rm(item.path, { force: true });
+      storage -= item.bytes;
+    } catch {
+      files.set(id, item);
+      throw Object.assign(new Error('无法释放临时文件，请重试'), { code: 'ARTIFACT_RELEASE_FAILED' });
+    } finally {
+      pendingFiles--;
+    }
+  }
+
   async function clearExpired() {
     const now = Date.now();
     for (const [id, agent] of agents) {
       if (agent.expiresAt <= now) agents.delete(id);
     }
     for (const files of [artifacts, uploads]) {
-      for (const [id, item] of files) {
-        if (item.expiresAt > Date.now()) continue;
-        files.delete(id);
-        storage -= item.bytes;
-        await fs.rm(item.path, { force: true }).catch(() => {});
+      for (const [id, item] of [...files]) {
+        if (!files.has(id) || item.expiresAt > Date.now()) continue;
+        await removeFile(files, id, item).catch(() => {});
       }
     }
   }
 
   function reportActivity(entry) {
-    try { onActivity?.({ ...entry, at: Date.now() }); }
+    try {
+      onActivity?.({ id: entry.id, agent: safeText(entry.agent, token), command: safeText(entry.command, token),
+        status: entry.status, at: Date.now(), ...mcpActivity(entry, token) });
+    }
     catch (error) { console.error('Unable to report MCP activity:', error.message); }
   }
 
@@ -211,20 +228,47 @@ async function startMcpServer({ host, port, tools, onActivity }) {
     return { name: item.name, path: item.path };
   }
 
+  async function releaseArtifacts(uris) {
+    if (!Array.isArray(uris) || !uris.length || uris.length > fileLimit || ![...uris].every(uri =>
+      typeof uri === 'string' && uri.startsWith(resourceRoot + '/') && identifier.test(uri.slice(resourceRoot.length + 1)))) {
+      throw Object.assign(new Error('请提供 1 至 64 个有效的 artifact.uri'), { code: 'INVALID_ARGUMENT' });
+    }
+    const unique = new Set(uris);
+    let released = 0;
+    let releasedBytes = 0;
+    await Promise.all([...unique].map(async uri => {
+      const id = uri.slice(resourceRoot.length + 1);
+      const item = artifacts.get(id);
+      if (!item) return;
+      await removeFile(artifacts, id, item);
+      released++;
+      releasedBytes += item.bytes;
+    }));
+    return { released, releasedBytes, missing: unique.size - released };
+  }
+
+  async function readArtifact(id, read) {
+    const item = findFile(artifacts, id, 'MCP 文件已过期或不存在');
+    const request = read(item);
+    item.readers ??= new Set();
+    item.readers.add(request);
+    try {
+      return await request;
+    } finally {
+      item.readers.delete(request);
+    }
+  }
+
   async function readFrame(uri) {
     if (typeof uri !== 'string' || !uri.startsWith(resourceRoot + '/')) return null;
     const id = uri.slice(resourceRoot.length + 1);
-    let item;
     try {
-      item = findFile(artifacts, id, 'MCP 文件已过期或不存在');
+      return await readArtifact(id, async item => {
+        if (!item.frame || !['image/png', 'image/jpeg'].includes(item.mime)) return null;
+        return { ...item.frame, mime: item.mime, data: await fs.readFile(item.path) };
+      });
     } catch (error) {
       if (error instanceof HttpError && error.status === 404) return null;
-      throw error;
-    }
-    if (!item.frame || !['image/png', 'image/jpeg'].includes(item.mime)) return null;
-    try {
-      return { ...item.frame, mime: item.mime, data: await fs.readFile(item.path) };
-    } catch (error) {
       if (error.code === 'ENOENT') return null;
       throw Object.assign(new Error('无法读取画面引用'), { code: 'FRAME_READ_FAILED' });
     }
@@ -276,8 +320,7 @@ async function startMcpServer({ host, port, tools, onActivity }) {
     }
   }
 
-  async function streamArtifact(id, res) {
-    const item = findFile(artifacts, id, 'MCP 文件已过期或不存在');
+  async function streamArtifact(item, res) {
     const encodedName = encodeURIComponent(item.name).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16));
     res.writeHead(200, {
       'content-type': item.mime,
@@ -313,7 +356,7 @@ async function startMcpServer({ host, port, tools, onActivity }) {
             pendingTools.has(message.id)) continue;
         const command = typeof message.params?.name === 'string' && /^[\w.-]{1,100}$/.test(message.params.name)
           ? message.params.name : 'tools/call';
-        const entry = { id: randomUUID(), agent, command };
+        const entry = { id: randomUUID(), agent, command, args: message.params?.arguments };
         pendingTools.set(message.id, entry);
         reportActivity({ ...entry, status: 'running' });
       }
@@ -321,17 +364,17 @@ async function startMcpServer({ host, port, tools, onActivity }) {
         server.registerTool(name, { description, inputSchema }, async (args, extra) => {
           const received = pendingTools.get(extra?.requestId);
           pendingTools.delete(extra?.requestId);
-          const entry = received ?? { id: randomUUID(), agent, command: name };
+          const entry = received ?? { id: randomUUID(), agent, command: name, args };
           if (!received) reportActivity({ ...entry, status: 'running' });
           let status = 'failed';
           let outcome;
           try {
             const result = await handler(args, extra);
             status = result?.isError ? 'failed' : 'completed';
-            outcome = summarizeActivity(result);
+            outcome = result;
             return result;
           } catch (error) {
-            outcome = summarizeActivity(error);
+            outcome = error;
             throw error;
           } finally {
             reportActivity({ ...entry, status, result: outcome });
@@ -342,8 +385,7 @@ async function startMcpServer({ host, port, tools, onActivity }) {
         list: async () => ({ resources: [...artifacts.values()]
           .filter(item => item.expiresAt > Date.now())
           .map(({ uri, name, mime: mimeType }) => ({ uri, name, mimeType })) }),
-      }), { description: '投屏窗口生成的临时文件' }, async (uri, { id }) => {
-        const item = findFile(artifacts, id, 'MCP 文件已过期或不存在');
+      }), { description: '投屏窗口生成的临时文件' }, (uri, { id }) => readArtifact(id, async item => {
         if (item.bytes > inlineLimit) {
           throw new Error('文件超过 MCP 内联上限，请使用带 Bearer 令牌的 HTTP 下载：' + item.url);
         }
@@ -352,7 +394,7 @@ async function startMcpServer({ host, port, tools, onActivity }) {
           uri: uri.href, mimeType: item.mime,
           ...(item.mime.startsWith('text/') ? { text: data.toString('utf8') } : { blob: data.toString('base64') }),
         }] };
-      });
+      }));
       res.once('close', disconnect);
       await server.connect(transport);
       if (res.destroyed) return;
@@ -379,7 +421,7 @@ async function startMcpServer({ host, port, tools, onActivity }) {
         if (req.url === '/mcp') return await mcpRequest(req, res);
         if (req.url === '/upload' && ['POST', 'PUT'].includes(req.method)) return await saveUpload(req, res);
         const match = /^\/artifacts\/([a-f0-9-]{36})$/.exec(req.url);
-        if (match && req.method === 'GET') return await streamArtifact(match[1], res);
+        if (match && req.method === 'GET') return await readArtifact(match[1], item => streamArtifact(item, res));
         throw new HttpError(404, 'MCP 路径不存在');
       } catch (error) {
         if (!req.complete) req.resume();
@@ -420,7 +462,7 @@ async function startMcpServer({ host, port, tools, onActivity }) {
     for (const value of hosts) origins.add('http://' + value);
     api = {
       host, port: actualPort, token, url: origin + '/mcp', uploadUrl: origin + '/upload',
-      close, addArtifact, readUpload, readFrame,
+      close, addArtifact, releaseArtifacts, readUpload, readFrame,
     };
     definitions = await tools(api);
     if (!Array.isArray(definitions)) throw new Error('MCP 工具定义无效');

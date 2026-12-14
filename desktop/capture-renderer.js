@@ -10,7 +10,6 @@
   }
 
   function surfaceFor({ kind, quality, grayscale }) {
-    if (!isAvailable()) throw new Error(t('请先连接设备并等待投屏画面'));
     const surface = document.createElement('canvas');
     const limit = kind === 'pixels' ? 1920 : quality === 'compressed' ? (kind === 'video' ? 960 : 1024) : Infinity;
     const scale = Math.min(1, limit / Math.max(source.width, source.height));
@@ -113,16 +112,26 @@
     const controller = new AbortController();
     active.set(id, controller);
     try {
+      if (!session || !isAvailable()) throw new Error(t('请先连接设备并等待投屏画面'));
+      const { id: attempt, frameNumber, frameCapturedAt: capturedAt } = session;
+      const metadata = { frameId: attempt + ':' + frameNumber, attempt, capturedAt };
+      // Polling an idle stream should not allocate a canvas or copy pixels over IPC.
+      if (request.kind === 'pixels' && request.afterFrameNumber !== undefined && frameNumber <= request.afterFrameNumber) {
+        tablet.captureResult(id, { unchanged: true, ...metadata });
+        return;
+      }
       const drawing = surfaceFor(request);
       const { surface, context, draw } = drawing;
       draw();
-      const { id: attempt, frameNumber, frameCapturedAt: capturedAt } = session;
-      const metadata = { frameId: attempt + ':' + frameNumber, attempt, capturedAt };
       if (request.kind === 'pixels') {
         const pixels = context.getImageData(0, 0, surface.width, surface.height);
         tablet.captureResult(id, { data: new Uint8Array(pixels.data.buffer), mime: 'image/rgba',
           width: surface.width, height: surface.height, ...metadata });
         return;
+      }
+      if (request.kind === 'frame') {
+        const viewport = hmtViewport.detectViewport(context.getImageData(0, 0, surface.width, surface.height));
+        if (viewport) metadata.viewport = viewport;
       }
       const blob = request.kind === 'video'
         ? await captureVideo(drawing, request, controller.signal)

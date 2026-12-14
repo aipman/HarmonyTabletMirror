@@ -220,3 +220,105 @@ test('removing a view group preserves its views and moves them to ungrouped', as
   assert.deepEqual(apps[0].groups, []);
   assert.deepEqual(apps[0].views, [{ viewId, name: 'Home', groupId: null, targets: [] }]);
 });
+
+test('recognizes device and application views together or within a single app', async t => {
+  const { createViewService } = require('../desktop/view-service.cjs');
+  const picture = frame(10, 'device');
+  const events = [];
+  const service = createViewService({ capture: async () => picture, onRecognized: result => events.push(result) });
+  t.after(() => service.close());
+  const desktop = await service.call('createView', { appId: '@device', name: 'Desktop' });
+  const settings = await service.call('createView', { appId: 'settings', name: 'Home' });
+  for (const { viewId } of [desktop, settings]) {
+    await service.call('createViewFeature', { viewId, frameRef: 'reference',
+      feature: { kind: 'color', region, role: 'required' },
+    }, { readFrame: async () => picture });
+  }
+  const all = await service.call('recognizeView', {});
+  assert.equal(all.status, 'ambiguous');
+  assert.deepEqual(all.matches.map(match => match.appId), ['@device', 'settings']);
+  assert.deepEqual(events.at(-1).matches, all.matches);
+  for (const { appId, viewId } of [settings, desktop]) {
+    const result = await service.call('recognizeView', { appId });
+    assert.equal(result.status, 'matched');
+    assert.equal(result.appId, appId);
+    assert.equal(result.viewId, viewId);
+    assert.deepEqual(result.matches.map(match => match.appId), [appId]);
+    assert.equal(events.at(-1).appId, appId);
+  }
+});
+
+test('links a legacy app to system and other app views and prioritizes persisted destinations', async t => {
+  const { createViewService } = require('../desktop/view-service.cjs');
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'hmt-device-library-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = path.join(directory, 'views.sqlite');
+  const legacyFile = path.join(directory, 'views.json');
+  const legacy = { appId: 'game', name: 'Home', viewId: 'home', features: [] };
+  await writeFile(legacyFile, JSON.stringify({ version: 1, views: [legacy], links: [] }));
+  const service = createViewService({ file, legacyFile });
+  let settings, recent;
+  try {
+    recent = await service.call('createView', { appId: '@device', name: 'Recent tasks' });
+    settings = await service.call('createView', { appId: 'settings', name: 'Permissions' });
+    const link = { fromViewId: legacy.viewId, toViewId: settings.viewId, action: 'Permissions' };
+    await service.call('linkViews', link);
+    await service.call('linkViews', link);
+    await service.call('linkViews', { fromViewId: settings.viewId, toViewId: recent.viewId });
+    await assert.rejects(service.call('linkViews', { ...link, fromViewId: 'missing' }), { code: 'VIEW_NOT_FOUND' });
+    await assert.rejects(service.call('linkViews', { ...link, toViewId: 'missing' }), { code: 'VIEW_NOT_FOUND' });
+  } finally {
+    await service.close();
+  }
+  const reopened = createViewService({ file, capture: async () => frame(10, 'live') });
+  try {
+    const details = await reopened.call('getViewDetails', { viewId: settings.viewId });
+    assert.equal(details.links.length, 2);
+    const all = await reopened.call('recognizeView', { previousViewId: legacy.viewId, diagnostics: true });
+    assert.deepEqual(all.diagnostics.map(item => item.viewId), [legacy.viewId, settings.viewId, recent.viewId]);
+    const scoped = await reopened.call('listViews', { appId: legacy.appId });
+    assert.deepEqual(scoped.views.map(view => view.viewId), [legacy.viewId]);
+    assert.deepEqual(scoped.links.map(link => link.toViewId), [settings.viewId]);
+  } finally {
+    await reopened.close();
+  }
+});
+
+test('ranks partial view matches and reports every candidate with its description', async t => {
+  const { createViewService } = require('../desktop/view-service.cjs');
+  let current = frame(10, 'current');
+  const events = [];
+  const service = createViewService({ capture: async () => current, onRecognized: event => events.push(event) });
+  t.after(() => service.close());
+  const first = await service.call('createView', { appId: 'game', name: 'Home', description: 'Home toolbar' });
+  const second = await service.call('createView', { appId: 'game', name: 'Shop', description: 'Item catalog' });
+  async function add(viewId, area, reference = current) {
+    await service.call('createViewFeature', { viewId, frameRef: 'reference',
+      feature: { kind: 'color', region: area, role: 'required' },
+    }, { readFrame: async () => reference });
+  }
+  await add(first.viewId, region);
+  await add(first.viewId, { ...region, x: 0.6 }, frame(60, 'other'));
+  const partial = await service.call('recognizeView', { appId: 'game' });
+  assert.equal(partial.viewId, first.viewId);
+  assert.equal(partial.needsReview, true);
+  assert.equal(partial.matches[0].similarity, 0.5);
+
+  await add(second.viewId, region);
+  const result = await service.call('recognizeView', { appId: 'game' });
+  assert.equal(result.status, 'ambiguous');
+  assert.equal(result.viewId, undefined);
+  assert.deepEqual(result.matches.map(item => [item.viewId, item.description, item.similarity]), [
+    [second.viewId, 'Item catalog', 1],
+    [first.viewId, 'Home toolbar', 0.5],
+  ]);
+  assert.equal(result.matches[1].matchedFeatureCount, 1);
+  assert.equal(result.matches[1].featureCount, 2);
+  assert.deepEqual(events.at(-1).matches, result.matches);
+
+  current = frame(null, 'no-match');
+  const miss = await service.call('recognizeView', { appId: 'game' });
+  assert.equal(miss.status, 'unrecognized');
+  assert.deepEqual(miss.matches, []);
+  assert.deepEqual(events.at(-1).matches, []);
+});

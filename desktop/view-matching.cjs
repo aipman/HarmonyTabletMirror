@@ -1,13 +1,17 @@
 'use strict';
 
 const { visionError } = require('./view-contract.cjs');
-const { decode, pixelRect, normalize, grayscale, cropPng } = require('./view-pixels.cjs');
+const { decode, pixelRect, normalize, grayscale, cropPng, detectViewport } = require('./view-pixels.cjs');
+
+const screen = { x: 0, y: 0, width: 1, height: 1 };
+const denseSearchLimit = 7000;
 
 const algorithms = [
   { kind: 'color', algorithmId: 'color.connected-rgb', version: 1, defaults: { threshold: 0.45, colorTolerance: 36 },
     parameters: { threshold: '0–1 area relative to reference region', color: '#RRGGBB; defaults to center pixel', colorTolerance: '0–255 RGB channel tolerance' } },
-  { kind: 'template', algorithmId: 'template.zncc', version: 1, defaults: { threshold: 0.82 },
-    parameters: { threshold: '0–1 zero-mean correlation; higher is better' } },
+  { kind: 'template', algorithmId: 'template.zncc', version: 1, defaults: { threshold: 0.82, colorWeight: 0 },
+    parameters: { threshold: '0–1 minimum template similarity',
+      colorWeight: '0–1 chroma penalty on ZNCC, 0 for grayscale, 0.5 for colored button states' } },
   { kind: 'contour', algorithmId: 'contour.gradient', version: 1, defaults: { threshold: 0.72, edgeThreshold: 48 },
     parameters: { threshold: '0–1 edge similarity; higher is better', edgeThreshold: '1–255 minimum grayscale gradient' } },
   { kind: 'text', algorithmId: 'text.tesseract', version: 1,
@@ -15,6 +19,13 @@ const algorithms = [
     parameters: { threshold: '0–1 OCR confidence', expectedText: 'required text', language: ['chi_sim', 'eng'],
       textMode: ['line', 'sparse'], textMatch: ['exact', 'contains'] } },
 ];
+for (const algorithm of algorithms) {
+  algorithm.defaults.searchMode = 'auto';
+  algorithm.parameters.searchMode = ['auto', 'local', 'full'];
+  if (algorithm.kind !== 'text') {
+    algorithm.parameters.scaleFactors = '1–5 full-frame size multipliers from 0.25 to 4, default [1]';
+  }
+}
 
 function gradient(data, width, height, threshold) {
   const edges = new Uint8Array(data.length);
@@ -46,12 +57,22 @@ function sameLayout(aspect, frame) {
   return orientation === (ratio >= 1) && Math.abs(Math.log(aspect / ratio)) <= 0.14;
 }
 
+// Ignore small color shifts on neutral pixels from lossy capture.
+function chroma(delta) {
+  return Math.abs(delta) <= 10 ? 0 : delta;
+}
+
 function makePattern(kind, params, rect, region, samples) {
   const scale = Math.min(1, 44 / Math.max(rect.width, rect.height));
   const size = { width: Math.round(rect.width * scale), height: Math.round(rect.height * scale) };
   if (size.width < 5 || size.height < 5) throw visionError('WEAK_FEATURE', '特征区域过小，请扩大框选范围');
-  const patterns = samples.map(frame => {
-    const box = pixelRect(region, frame);
+  const useColor = kind === 'template' && params.colorWeight > 0;
+  if (useColor && samples.some(frame => frame.grayscale)) {
+    throw visionError('INVALID_FRAME', '颜色特征需要彩色截图');
+  }
+  const boxes = samples.map(frame => pixelRect(region, frame));
+  const patterns = samples.map((frame, index) => {
+    const box = boxes[index];
     const values = shrink(grayscale(frame, box), box, size);
     return kind === 'contour' ? gradient(values, size.width, size.height, params.edgeThreshold) : values;
   });
@@ -66,7 +87,20 @@ function makePattern(kind, params, rect, region, samples) {
       const value = patterns[0][i];
       const tolerance = kind === 'contour' ? 0 : 30;
       if (!patterns.every(sample => Math.abs(sample[i] - value) <= tolerance)) continue;
-      points.push([x, y, value]);
+      const point = [x, y, value];
+      if (useColor) {
+        const colors = samples.map(({ width, data }, index) => {
+          const box = boxes[index];
+          const px = box.x + Math.floor((x + 0.5) * box.width / size.width);
+          const py = box.y + Math.floor((y + 0.5) * box.height / size.height);
+          const at = (py * width + px) * 4;
+          return [chroma(data[at] - data[at + 1]), chroma(data[at + 2] - data[at + 1])];
+        });
+        const [rg, bg] = colors[0];
+        if (!colors.every(([r, b]) => Math.abs(r - rg) <= tolerance && Math.abs(b - bg) <= tolerance)) continue;
+        point.push(rg, bg);
+      }
+      points.push(point);
       sum += value;
       squares += value * value;
       if (value) edgeCount++;
@@ -79,11 +113,27 @@ function makePattern(kind, params, rect, region, samples) {
   return { size, points, sum, variance, edgeCount };
 }
 
-function extract(raw, refs, feature) {
+function defaultSearchMode(feature) {
+  // A bounded color (for example, a selected tab) loses its identity if any
+  // equally colored icon elsewhere on screen is allowed to count.
+  return feature.searchRegion && (feature.kind === 'color' || feature.targetId) ? 'local' : 'auto';
+}
+
+function extract(raw, refs, feature, referenceLayout) {
   const algorithm = algorithms.find(item => item.kind === feature.kind);
-  const params = { ...algorithm.defaults, ...feature.params };
+  const params = { ...algorithm.defaults, searchMode: defaultSearchMode(feature), ...feature.params };
   const frame = decode(raw);
   const aspect = frame.width / frame.height;
+  const viewport = detectViewport(frame);
+  if (referenceLayout && needsMapping(referenceLayout, frame, viewport)) {
+    const mapped = mapWindow({ ...feature, ...referenceLayout }, frame, viewport);
+    const region = intersection(mapped.region, screen);
+    const searchRegion = mapped.searchRegion && intersection(mapped.searchRegion, screen);
+    if (!region || (mapped.searchRegion && !searchRegion)) {
+      throw visionError('LAYOUT_MISMATCH', '参考样本与登记画面布局不一致');
+    }
+    feature = { ...feature, region, searchRegion };
+  }
   const rect = pixelRect(feature.region, frame);
   const samples = [frame, ...refs.map(decode)];
   if (!samples.every(sample => sameLayout(aspect, sample))) {
@@ -100,7 +150,8 @@ function extract(raw, refs, feature) {
   } else if (feature.kind !== 'text') {
     signature = makePattern(feature.kind, params, rect, feature.region, samples);
   }
-  return { ...feature, params, aspect, ...(signature ? { signature } : {}),
+  const inside = viewport && contains(viewport, feature.region);
+  return { ...feature, params, aspect, ...(inside ? { viewport } : {}), ...(signature ? { signature } : {}),
     algorithmId: algorithm.algorithmId, algorithmVersion: algorithm.version };
 }
 
@@ -120,22 +171,29 @@ function rank(candidates, frame, threshold, gap = 0.05) {
   return { ...result, status: other ? 'ambiguous' : 'matched' };
 }
 
-function colorMatch(frame, search, feature) {
+function colorMatch(frame, search, feature, sizes, buffers, slot) {
   const { threshold, colorTolerance } = feature.params;
   const [r, g, b] = feature.signature;
   const { width, height } = search;
-  const selected = new Uint8Array(width * height);
-  const queue = new Int32Array(selected.length);
-  const expected = feature.region.width * frame.width * feature.region.height * frame.height;
+  // Flood fill consumes every selected pixel, so the arrays can be reused for the next color.
+  const selected = buffers.selected ??= new Uint8Array(width * height);
+  const areas = sizes.map(size => size.width * size.height);
+  const minimum = Math.min(...areas) * 0.1;
   const matches = [];
+  let any = false;
   for (let y = 0; y < height; y++) {
     let pixel = ((y + search.y) * frame.width + search.x) * 4;
     for (let x = 0; x < width; x++, pixel += 4) {
       if (Math.abs(frame.data[pixel] - r) <= colorTolerance &&
           Math.abs(frame.data[pixel + 1] - g) <= colorTolerance &&
-          Math.abs(frame.data[pixel + 2] - b) <= colorTolerance) selected[y * width + x] = 1;
+          Math.abs(frame.data[pixel + 2] - b) <= colorTolerance) {
+        selected[y * width + x] = 1;
+        any = true;
+      }
     }
   }
+  if (!any) return rank(matches, frame, threshold);
+  const queue = buffers.queue ??= new Int32Array(selected.length);
   function enqueue(index, end) {
     if (!selected[index]) return end;
     selected[index] = 0;
@@ -159,34 +217,60 @@ function colorMatch(frame, search, feature) {
       if (y > 0) end = enqueue(i - width, end);
       if (y < height - 1) end = enqueue(i + width, end);
     }
-    if (end < expected * 0.1) continue;
-    const score = Math.min(end / expected, expected / end);
+    if (end < minimum) continue;
+    if (slot) {
+      // Padding may reveal the rest of a mark, but must not pick up a
+      // different mark centered in the adjacent row.
+      const center = search.y + (top + bottom + 1) / 2;
+      if (center < slot.y || center >= slot.y + slot.height) continue;
+    }
+    let score = 0;
+    for (const expected of areas) score = Math.max(score, Math.min(end / expected, expected / end));
     matches.push({ x: search.x + left, y: search.y + top, width: right - left + 1, height: bottom - top + 1, score });
   }
   return rank(matches, frame, threshold);
 }
 
-function patternMatch(frame, search, feature) {
-  const data = grayscale(frame, search);
+function patternMatch(data, search, feature, { width, height }, frame) {
   const pattern = feature.signature;
   const { points, size, sum, variance, edgeCount } = pattern;
-  const { width, height } = pixelRect(feature.region, frame);
   const maxX = search.width - width;
   const maxY = search.height - height;
-  if (maxX < 0 || maxY < 0) return { status: 'miss', reason: 'search_too_small' };
-  // Use the same relative gradient spacing as the downsampled reference.
-  const dx = Math.max(1, Math.round(width / size.width));
-  const dy = Math.max(1, Math.round(height / size.height)) * search.width;
+  if (maxX < 0 || maxY < 0) return [];
+  // Sample each neighbor on the same grid as shrink(), even when the live
+  // target has fewer pixels than the stored contour.
+  const xAt = x => Math.floor((x + 0.5) * width / size.width);
+  const rowAt = y => Math.floor((y + 0.5) * height / size.height);
+  const yAt = y => rowAt(y) * search.width;
   const positions = points.map(([x, y, value]) => {
-    const ox = Math.floor((x + 0.5) * width / size.width);
-    const oy = Math.floor((y + 0.5) * height / size.height);
-    return [oy * search.width + ox, value, ox, oy];
+    const ox = xAt(x);
+    const oy = yAt(y);
+    return { offset: oy + ox, value, left: oy + xAt(x - 1), right: oy + xAt(x + 1),
+      top: yAt(y - 1) + ox, bottom: yAt(y + 1) + ox };
   });
+  const weight = feature.kind === 'template' ? feature.params.colorWeight ?? 0 : 0;
+  const colors = weight > 0 && points.map(([x, y, , rg, bg]) => ({
+    offset: (rowAt(y) * frame.width + xAt(x)) * 4, rg, bg,
+  }));
+  function scoreColor(x, y) {
+    const base = ((search.y + y) * frame.width + search.x + x) * 4;
+    let dot = 0;
+    let energy = 0;
+    for (const { offset, rg, bg } of colors) {
+      const at = base + offset;
+      const r = chroma(frame.data[at] - frame.data[at + 1]);
+      const b = chroma(frame.data[at + 2] - frame.data[at + 1]);
+      dot += r * rg + b * bg;
+      energy += r * r + b * b + rg * rg + bg * bg;
+    }
+    // Normalize by chroma energy so a white background cannot mask a small green icon.
+    return energy ? Math.max(0, 2 * dot / energy) : 1;
+  }
   function scoreTemplate(base) {
     let total = 0;
     let square = 0;
     let dot = 0;
-    for (const [offset, value] of positions) {
+    for (const { offset, value } of positions) {
       const pixel = data[base + offset];
       total += pixel;
       square += pixel * pixel;
@@ -198,22 +282,24 @@ function patternMatch(frame, search, feature) {
   function scoreContour(base) {
     let matches = 0;
     let observed = 0;
-    for (const [offset, value, ox, oy] of positions) {
-      const at = base + offset;
-      if (ox < dx || ox + dx >= width || oy * search.width < dy || (oy - height) * search.width + dy >= 0) continue;
-      const x = Math.abs(data[at - dx] - data[at + dx]);
-      const y = Math.abs(data[at - dy] - data[at + dy]);
+    for (const point of positions) {
+      const x = Math.abs(data[base + point.left] - data[base + point.right]);
+      const y = Math.abs(data[base + point.top] - data[base + point.bottom]);
       if (x + y < feature.params.edgeThreshold) continue;
       observed++;
-      if (value === (x >= y ? 1 : 2)) matches++;
+      if (point.value === (x >= y ? 1 : 2)) matches++;
     }
     return observed ? 2 * matches / (observed + edgeCount) : 0;
   }
   const scoreAt = feature.kind === 'template' ? scoreTemplate : scoreContour;
   const matches = [];
-  const step = Math.max(1, Math.ceil(Math.sqrt((maxX + 1) * (maxY + 1) / 7000)), Math.floor(Math.min(width, height) / 60));
+  const area = (maxX + 1) * (maxY + 1);
+  const step = Math.max(1, Math.ceil(Math.sqrt(area / 48000)),
+    Math.min(Math.ceil(Math.sqrt(area / denseSearchLimit)), Math.floor(Math.min(width, height) / 5)));
   function add(x, y) {
-    matches.push({ x: search.x + x, y: search.y + y, width, height, score: scoreAt(y * search.width + x) });
+    let score = scoreAt(y * search.width + x);
+    if (colors && score > 0) score *= 1 - weight * (1 - scoreColor(x, y));
+    matches.push({ x: search.x + x, y: search.y + y, width, height, score });
   }
   for (let y = 0; ; y = Math.min(maxY, y + step)) {
     for (let x = 0; ; x = Math.min(maxX, x + step)) {
@@ -237,7 +323,7 @@ function patternMatch(frame, search, feature) {
       }
     }
   }
-  return rank(matches, frame, feature.params.threshold);
+  return matches;
 }
 
 function normalizedText(text) {
@@ -252,24 +338,158 @@ function intersection(a, b) {
   return width > 0 && height > 0 ? { x, y, width, height } : null;
 }
 
-async function match(frame, feature, { readText, restrict } = {}) {
+function contains(outer, inner) {
+  return inner.x >= outer.x - 1e-9 && inner.y >= outer.y - 1e-9 &&
+    inner.x + inner.width <= outer.x + outer.width + 1e-9 &&
+    inner.y + inner.height <= outer.y + outer.height + 1e-9;
+}
+
+function needsMapping(feature, frame, viewport) {
+  return !sameLayout(feature.aspect, frame) || (feature.viewport && viewport &&
+    !(contains(feature.viewport, viewport) && contains(viewport, feature.viewport)));
+}
+
+function mapWindow(feature, frame, viewport) {
+  const source = feature.viewport ?? screen;
+  const aspect = feature.aspect * source.width / source.height;
+  const ratio = frame.width / frame.height;
+  let target = viewport;
+  if (!target && !sameLayout(aspect, frame)) {
+    // Old tablet records have no viewport. A centered phone window spans the
+    // reference height, so the tablet margins project outside the phone.
+    const width = aspect / ratio;
+    const center = feature.region.x + feature.region.width / 2;
+    const legacy = !feature.viewport && aspect >= 1 && ratio < 1 && Math.abs(center - 0.5) * width < 0.5;
+    target = width < 1 || legacy
+      ? { x: (1 - width) / 2, y: 0, width, height: 1 }
+      : { x: 0, y: (1 - 1 / width) / 2, width: 1, height: 1 / width };
+  }
+  target ??= screen;
+  const sx = target.width / source.width;
+  const sy = target.height / source.height;
+  const project = rect => ({
+    x: target.x + (rect.x - source.x) * sx, y: target.y + (rect.y - source.y) * sy,
+    width: rect.width * sx, height: rect.height * sy,
+  });
+  return { ...feature, region: project(feature.region),
+    searchRegion: feature.searchRegion && project(feature.searchRegion) };
+}
+
+// Old landscape captures did not store the centered portrait window. Try a
+// 1:2 window only after a miss, and only for small, bounded page evidence.
+// Never guess a tap position, override an observed window or change extraction.
+function portraitRetry(feature, frame, viewport) {
+  if (viewport || feature.aspect < 1 || frame.width >= frame.height ||
+      feature.targetId || feature.kind === 'text' || !feature.searchRegion) return;
+  const width = 0.5 / feature.aspect;
+  const source = feature.viewport ?? { x: (1 - width) / 2, y: 0, width, height: 1 };
+  const aspect = feature.aspect * source.width / source.height;
+  if (!sameLayout(aspect, frame) || !contains(source, feature.searchRegion)) return;
+  const item = mapWindow({ ...feature, viewport: source }, frame, screen);
+  const { region, searchRegion: box } = item;
+  if (box.width > 0.25 || box.height > 0.25 || !contains(box, region)) return;
+
+  // Bound inset drift to half a feature or 0.5% of the frame. Keep colors
+  // inside the same horizontal slot, even if adjacent tabs share a color.
+  const dx = item.kind === 'color' ? 0 : Math.min(0.005, region.width / 2);
+  const dy = Math.min(0.005, region.height / 2);
+  item.searchRegion = { x: box.x - dx, y: box.y - dy, width: box.width + 2 * dx, height: box.height + 2 * dy };
+  if (item.kind === 'color') return { item, slot: pixelRect(box, frame) };
+
+  // Icons retain their aspect even when the layout stretches. Use the mean
+  // of the two axis scales and allow one pixel of rounding on either axis.
+  const scale = (frame.width / aspect + frame.height) / 2;
+  const w = Math.round(region.width * aspect * scale);
+  const h = Math.round(region.height * scale);
+  const search = pixelRect(item.searchRegion, frame);
+  // Do not multiply the cost of broad searches by nine.
+  if (Math.max(1, search.width - w + 2) * Math.max(1, search.height - h + 2) > denseSearchLimit) return;
+  const sizes = [];
+  for (let width = Math.max(1, w - 1); width <= w + 1; width++) {
+    for (let height = Math.max(1, h - 1); height <= h + 1; height++) sizes.push({ width, height });
+  }
+  return { item, sizes };
+}
+
+async function match(frame, feature, { readText, restrict, searchMode, cache = {} } = {}) {
   if (!algorithms.some(item => item.algorithmId === feature.algorithmId && item.version === feature.algorithmVersion)) {
     return { status: 'unavailable', reason: 'algorithm_version' };
   }
-  if (!sameLayout(feature.aspect, frame)) return { status: 'unavailable', reason: 'layout_mismatch' };
-  const region = feature.searchRegion ?? feature.region;
-  const limited = restrict ? intersection(region, restrict) : region;
-  if (!limited) return { status: 'miss', reason: 'outside_search' };
-  const search = pixelRect(limited, frame);
-  if (feature.kind === 'color') return colorMatch(frame, search, feature);
-  if (feature.kind !== 'text') return patternMatch(frame, search, feature);
-  const expected = normalizedText(feature.params.expectedText);
+  const mode = searchMode ?? feature.params.searchMode ?? defaultSearchMode(feature);
+  const native = sameLayout(feature.aspect, frame);
+  const limit = restrict ?? screen;
+  async function searchAt(item, searchStage, retry) {
+    const full = searchStage === 'full';
+    const region = full ? limit : intersection(item.searchRegion ?? item.region, limit);
+    if (!region) return { status: 'miss', reason: 'outside_search', searchStage };
+    const search = pixelRect(region, frame);
+    const whole = search.width === frame.width && search.height === frame.height;
+    const buffers = whole ? cache : {};
+    let result;
+    if (item.kind === 'text') {
+      const params = full ? { ...item.params, textMode: 'sparse' } : item.params;
+      result = await textMatch(frame, search, params, readText, buffers);
+    } else {
+      const rect = item.region;
+      const width = Math.round((rect.x + rect.width) * frame.width) - Math.round(rect.x * frame.width);
+      const height = Math.round((rect.y + rect.height) * frame.height) - Math.round(rect.y * frame.height);
+      const factors = full ? item.params.scaleFactors ?? [1] : [1];
+      const sizes = retry?.sizes ?? factors.map(factor => ({
+        width: Math.max(1, Math.round(width * factor)), height: Math.max(1, Math.round(height * factor)),
+      }));
+      if (item.kind === 'color' && whole) {
+        // Several tabs may use the same active color. Once the search covers
+        // the entire frame its result depends on the color and size, not the
+        // original tab position. This cache belongs to this one decoded frame.
+        const colors = cache.colors ??= new Map();
+        const key = JSON.stringify([item.signature, item.params.colorTolerance, item.params.threshold, sizes]);
+        if (!colors.has(key)) colors.set(key, colorMatch(frame, search, item, sizes, buffers));
+        result = colors.get(key);
+      } else if (item.kind === 'color') {
+        result = colorMatch(frame, search, item, sizes, buffers, retry?.slot);
+      } else {
+        const data = buffers.gray ??= grayscale(frame, search);
+        const candidates = sizes.flatMap(size => patternMatch(data, search, item, size, frame));
+        result = candidates.length ? rank(candidates, frame, item.params.threshold)
+          : { status: 'miss', reason: 'search_too_small' };
+      }
+    }
+    return { ...result, searchStage, searchedRegion: normalize(search, frame) };
+  }
+
+  if (!('viewport' in cache)) cache.viewport = detectViewport(frame);
+  const mapped = needsMapping(feature, frame, cache.viewport) ? mapWindow(feature, frame, cache.viewport) : feature;
+  if (mode !== 'full' && native && mapped !== feature) {
+    const original = await searchAt(feature, 'local');
+    if (original.status !== 'miss') return original;
+  }
+  if (mode !== 'full') {
+    let result = await searchAt(mapped, mapped === feature ? 'local' : 'viewport');
+    if (result.status !== 'miss') return result;
+    const retry = portraitRetry(feature, frame, cache.viewport);
+    if (retry) {
+      const alternate = await searchAt(retry.item, 'viewport', retry);
+      if (!feature.viewport) alternate.inferredViewport = retry.item.viewport;
+      if (alternate.status !== 'miss') return alternate;
+      if ((alternate.score ?? 0) > (result.score ?? 0)) result = alternate;
+    }
+    if (mode === 'local') return result;
+    // An explicit full-frame ROI has already covered all possible positions.
+    if (mapped.searchRegion && contains(mapped.searchRegion, limit) && feature.kind !== 'text' &&
+        !feature.params.scaleFactors) return result;
+  }
+  return searchAt(mapped, 'full');
+}
+
+async function textMatch(frame, search, params, readText, buffers) {
+  const expected = normalizedText(params.expectedText);
   const scale = search.height < 110 && search.width <= 1500 ? 2 : 1;
-  const lines = await readText(cropPng(frame, search, scale), feature.params);
+  const image = buffers.png ??= cropPng(frame, search, scale);
+  const lines = await readText(image, params);
   const matches = [];
   for (const line of lines) {
     const text = normalizedText(line.text);
-    if (feature.params.textMatch === 'contains' ? !text.includes(expected) : text !== expected) continue;
+    if (params.textMatch === 'contains' ? !text.includes(expected) : text !== expected) continue;
     const single = text === expected;
     const symbols = line.words.flatMap(word => word.symbols || [])
       .filter(symbol => normalizedText(symbol.text));
@@ -290,7 +510,7 @@ async function match(frame, feature, { readText, restrict } = {}) {
       return { status: 'ambiguous', reason: 'repeated_text' };
     }
   }
-  return rank(matches, frame, feature.params.threshold);
+  return rank(matches, frame, params.threshold);
 }
 
-module.exports = { algorithms, extract, match, sameLayout, separate };
+module.exports = { algorithms, extract, match, sameLayout, separate, defaultSearchMode };

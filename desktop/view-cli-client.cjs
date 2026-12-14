@@ -5,7 +5,7 @@ const fs = require('node:fs/promises');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
-const { viewTools, visionError } = require('./view-contract.cjs');
+const { localViewTools: viewTools, visionError } = require('./view-contract.cjs');
 const { portFile } = require('./view-cli-server.cjs');
 
 function defaultProfile() {
@@ -32,7 +32,7 @@ async function callViewCli(directory, command, args = {}) {
     const request = http.request({
       hostname: '127.0.0.1', port: info.port, path: '/view', method: 'POST', agent: false,
       headers: { Authorization: 'Bearer ' + info.token, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
-      signal: AbortSignal.timeout(65_000),
+      signal: AbortSignal.timeout(['run_test', 'navigate_to_view', 'replay_view_samples'].includes(command) ? 1_000_000 : 65_000),
     }, async incoming => {
       try {
         const chunks = [];
@@ -78,6 +78,7 @@ async function main(args) {
   }
   const result = await callViewCli(directory, command, parsed);
   process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+  if (['not_executed', 'sent_unconfirmed', 'failed'].includes(result.status)) process.exitCode = 1;
 }
 
 if (require.main === module) {

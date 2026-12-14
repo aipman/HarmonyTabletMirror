@@ -251,7 +251,8 @@ async function packageDesktop(extraResource) {
     ...(windows ? { name: 'HarmonyTabletMirror', win32metadata: { ProductName: '鸿蒙高性能投屏' } }
       : { appBundleId: 'com.harmonytabletmirror.mac' }),
     asar: true, overwrite: true, extraResource,
-    ignore: /^\/(?:device|test|scripts|dist|\.git)(?:\/|$)/,
+    // Only ship the desktop runtime. Other local projects may contain private device data.
+    ignore: /^\/(?!(?:desktop|node_modules|package\.json)(?:\/|$)).+/,
   });
 }
 

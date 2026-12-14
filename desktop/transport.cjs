@@ -302,4 +302,4 @@ class UsbVideoSession {
   }
 }
 
-module.exports = { listUsbDevices, UsbVideoSession };
+module.exports = { listUsbDevices, UsbVideoSession, runHdc };

@@ -23,6 +23,8 @@ const placeholder = document.querySelector('#placeholder');
 const status = document.querySelector('#status');
 const details = document.querySelector('#details');
 const keyboardHint = document.querySelector('#keyboard-hint');
+const keepAwake = document.querySelector('#keep-awake');
+const keepAwakeNote = document.querySelector('#keep-awake-note');
 const keys = Array.from(document.querySelectorAll('[data-key]'));
 const image = canvas.getContext('2d', { alpha: false });
 
@@ -41,6 +43,7 @@ function message(error) {
 
 function buttons() {
   const busy = !!session;
+  keepAwake.disabled = !session?.screen || session.stopping || !!session.awakePending;
   device.disabled = busy || scanning || installing || loggingIn || !device.value;
   install.disabled = device.disabled;
   installSigned.disabled = install.disabled;
@@ -54,6 +57,39 @@ function buttons() {
   for (const key of keys) key.disabled = !acceptingInput;
   canvas.classList.toggle('touch-ready', !!session?.firstFrame && !session.stopping);
 }
+
+function displayKeepAwake(state) {
+  if (session?.id !== state.attempt) return;
+  const notices = {
+    preserved: '已保留设备原有的熄屏设置',
+    unavailable: '临时常亮不可用',
+    restore_failed: '无法确认设备自动熄屏时间已恢复。',
+  };
+  keepAwake.checked = state.enabled;
+  keepAwakeNote.hidden = !notices[state.status];
+  keepAwakeNote.textContent = keepAwakeNote.hidden ? '' : t(notices[state.status]);
+  keepAwakeNote.dataset.state = state.status;
+}
+tablet.keepAwakeState(displayKeepAwake);
+keepAwake.addEventListener('change', async () => {
+  const current = session;
+  if (!current?.screen || current.stopping || current.awakePending) return;
+  current.awakePending = true;
+  buttons();
+  try {
+    const state = await tablet.setKeepAwake(current.id, keepAwake.checked);
+    displayKeepAwake({ ...state, attempt: current.id });
+  } catch (error) {
+    if (current === session) {
+      keepAwake.checked = !keepAwake.checked;
+      keepAwakeNote.hidden = false;
+      keepAwakeNote.textContent = message(error);
+    }
+  } finally {
+    current.awakePending = false;
+    buttons();
+  }
+});
 
 async function scan() {
   if (scanning || session || installing) return;
@@ -75,39 +111,128 @@ async function scan() {
   }
 }
 
+const layout = stage.parentElement;
+const library = document.querySelector('#view-library');
+const splitter = document.querySelector('#view-splitter');
+const layoutStyle = getComputedStyle(layout);
+const libraryMin = parseFloat(layoutStyle.getPropertyValue('--library-min'));
+const stageMin = parseFloat(layoutStyle.getPropertyValue('--stage-min'));
+splitter.title = t('左右拖动调整宽度，双击恢复默认');
+splitter.setAttribute('aria-valuemin', libraryMin);
+
+function libraryMax() {
+  return Math.max(libraryMin, library.offsetWidth + stage.offsetWidth - stageMin);
+}
+
+function setLibraryWidth(width) {
+  const bounded = Math.max(libraryMin, Math.min(libraryMax(), Math.round(width)));
+  layout.style.setProperty('--library-width', bounded + 'px');
+}
+
+function resetLibraryWidth() {
+  layout.style.removeProperty('--library-width');
+}
+
+let dragOffset;
+splitter.addEventListener('pointerdown', event => {
+  if (event.button !== 0 || !event.isPrimary) return;
+  dragOffset = event.clientX - library.offsetWidth;
+  splitter.setPointerCapture(event.pointerId);
+});
+splitter.addEventListener('pointermove', event => {
+  if (splitter.hasPointerCapture(event.pointerId)) setLibraryWidth(event.clientX - dragOffset);
+});
+splitter.addEventListener('dblclick', resetLibraryWidth);
+splitter.addEventListener('keydown', event => {
+  switch (event.key) {
+    case 'ArrowLeft': setLibraryWidth(library.offsetWidth - 10); break;
+    case 'ArrowRight': setLibraryWidth(library.offsetWidth + 10); break;
+    case 'Home': setLibraryWidth(libraryMin); break;
+    case 'End': setLibraryWidth(libraryMax()); break;
+    case 'Enter': resetLibraryWidth(); break;
+    default: return;
+  }
+  event.preventDefault();
+});
+
+const displayOriginal = document.querySelector('#display-original');
+const displayFit = document.querySelector('#display-fit');
+let centeredSession;
+for (const button of [displayOriginal, displayFit]) {
+  button.title = button.getAttribute('aria-label');
+  button.addEventListener('click', () => {
+    const original = button === displayOriginal;
+    if (original === (stage.dataset.display === 'original')) return;
+    stage.dataset.display = original ? 'original' : 'fit';
+    displayOriginal.setAttribute('aria-pressed', original);
+    displayFit.setAttribute('aria-pressed', !original);
+    centeredSession = undefined;
+    if (!original) stage.scrollTo(0, 0);
+    resize();
+  });
+}
+
 function resize() {
   if (!session?.firstFrame || !stage.clientWidth || !stage.clientHeight) return;
-  const scale = Math.min(stage.clientWidth / canvas.width, stage.clientHeight / canvas.height);
+  const original = stage.dataset.display === 'original';
+  const scale = original ? 1 : Math.min(stage.clientWidth / canvas.width, stage.clientHeight / canvas.height);
   const width = Math.max(1, Math.floor(canvas.width * scale)) + 'px';
   const height = Math.max(1, Math.floor(canvas.height * scale)) + 'px';
-  if (canvas.style.width !== width) canvas.style.width = width;
-  if (canvas.style.height !== height) canvas.style.height = height;
+  const changed = canvas.style.width !== width || canvas.style.height !== height;
+  if (changed) {
+    canvas.style.width = width;
+    canvas.style.height = height;
+  }
+  // resize() also runs on every video frame. Keep a manually scrolled view in place.
+  if (original && (changed || centeredSession !== session.id)) {
+    stage.scrollLeft = (canvas.offsetWidth - stage.clientWidth) / 2;
+    stage.scrollTop = (canvas.offsetHeight - stage.clientHeight) / 2;
+    centeredSession = session.id;
+  }
   drawRecognition();
 }
-new ResizeObserver(resize).observe(stage);
+const layoutObserver = new ResizeObserver(() => {
+  splitter.setAttribute('aria-valuemax', libraryMax());
+  splitter.setAttribute('aria-valuenow', library.offsetWidth);
+  splitter.setAttribute('aria-valuetext', t('{width} 像素', { width: library.offsetWidth }));
+  resize();
+});
+layoutObserver.observe(library);
+layoutObserver.observe(stage);
 
 function drawRecognition() {
   recognitionOutline.hidden = !recognizedBounds || canvas.hidden;
   if (recognitionOutline.hidden) return;
   const { x, y, width, height } = recognizedBounds;
-  recognitionOutline.style.left = canvas.offsetLeft + x * canvas.offsetWidth + 'px';
-  recognitionOutline.style.top = canvas.offsetTop + y * canvas.offsetHeight + 'px';
-  recognitionOutline.style.width = width * canvas.offsetWidth + 'px';
-  recognitionOutline.style.height = height * canvas.offsetHeight + 'px';
-  recognitionOutline.dataset.align = x + width / 2 > 0.5 ? 'end' : 'start';
+  // Both elements scroll inside the stage, so use their unscrolled content coordinates.
+  const frameWidth = canvas.offsetWidth;
+  const frameHeight = canvas.offsetHeight;
+  const left = canvas.offsetLeft + x * frameWidth;
+  const top = canvas.offsetTop + y * frameHeight;
+  const end = x + width / 2 > 0.5;
+  const space = end ? left + width * frameWidth : Math.max(stage.clientWidth, frameWidth) - left;
+  recognitionOutline.style.setProperty('--label-space', Math.floor(space) + 'px');
+  recognitionOutline.style.left = left + 'px';
+  recognitionOutline.style.top = top + 'px';
+  recognitionOutline.style.width = width * frameWidth + 'px';
+  recognitionOutline.style.height = height * frameHeight + 'px';
+  recognitionOutline.dataset.align = end ? 'end' : 'start';
 }
 
 function clearRecognition() {
   recognizedBounds = undefined;
   drawRecognition();
+  window.dispatchEvent(new Event('recognition-cleared'));
 }
 
 function recognitionFeatureText(feature) {
   const label = hmtI18n.viewFeatureLabels[feature?.kind];
   const score = feature?.score;
+  const stage = hmtI18n.viewSearchStages[feature?.searchStage];
   return [
     label && t(label),
     Number.isFinite(score) && t('匹配度 {score}%', { score: Math.round(score * 100) }),
+    stage && t(stage),
   ].filter(Boolean).join(' · ');
 }
 
@@ -132,6 +257,8 @@ function clear(current, text) {
   closeDecoder(current);
   clearTimeout(current.firstFrameTimeout);
   session = null;
+  keepAwake.checked = false;
+  keepAwakeNote.hidden = keepAwakeNote.dataset.state !== 'restore_failed';
   pointer = null;
   canvas.hidden = true;
   clearRecognition();
@@ -223,6 +350,7 @@ tablet.geometry(({ attempt, screen }) => {
   const current = session;
   clearRecognition();
   current.screen = screen;
+  buttons();
   status.textContent = t('请在设备允许屏幕共享，正在等候首帧…');
   current.firstFrameTimeout = setTimeout(() => {
     if (session === current && !current.firstFrame) void stop(t('未收到 H.264 首帧，请检查设备的录屏状态'));
@@ -424,7 +552,10 @@ async function installApp(useSignedFile) {
 }
 install.addEventListener('click', () => void installApp(false));
 installSigned.addEventListener('click', () => void installApp(true));
-device.addEventListener('change', buttons);
+device.addEventListener('change', () => {
+  clearRecognition();
+  buttons();
+});
 refresh.addEventListener('click', () => void scan());
 connection.addEventListener('click', () => session ? void stop() : void start());
 void scan();
