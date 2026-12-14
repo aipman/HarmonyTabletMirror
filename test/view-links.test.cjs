@@ -55,10 +55,14 @@ test('legacy SQLite links receive durable IDs and differently targeted transitio
   await edit.close();
 
   const replay = createViewService({ file });
-  t.after(() => replay.close());
-  const { links } = await replay.call('listViews', { appId: 'demo' });
-  assert.equal(new Set(links.map(item => item.linkId)).size, 3);
-  assert.deepEqual(links, [old, { ...saved, timeoutMs: 400 }, other]);
+  try {
+    const { links } = await replay.call('listViews', { appId: 'demo' });
+    assert.equal(new Set(links.map(item => item.linkId)).size, 3);
+    assert.deepEqual(links, [old, { ...saved, timeoutMs: 400 }, other]);
+  } finally {
+    // Windows needs the SQLite handle closed before the directory cleanup hook runs.
+    await replay.close();
+  }
 });
 
 test('only executable links require both page anchors and verified targets, and conflicts fail atomically', async t => {
