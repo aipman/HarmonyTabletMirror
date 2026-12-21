@@ -5,6 +5,7 @@ const { createFeaturePlugins } = require('./feature-plugins.cjs');
 const { extract, match, sameLayout, separate } = require('./view-matching.cjs');
 const { decode, cropPng, pixelRect } = require('./view-pixels.cjs');
 const { createLocalOcr } = require('./view-ocr.cjs');
+const { assertFrame } = require('./frame-assertions.cjs');
 const { visionError } = require('../../contracts/errors.cjs');
 
 const ocr = createLocalOcr();
@@ -226,6 +227,9 @@ function rowFor({ y, height }) {
 }
 
 const operations = {
+  assertFrame({ frame, checks }) {
+    return assertFrame(decode(frame), checks, ocr.readText);
+  },
   extract({ frame, samples, feature, referenceLayout }) {
     const decoded = decode(frame);
     const saved = extract({ ...decoded, mime: 'image/rgba' }, samples, feature, referenceLayout, plugins);

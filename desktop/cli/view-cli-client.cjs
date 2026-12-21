@@ -32,7 +32,7 @@ async function callViewCli(directory, command, args = {}) {
   const bytes = Buffer.byteLength(body);
   if (bytes > maxRequest) throw visionError('INVALID_ARGUMENT', 'CLI 请求超出大小限制');
   // A foreground run can contain many long waits. Closing the CLI cancels its HTTP request.
-  const foreground = command === 'run_sequence' && !args?.background;
+  const foreground = ['run_sequence', 'run_steps'].includes(command) && !args?.background;
   const timeout = ['run_test', 'navigate_to_view', 'replay_view_samples'].includes(command) ? 1_000_000 : 65_000;
   const response = await new Promise((resolve, reject) => {
     const request = http.request({
@@ -73,6 +73,7 @@ async function main(args) {
       '',
       'Run saved steps in order. Use the returned runId to check progress or stop a background run.',
       '  hmt-view run_sequence \'{"sequenceId":"<id>","background":true}\'',
+      '  hmt-view assert_frame \'{"checks":[{"kind":"text","expected":"Settings","language":"eng"}]}\'',
       '  hmt-view sequence_status \'{"runId":"<runId>"}\'',
       '  hmt-view stop_sequence \'{"runId":"<runId>"}\'',
       '',

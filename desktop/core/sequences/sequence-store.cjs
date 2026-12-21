@@ -6,6 +6,8 @@ const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { visionError } = require('../../contracts/errors.cjs');
 
+const { sequenceTables, readSequences, insertViews, insertSequences } = require('../library/library-tables.cjs');
+
 const applicationId = 0x46505345; // FPSE
 const fields = 'sequenceId, name, description, stepCount, revision, createdAt, updatedAt';
 
@@ -45,12 +47,7 @@ function openDatabase(file) {
         throw visionError('STORE_VERSION', '步骤库格式或版本不受支持');
       }
       db.exec(`
-        CREATE TABLE sequences (
-          sequenceId TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL,
-          steps TEXT NOT NULL, stepCount INTEGER NOT NULL, revision INTEGER NOT NULL,
-          createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL
-        ) STRICT;
-        CREATE INDEX sequences_by_time ON sequences(updatedAt DESC);
+        ${sequenceTables}
         PRAGMA application_id = ${applicationId};
         PRAGMA user_version = 1;
       `);
@@ -71,6 +68,24 @@ function openSequenceStore(file = ':memory:') {
   }
 
   const change = run => query(() => transaction(db, run));
+
+  // Attach only the trusted working view database, never a file supplied by
+  // the user. SQLite's rollback journal commits both sets of inserts together.
+  function appendLibrary(rows, viewFile) {
+    const attach = viewFile && viewFile !== ':memory:' &&
+      (rows.groups.length || rows.views.length || rows.links.length);
+    return query(() => {
+      if (attach) db.prepare('ATTACH DATABASE ? AS visual').run(viewFile);
+      try {
+        transaction(db, () => {
+          if (attach) insertViews(db, rows, true);
+          if (rows.sequences.length) insertSequences(db, rows.sequences);
+        });
+      } finally {
+        if (attach) db.exec('DETACH DATABASE visual');
+      }
+    });
+  }
 
   function existing(sequenceId, revision) {
     const row = db.prepare('SELECT revision FROM sequences WHERE sequenceId = ?').get(sequenceId);
@@ -94,6 +109,8 @@ function openSequenceStore(file = ':memory:') {
   }
 
   return {
+    readLibrary: () => query(() => readSequences(db)),
+    appendLibrary,
     list: () => query(() => ({
       sequences: db.prepare(`SELECT ${fields} FROM sequences ORDER BY updatedAt DESC`).all().map(row => ({ ...row })),
     })),

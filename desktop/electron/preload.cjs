@@ -20,6 +20,8 @@ contextBridge.exposeInMainWorld('tablet', {
   captureResult: (id, result) => ipcRenderer.send('capture-result', id, result),
   viewCall: (name, args) => ipcRenderer.invoke('view-call', name, args),
   sequenceCall: (name, args) => ipcRenderer.invoke('sequence-call', name, args),
+  exportLibrary: scope => ipcRenderer.invoke('export-library', scope),
+  importLibrary: scope => ipcRenderer.invoke('import-library', scope),
   sequenceChanged: listener => observe('sequence-changed', listener),
   choosePlugin: () => ipcRenderer.invoke('choose-plugin'),
   revealViewSnapshot: snapshotId => ipcRenderer.invoke('reveal-view-snapshot', snapshotId),

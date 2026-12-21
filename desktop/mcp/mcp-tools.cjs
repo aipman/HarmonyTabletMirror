@@ -7,10 +7,23 @@ const { translator, localizeDiagnostic } = require('../shared/i18n.js');
 const { viewSchemas, viewTools } = require('../contracts/view-contract.cjs');
 const { pluginTools } = require('../contracts/plugin-contract.cjs');
 const { sequenceSchemas, sequenceTools } = require('../contracts/sequence-contract.cjs');
+const { libraryScope } = require('../contracts/library-contract.cjs');
 const input = require('../contracts/input-contract.cjs');
 const { visionError } = require('../contracts/errors.cjs');
 
 const inlineFrameLimit = 1024 * 1024;
+
+const libraryOptions = z.strictObject({ scope: libraryScope.default('all') });
+const count = z.number().int().nonnegative();
+const libraryCounts = z.object({ groups: count, views: count, links: count, sequences: count });
+// Project the desktop response onto public metadata only, including nested counts.
+const libraryResult = z.object({
+  scope: libraryScope, counts: libraryCounts, skipped: libraryCounts.optional(),
+  renamed: libraryCounts.optional(), digest: z.string().regex(/^[a-f0-9]{64}$/i),
+});
+const libraryErrors = new Set(['BUSY', 'INVALID_ARGUMENT', 'LIBRARY_INVALID', 'LIBRARY_REFERENCE_MISSING', 'LIBRARY_CHANGED',
+  'LIBRARY_TOO_LARGE', 'LIBRARY_FILE_EXISTS', 'LIBRARY_PATH_INVALID', 'LIBRARY_IO_FAILED',
+  'LINK_CONFLICT', 'LIMIT_REACHED']);
 
 function resourceLink(artifact) {
   return {
@@ -67,11 +80,12 @@ function createPluginCommands(actions, confirmPluginChange) {
   };
 }
 
-function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { confirmPluginChange } = {}) {
+function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { confirmPluginChange, libraryDialog } = {}) {
   const definitions = [];
   const t = translator(locale);
   const hasHost = Object.hasOwn(actions, 'listPlugins');
   const hasSequences = Object.hasOwn(actions, 'sequence') && typeof actions.sequence === 'function';
+  const hasLibraryDialog = typeof libraryDialog === 'function';
   // The device provider stays fixed for the lifetime of the MCP server.
   const provider = hasHost ? actions.listPlugins().activeDevice : 'harmony.usb';
   const harmony = provider === 'harmony.usb';
@@ -160,9 +174,19 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
         : '请先通过 install_plugin 安装设备插件，或用 set_plugin_enabled 启用已有设备插件，重启后调用 list_devices。',
     {
       tools: definitions.map(tool => tool.name),
-      ...(hasSequences && { sequences: locale === 'en'
-        ? 'Use list_sequences and get_sequence to inspect saved actions. save_sequence stores up to 128 ordered steps independently of views. run_sequence executes on the connected device. For long runs pass background=true and poll sequence_status with runId. Use stop_sequence to cancel. failedIndex is zero-based. Raw inputs confirm dispatch only. Never retry sent_unconfirmed blindly.'
-        : '用 list_sequences 和 get_sequence 检查已有操作。save_sequence 独立保存最多 128 步，run_sequence 在已连接的设备上顺序执行。长任务传 background=true，再用 runId 调用 sequence_status 或 stop_sequence。failedIndex 从 0 开始。坐标输入只确认发送，sent_unconfirmed 时先检查现场，勿直接重试。' }),
+      ...(hasLibraryDialog && {
+        libraryUsage: locale === 'en'
+          ? 'Use export_library or import_library for a single SQLite file. With scope=all (default), include views and sequences. With scope=sequences, include sequences and their view dependencies. The user selects the file on the desktop and confirms a preview before merging. Never send a file path.'
+          : '用 export_library 导出或 import_library 导入单个 SQLite 文件。默认 scope=all 包含视图库和步骤，scope=sequences 包含步骤及其依赖的视图。由用户在桌面端选择文件，导入时预览并确认后合并。请勿传文件路径。',
+      }),
+      ...(hasSequences && {
+        sequences: locale === 'en'
+          ? 'Run up to 128 steps immediately with run_steps. Reuse the same steps in save_sequence, inspect with list_sequences or get_sequence, then run_sequence by sequenceId and revision. For long runs pass background=true, poll sequence_status by runId and check lastRun.status. Use stop_sequence to cancel. Raw inputs confirm dispatch only. Never retry sent_unconfirmed blindly.'
+          : '用 run_steps 直接执行最多 128 步。同一份 steps 可交给 save_sequence 保存，用 list_sequences 或 get_sequence 检查，再传 sequenceId 和 revision 调用 run_sequence。长任务传 background=true，用 runId 调用 sequence_status 查看 lastRun.status 或用 stop_sequence 取消。坐标输入只确认发送，sent_unconfirmed 时先检查现场，勿直接重试。',
+        assertions: locale === 'en'
+          ? 'Use assert_frame directly or as a step. Group 1–16 text or color checks on one frame. Regions use screen fractions from 0 to 1. Reuse a region to share OCR. Add caseId per check. timeoutMs retries observation only. Failure stops the run. Inspect checks for expected, actual and reason, plus assertionSummary and zero-based failedIndex. Read evidenceRef with resources/read when available.'
+          : 'assert_frame 可单独调用或作为步骤。在同一帧检查 1 至 16 项文字或颜色，区域为 0 至 1 的屏幕比例。相同区域可复用 OCR。用 caseId 关联用例。timeoutMs 只重试观察。断言失败即停，查看 checks 中的 expected、actual 和 reason。运行结果含 assertionSummary，failedIndex 从 0 开始。若有 evidenceRef，可用 resources/read 读取。',
+      }),
       ...(hasHost && {
         plugins: actions.listPlugins(),
         pluginUsage: locale === 'en'
@@ -171,7 +195,21 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
       }),
       testing: t('先用 link_views 登记带 targetId 的跳转，再传 linkId 调用 execute_step 或 run_test。仅 passed 表示验证通过。sent_unconfirmed 表示可能已点击，请检查现场，勿重复提交。navigate_to_view 可用 dryRun=true 先查看路径。'),
       examples: {
+        ...(hasLibraryDialog && {
+          export_library: { scope: 'all' },
+          import_library: { scope: 'sequences' },
+        }),
         ...(hasSequences && {
+          assert_frame: { checks: [
+            { kind: 'text', caseId: 'C1', expected: locale === 'en' ? 'Settings' : '设置',
+              language: locale === 'en' ? 'eng' : 'chi_sim', region: { x: 0, y: 0, width: 1, height: 0.2 } },
+          ] },
+          run_steps: { steps: [
+            { type: 'assert_frame', timeoutMs: 3000, checks: [
+              { kind: 'color', caseId: 'C2', expected: '#00AA77', minRatio: 0.05,
+                region: { x: 0, y: 0.9, width: 0.2, height: 0.1 } },
+            ] },
+          ] },
           save_sequence: { name: 'Smoke', steps: [
             { type: 'recognize_view', viewId: '<source>', timeoutMs: 3000 },
             { type: 'execute_step', linkId: '<link>' },
@@ -266,9 +304,41 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
     return artifact;
   }
 
+  if (hasLibraryDialog) {
+    const en = locale === 'en';
+    async function transfer(method, args, signal) {
+      const options = libraryOptions.safeParse(args);
+      if (!options.success) throw visionError('INVALID_ARGUMENT', en ? 'Invalid library scope.' : '导入导出范围无效。');
+      let result;
+      try {
+        result = await libraryDialog(method, options.data.scope, signal);
+        if (result !== null) result = libraryResult.parse(result);
+      } catch (error) {
+        if (signal?.aborted || error?.code === 'CANCELLED') throw visionError('CANCELLED', '操作已取消。');
+        const code = libraryErrors.has(error?.code) ? error.code : 'LIBRARY_IO_FAILED';
+        throw visionError(code, en ? 'Library operation failed. Check the desktop app.' : '导入导出失败，请在桌面端查看详情。');
+      }
+      if (result === null) throw visionError('CANCELLED', '操作已取消。');
+      if (method === 'exportLibrary') return reply(en ? 'Library exported.' : '已导出。', result);
+      if (!Object.values(result.counts).some(Boolean)) {
+        return reply(en ? 'No new items to merge.' : '没有需要合并的新增数据。', result);
+      }
+      return reply(en ? 'Library merged.' : '已导入并合并。', result);
+    }
+    const exportDescription = en
+      ? 'Export views and sequences or only sequences with their dependencies to a desktop-selected SQLite file.'
+      : '在桌面端选择 SQLite 文件，导出视图库和步骤，或仅导出步骤及其依赖。';
+    const importDescription = en
+      ? 'Merge views and sequences or only sequences with dependencies from SQLite after desktop preview and confirmation.'
+      : '在桌面端选择 SQLite 文件，预览并确认后合并视图库和步骤，或仅合并步骤及其依赖。';
+    add('export_library', exportDescription, libraryOptions, (args, signal) => transfer('exportLibrary', args, signal));
+    add('import_library', importDescription, libraryOptions, (args, signal) => transfer('importLibrary', args, signal));
+  }
+
   if (hasSequences) {
     for (const [tool, method, description] of sequenceTools) {
-      add(tool, description, sequenceSchemas[method].shape, async (args, signal) => {
+      // A raw shape lets the SDK silently strip unknown options before execution.
+      add(tool, description, sequenceSchemas[method], async (args, signal) => {
         let evidence;
         const result = await actions.sequence(method, args, {
           signal, serviceSignal,
@@ -277,11 +347,13 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
             return evidence.uri;
           },
         });
-        if (method !== 'runSequence') return reply('步骤序列操作完成。', result);
+        const assertion = method === 'assertFrame';
+        if (!assertion && method !== 'runSequence' && method !== 'runSteps') return reply('步骤序列操作完成。', result);
         if (result.status === 'running') return reply('步骤序列已在后台启动。', result);
-        if (result.status === 'passed') return reply('步骤序列已执行完成。', result);
-        const message = result.status === 'sent_unconfirmed' ? '操作可能已发送，结果未确认。请检查现场，勿直接重试。'
-          : '步骤序列已停止，请检查失败位置和原因。';
+        if (result.status === 'passed') return reply(assertion ? '画面断言通过。' : '步骤序列已执行完成。', result);
+        const message = assertion ? '画面断言未通过，请检查预期、实测和原因。'
+          : result.status === 'sent_unconfirmed' ? '操作可能已发送，结果未确认。请检查现场，勿直接重试。'
+            : '步骤序列已停止，请检查失败位置和原因。';
         return { ...reply(message, { ...result, ok: false }, evidence ? [resourceLink(evidence)] : []), isError: true };
       });
     }

@@ -347,6 +347,13 @@ footer .session-details { margin-left: auto; }
 .sequence-fields { display: flex; gap: 10px; flex-wrap: wrap; }
 .sequence-fields label { display: grid; flex: 1 1 126px; gap: 4px; min-width: 0; color: #c4cfd5; font-size: 12px; }
 .sequence-fields .sequence-wide { flex-basis: 100%; }
+.sequence-checks { display: grid; gap: 8px; min-width: 0; }
+.sequence-check, .sequence-check-options { display: flex; flex-wrap: wrap; gap: 8px; }
+.sequence-check { min-width: 0; border: 1px solid #414d56; border-radius: 8px; padding: 8px; }
+.sequence-check .sequence-bar { flex: 1 0 100%; justify-content: space-between; font-size: 12px; }
+.sequence-check label.sequence-wide:has(select) { flex-basis: 126px; }
+.sequence-check summary { color: #a8b7c2; font-size: 12px; cursor: pointer; }
+.sequence-check-options { margin-top: 8px; }
 #sequence-editor :is(input, textarea, select) {
   width: 100%; max-width: none; min-width: 0; border-radius: 6px; min-height: 32px;
   border: 1px solid #414d56; background: #11161a; color: #edf2f5; font: inherit; font-size: 13px; padding: 6px 8px;

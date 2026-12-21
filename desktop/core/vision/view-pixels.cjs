@@ -53,6 +53,13 @@ function cropPng(frame, rect, scale = 1) {
   const height = rect.height * scale;
   const data = Buffer.allocUnsafe(width * height * 4);
   for (let y = 0; y < height; y++) {
+    // Native-size OCR commonly covers the entire screen. Copy a scanline at
+    // a time instead of creating a separate subarray for every pixel.
+    if (scale === 1) {
+      const start = ((rect.y + y) * frame.width + rect.x) * 4;
+      data.set(frame.data.subarray(start, start + width * 4), y * width * 4);
+      continue;
+    }
     for (let x = 0; x < width; x++) {
       const from = ((rect.y + Math.floor(y / scale)) * frame.width + rect.x + Math.floor(x / scale)) * 4;
       data.set(frame.data.subarray(from, from + 4), (y * width + x) * 4);

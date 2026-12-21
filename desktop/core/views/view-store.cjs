@@ -7,6 +7,8 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { visionError } = require('../../contracts/errors.cjs');
 
+const { viewTables } = require('../library/library-tables.cjs');
+
 const version = 1;
 const empty = () => ({ groups: [], views: [], links: [] });
 
@@ -142,15 +144,7 @@ async function openViewStore(file, legacyFile) {
       const legacy = await readLegacy(legacyFile);
       transaction(() => {
         if (schema.get().user_version === version) return;
-        db.exec(`
-          CREATE TABLE view_groups (id TEXT PRIMARY KEY, payload TEXT NOT NULL);
-          CREATE TABLE views (id TEXT PRIMARY KEY, payload TEXT NOT NULL);
-          CREATE TABLE view_features (
-            id TEXT PRIMARY KEY, view_id TEXT NOT NULL REFERENCES views(id) ON DELETE CASCADE, payload TEXT NOT NULL
-          );
-          CREATE INDEX view_features_by_view ON view_features(view_id);
-          CREATE TABLE view_links (id TEXT PRIMARY KEY, payload TEXT NOT NULL);
-        `);
+        db.exec(viewTables);
         write(legacy);
         db.exec('PRAGMA user_version = ' + version);
       });

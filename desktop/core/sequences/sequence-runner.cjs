@@ -2,7 +2,7 @@
 
 const { setTimeout: delay } = require('node:timers/promises');
 const { visionError } = require('../../contracts/errors.cjs');
-const { assertFresh } = require('../vision/frame-freshness.cjs');
+const { assertFresh, frameNumber } = require('../vision/frame-freshness.cjs');
 
 const elapsed = start => Math.round(performance.now() - start);
 const inputs = {
@@ -46,8 +46,11 @@ async function runSteps({ record, currentSession, withInput, views, progress, co
   const { signal } = context;
   const start = performance.now();
   const steps = [];
+  const total = record.steps.reduce((n, step) => n + (step.checks?.length ?? 0), 0);
+  const assertionSummary = { total, passed: 0, failed: 0, skipped: total };
   const finish = (status, reason, failedIndex) => ({
     status, steps, elapsedMs: elapsed(start), ...(reason && { reason }),
+    ...(total && { assertionSummary }),
     ...(failedIndex !== undefined && { failedIndex }),
   });
   const needsDevice = record.steps.some(step => step.type !== 'wait');
@@ -78,6 +81,7 @@ async function runSteps({ record, currentSession, withInput, views, progress, co
       }
     }
 
+    let guard, afterInput;
     for (const [index, step] of record.steps.entries()) {
       const { type, label, ...args } = step;
       progress.index = index;
@@ -86,18 +90,23 @@ async function runSteps({ record, currentSession, withInput, views, progress, co
       try {
         if (references && !await references.isCurrent()) throw visionError('LIBRARY_CHANGED', '视图库已变化');
         check(input);
+        const sendsInput = inputs[type] && (type !== 'hdc' || ['start_app', 'stop_app'].includes(args.command));
+        if (sendsInput && guard) assertFresh(guard);
         if (type === 'wait') {
           await delay(step.durationMs, undefined, { signal });
           result = { status: 'passed' };
         } else if (type === 'recognize_view') {
           result = await recognize(step, views, signal);
+        } else if (type === 'assert_frame') {
+          result = await views.assertFrame(args, { ...context, afterInput });
+          guard = result;
         } else if (type === 'execute_step') {
           result = await views.call('executeStep', args, { ...context, lockedInput: input });
           dispatched = result.status === 'passed' || result.status === 'sent_unconfirmed';
         } else {
           // Only a verified link proves its postcondition. A raw gesture only
           // confirms delivery. Never retry an input after an uncertain error.
-          dispatched = type !== 'hdc' || ['start_app', 'stop_app'].includes(args.command);
+          dispatched = sendsInput;
           const response = await input[inputs[type]](type === 'system_key' ? args.key : args, signal);
           result = { status: 'passed', verified: false };
           if (type === 'hdc') {
@@ -105,12 +114,26 @@ async function runSteps({ record, currentSession, withInput, views, progress, co
             result.truncated = response.truncated;
           }
         }
-        if (result.status === 'passed') check(input);
+        if (result.status === 'passed') {
+          check(input);
+          // A swipe or long press can span many frames. Only observations
+          // captured after the input finished can confirm its result.
+          if (sendsInput) {
+            afterInput = { at: Date.now(), frameId: guard?.frameId, number: guard && frameNumber(guard) };
+            guard = undefined;
+          }
+        }
       } catch (error) {
         result = {
           status: dispatched ? 'sent_unconfirmed' : signal.aborted ? 'cancelled' : 'failed',
           reason: signal.aborted ? 'CANCELLED' : error.code ?? 'STEP_FAILED',
         };
+      }
+      for (const item of result.checks ?? []) {
+        if (item.status === 'passed' || item.status === 'failed') {
+          assertionSummary[item.status]++;
+          assertionSummary.skipped--;
+        }
       }
       steps.push({ index, type, ...(label && { label }), ...result, elapsedMs: elapsed(began) });
       if (result.status !== 'passed') {

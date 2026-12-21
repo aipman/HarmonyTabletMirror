@@ -2,7 +2,7 @@
 
 const { setTimeout: delay } = require('node:timers/promises');
 const { visionError } = require('../../contracts/errors.cjs');
-const { assertFresh } = require('../vision/frame-freshness.cjs');
+const { assertFresh, frameNumber } = require('../vision/frame-freshness.cjs');
 
 const elapsed = start => Math.round(performance.now() - start);
 const failure = reason => { throw visionError(reason, reason); };
@@ -79,11 +79,6 @@ function diagnostics(result, expectedViewId, targetId) {
       ({ featureId, kind, status, state, reason, score, threshold, searchStage })),
     ...(evidence.length > 8 || page.matches?.length > 5 ? { truncated: true } : {}),
   };
-}
-
-function frameNumber(frame) {
-  const n = Number(frame.frameId.split(':').at(-1));
-  return Number.isSafeInteger(n) && n > 0 ? n : undefined;
 }
 
 function createAutomation({ store, validateLink, withInput, isCurrent, capture, live, holdFrame }) {

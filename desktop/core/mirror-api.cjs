@@ -23,10 +23,12 @@ function createMirrorApi({
     },
   });
 
+  sequenceFile ??= file && file !== ':memory:' ? path.join(path.dirname(file), 'step-sequences.sqlite') : undefined;
   const sequences = createSequenceService({
-    file: sequenceFile ?? (file && file !== ':memory:' ? path.join(path.dirname(file), 'step-sequences.sqlite') : undefined),
+    file: sequenceFile,
     currentSession, withInput, views, onChanged: onSequenceChanged,
   });
+  const library = require('./library/library-service.cjs').createLibraryService({ views, sequences, file, sequenceFile });
 
   async function capture(request, signal) {
     signal?.throwIfAborted();
@@ -73,7 +75,7 @@ function createMirrorApi({
     validateKeyCode: device?.validateKeyCode, maxInputTextLength: device?.maxInputTextLength,
     ...(plugins && { listPlugins: plugins.list }),
     listDevices: async () => ({ devices: await listDevices(), activeDeviceId: currentSession()?.id ?? null }),
-    capture, captureReference, setKeepAwake, view: views.call, sequence: sequences.call, close,
+    capture, captureReference, setKeepAwake, view: views.call, sequence: sequences.call, library, close,
   };
 }
 

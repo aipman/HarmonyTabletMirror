@@ -526,4 +526,4 @@ async function textMatch(frame, search, params, readText, buffers) {
   return rank(matches, frame, params.threshold);
 }
 
-module.exports = { algorithms, extract, match, sameLayout, separate, defaultSearchMode };
+module.exports = { algorithms, extract, match, sameLayout, separate, defaultSearchMode, normalizedText };

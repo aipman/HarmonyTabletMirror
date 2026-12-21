@@ -5,11 +5,12 @@
   const call = (name, args = {}) => tablet.sequenceCall(name, args);
   const panel = el('panel');
   const types = {
-    recognize_view: '识别视图', tap: '点击', swipe: '持续移动', long_press: '长按',
+    recognize_view: '识别视图', assert_frame: '画面断言', tap: '点击', swipe: '持续移动', long_press: '长按',
     wait: '等待', execute_step: '验证点击', system_key: '系统按键', hdc: 'HDC 操作',
   };
   const keys = { back: '返回', home: '主页', recent: '最近任务', volumeUp: '音量 +', volumeDown: '音量 −', power: '电源' };
   const commands = { device_model: '设备型号', list_apps: '应用列表', start_app: '启动应用', stop_app: '停止应用' };
+  const textOps = { contains: '包含', equals: '完全匹配', not_contains: '不包含' };
   let catalog = [];
   let selected;
   let rows = [];
@@ -56,6 +57,7 @@
   function controls() {
     const locked = busy || executing || !!progress;
     el('editor').disabled = el('sidebar').disabled = el('refresh').disabled = locked;
+    el('import').disabled = el('export').disabled = locked || dirty;
     el('save').disabled = locked || !dirty || !rows.length;
     el('run').disabled = locked || dirty || !selected;
     el('remove').disabled = locked || !selected;
@@ -70,7 +72,7 @@
       dirty = true;
       controls();
     }
-    status(t('有未保存的更改，请先保存再执行。'));
+    status(t('请先保存更改，再执行、导入或导出。'));
   }
 
   function discard() {
@@ -122,6 +124,154 @@
     return points.map(([x, y]) => ({ x: Number(x), y: Number(y) }));
   }
 
+  function formFields(fields, onInput) {
+    const inputs = new Map();
+    function field(key, title, value, properties = {}, choices) {
+      const label = node('label', t(title));
+      const input = node(choices ? 'select' : properties.rows ? 'textarea' : 'input');
+      if (choices) {
+        options(input, choices);
+        if (value && !choices.some(([id]) => id === value)) options(input, [[value, t('已失效 · {id}', { id: value })]]);
+      }
+      Object.assign(input, { name: key, required: true }, properties);
+      input.value = String(value ?? '');
+      if (choices || properties.rows) label.className = 'sequence-wide';
+      label.append(input);
+      fields.append(label);
+      inputs.set(key, { input, label, title, choices });
+      input.addEventListener('input', onInput);
+      return input;
+    }
+    function read() {
+      const result = {};
+      for (const [key, { input, label, title }] of inputs) {
+        if (label.hidden) continue;
+        const value = input.value.trim();
+        if (!input.checkValidity() || (!value && input.required)) {
+          throw new Error(t('请检查「{field}」', { field: t(title) }));
+        }
+        if (!value) continue;
+        if (key === 'points') result.points = trajectory(value);
+        else if (key === 'plugins') result.plugins = value === '[]' ? [] : value.split(/[,，]/).map(id => id.trim());
+        else result[key] = input.type === 'number' ? Number(value) : value;
+      }
+      return result;
+    }
+    return { inputs, field, read };
+  }
+
+  function readRegion(value) {
+    const parts = value.split(/[\s,，]+/);
+    const [x, y, width, height] = parts.map(Number);
+    if (parts.length !== 4 || !parts.every(n => n && +n >= 0 && +n <= 1) ||
+        width <= 0 || height <= 0 || x + width > 1 + 1e-9 || y + height > 1 + 1e-9) {
+      throw new Error(t('区域必须为画面内的 x, y, 宽, 高，宽高均大于 0。'));
+    }
+    return { x, y, width, height };
+  }
+
+  function makeCheck(check, edit, remove) {
+    const item = node('div');
+    item.className = 'sequence-check';
+    const bar = node('div');
+    bar.className = 'sequence-bar';
+    const number = node('strong');
+    const drop = button(t('删除检查项'), remove);
+    drop.className = 'view-remove';
+    bar.append(number, drop);
+    item.append(bar);
+    const { inputs, field, read } = formFields(item, () => { display(); edit(); });
+    const kind = field('kind', '检查类型', check.kind ?? 'text', {}, translated({ text: '文字识别', color: '颜色' }));
+    field('op', '文字匹配方式', check.op ?? 'contains', {}, translated(textOps));
+    const expected = field('expected', '预期值', check.expected, { rows: 1, maxLength: 160 });
+    const r = check.region;
+    const region = field('region', '区域 x, y, 宽, 高（0–1）', r && [r.x, r.y, r.width, r.height].join(', '));
+    field('caseId', '用例 ID（选填）', check.caseId, { required: false, maxLength: 120 });
+    const more = node('details');
+    more.className = 'sequence-wide';
+    more.append(node('summary', t('识别参数与备注')));
+    const params = node('div');
+    params.className = 'sequence-check-options';
+    more.append(params);
+    item.append(more);
+    const extra = formFields(params, edit);
+    extra.field('language', '识别语言', check.language ?? 'chi_sim', {}, translated({ chi_sim: '简体中文', eng: '英文' }));
+    extra.field('textMode', '文字布局', check.textMode ?? 'sparse', {}, translated({ sparse: '分散文字', line: '单行文字' }));
+    const ratio = { type: 'number', min: 0, max: 1, step: 'any', required: false };
+    extra.field('minConfidence', '最低置信度（0–1）', check.minConfidence, { ...ratio, placeholder: '0.55' });
+    extra.field('tolerance', '颜色容差（0–255）', check.tolerance,
+      { type: 'number', min: 0, max: 255, required: false, placeholder: '30' });
+    extra.field('minRatio', '最低颜色占比（0–1）', check.minRatio, { ...ratio, placeholder: '0.05' });
+    extra.field('label', '检查项备注（选填）', check.label, { required: false, maxLength: 80 });
+    function display() {
+      const color = kind.value === 'color';
+      inputs.get('op').label.hidden = color;
+      expected.placeholder = color ? '#RRGGBB' : t('要检查的文字');
+      region.required = color;
+      region.placeholder = color ? '0, 0, 1, 1' : t('留空检查整幅画面');
+      for (const key of ['language', 'textMode', 'minConfidence']) extra.inputs.get(key).label.hidden = color;
+      for (const key of ['tolerance', 'minRatio']) extra.inputs.get(key).label.hidden = !color;
+    }
+    display();
+    return { item, number, drop, expected, read() {
+      const result = read();
+      if (result.region) result.region = readRegion(result.region);
+      if (result.kind === 'color' && !/^#[0-9a-f]{6}$/i.test(result.expected)) {
+        throw new Error(t('预期颜色必须为 #RRGGBB。'));
+      }
+      try {
+        const options = extra.read();
+        if (options.minRatio === 0) throw new Error(t('最低颜色占比必须大于 0。'));
+        return { ...result, ...options };
+      } catch (error) {
+        more.open = true;
+        throw error;
+      }
+    } };
+  }
+
+  function frameChecks(fields, initial, edit) {
+    const checks = [];
+    const list = node('div');
+    list.className = 'sequence-checks sequence-wide';
+    const add = button(t('添加检查项'), () => {
+      if (checks.length < 16) {
+        append({});
+        update();
+        edit();
+        checks.at(-1).expected.focus();
+      }
+    });
+    function append(check) {
+      const row = makeCheck(check, edit, () => {
+        if (checks.length < 2) return;
+        checks.splice(checks.indexOf(row), 1);
+        update();
+        edit();
+      });
+      checks.push(row);
+    }
+    function update() {
+      add.disabled = checks.length >= 16;
+      list.replaceChildren(...checks.map((row, i) => {
+        row.number.textContent = t('检查项 {index}', { index: i + 1 });
+        row.drop.disabled = checks.length === 1;
+        return row.item;
+      }));
+    }
+    (initial ?? [{}]).forEach(append);
+    update();
+    fields.append(list, add);
+    return {
+      describe: () => [t('{count} 项断言', { count: checks.length }), checks[0].expected.value].filter(Boolean).join(' · '),
+      read: () => checks.map(row => {
+        try { return row.read(); } catch (error) {
+          throw new Error(row.number.textContent + ' · ' + message(error));
+        }
+      }),
+    };
+  }
+
   function makeRow(step) {
     const { type } = step;
     const item = node('li');
@@ -138,7 +288,9 @@
     const outcome = node('small');
     outcome.className = 'sequence-result';
     const row = { item, number, heading, fields, outcome, read };
-    const inputs = new Map();
+    const edit = () => { describe(); change(); };
+    const { inputs, field, read: readFields } = formFields(fields, edit);
+    let checks;
     const move = direction => {
       const index = rows.indexOf(row);
       rows.splice(index, 1);
@@ -160,22 +312,6 @@
     bar.append(number, heading, row.up, row.down, remove);
     item.append(bar, fields, outcome);
 
-    function field(key, title, value, properties = {}, choices) {
-      const label = node('label', t(title));
-      const input = node(choices ? 'select' : properties.rows ? 'textarea' : 'input');
-      if (choices) {
-        options(input, choices);
-        if (value && !choices.some(([id]) => id === value)) options(input, [[value, t('已失效 · {id}', { id: value })]]);
-      }
-      Object.assign(input, { name: key, required: true }, properties);
-      input.value = String(value ?? '');
-      if (choices || properties.rows) label.className = 'sequence-wide';
-      label.append(input);
-      fields.append(label);
-      inputs.set(key, { input, label, choices });
-      input.addEventListener('input', () => { describe(); change(); });
-    }
-
     const duration = (min, max, fallback) => field('durationMs', '时长（毫秒）', step.durationMs ?? fallback,
       { type: 'number', min, max });
     if (type === 'tap' || type === 'long_press') {
@@ -187,10 +323,13 @@
         step.points?.map(({ x, y }) => x + ', ' + y).join('\n') ?? '0.5, 0.8\n0.5, 0.2', { rows: 3 });
       duration(30, 10000, 300);
     } else if (type === 'wait') duration(1, 60000, 500);
-    else if (type === 'recognize_view') {
-      field('viewId', '预期视图', step.viewId, { required: false }, [['', t('任意唯一命中的视图')], ...views]);
+    else if (type === 'recognize_view' || type === 'assert_frame') {
+      if (type === 'recognize_view') {
+        field('viewId', '预期视图', step.viewId, { required: false }, [['', t('任意唯一命中的视图')], ...views]);
+      }
       field('timeoutMs', '等待上限（毫秒，0 表示单次）', step.timeoutMs ?? 0, { type: 'number', min: 0, max: 30000 });
-      field('plugins', '插件 ID（逗号分隔，[] 仅视觉）', step.plugins?.length ? step.plugins.join(', ') : (step.plugins ? '[]' : ''),
+      if (type === 'assert_frame') checks = frameChecks(fields, step.checks, edit);
+      else field('plugins', '插件 ID（逗号分隔，[] 仅视觉）', step.plugins?.length ? step.plugins.join(', ') : (step.plugins ? '[]' : ''),
         { required: false, placeholder: t('默认使用已启用的插件') });
     } else if (type === 'execute_step') {
       field('linkId', '已登记的点击跳转', step.linkId, {}, [['', t('请选择跳转')], ...links]);
@@ -209,7 +348,7 @@
         inputs.get('bundleName').label.hidden = !['start_app', 'stop_app'].includes(command);
         inputs.get('abilityName').label.hidden = command !== 'start_app';
       }
-      const details = [];
+      const details = checks ? [checks.describe()] : [];
       for (const [key, { input, label, choices }] of inputs) {
         if (label.hidden || !input.value) continue;
         if (key === 'label') details.unshift(input.value);
@@ -222,19 +361,7 @@
     }
 
     function read() {
-      const result = { type };
-      for (const [key, { input, label }] of inputs) {
-        if (label.hidden) continue;
-        const value = input.value.trim();
-        if (!value && !input.required) continue;
-        if (!value || !input.checkValidity()) {
-          throw new Error(t('请检查「{field}」', { field: label.firstChild.textContent }));
-        }
-        if (key === 'points') result.points = trajectory(value);
-        else if (key === 'plugins') result.plugins = value === '[]' ? [] : value.split(/[,，]/).map(id => id.trim());
-        else result[key] = input.type === 'number' ? Number(value) : value;
-      }
-      return result;
+      return { type, ...readFields(), ...(checks && { checks: checks.read() }) };
     }
 
     describe();
@@ -354,26 +481,42 @@
     }
   }
 
+  function checkResult(check) {
+    const color = check.kind === 'color';
+    const expected = color ? check.expected + ' ≥ ' + check.minRatio
+      : t(textOps[check.op ?? 'contains']) + ' “' + check.expected + '”';
+    const actual = color ? check.actual : '“' + (check.actual ?? '') + '”';
+    return [t('检查项 {index}', { index: check.index + 1 }), check.caseId, check.label,
+      t(check.status === 'passed' ? '断言通过' : '断言失败'),
+      t('预期 {value}', { value: expected }), t('实测 {value}', { value: actual }),
+      check.confidence != null && t('置信度 {value}', { value: check.confidence }), check.reason,
+    ].filter(Boolean).join(' · ');
+  }
+
   function report(result) {
     const titles = {
       passed: '已执行全部步骤', failed: '执行失败', cancelled: '已停止执行', not_executed: '未执行',
       sent_unconfirmed: '操作可能已发出，请先检查设备再重试',
     };
-    const { failedIndex, reason } = result;
+    const { failedIndex, reason, assertionSummary } = result;
     const failure = Number.isInteger(failedIndex);
     const parts = [
       failure && t('第 {index} 步', { index: failedIndex + 1 }),
       t(titles[result.status] ?? '执行失败'), reason,
+      assertionSummary && t('断言通过 {passed}，失败 {failed}，未检查 {skipped}', assertionSummary),
       result.elapsedMs != null && result.elapsedMs + ' ms',
     ];
     status(parts.filter(Boolean).join(' · '), !['passed', 'cancelled'].includes(result.status));
     rows.forEach((row, index) => {
       const step = result.steps?.[index];
       row.item.dataset.state = index === failedIndex ? 'failed' : step?.status ?? '';
-      row.outcome.textContent = step ? [
+      const summary = step ? [
         step.elapsedMs != null && step.elapsedMs + ' ms', step.viewName, step.reason, step.output,
         step.truncated && t('内容已截断'),
       ].filter(Boolean).join(' · ') : '';
+      // Show failed checks first even when a long batch overflows the result area.
+      const checks = [...(step?.checks ?? [])].sort((a, b) => Number(a.status === 'passed') - Number(b.status === 'passed'));
+      row.outcome.textContent = [summary, ...checks.map(checkResult)].filter(Boolean).join('\n');
     });
     if (failure) rows[failedIndex]?.item.scrollIntoView({ block: 'nearest' });
   }
@@ -387,9 +530,9 @@
       const previous = progress;
       progress = state.running ? state : undefined;
       if (progress) {
-        const name = catalog.find(item => item.sequenceId === state.sequenceId)?.name;
+        const name = state.sequenceId ? catalog.find(item => item.sequenceId === state.sequenceId)?.name : t('临时步骤');
         status([name, t('执行中'), (state.index + 1) + ' / ' + state.stepCount].filter(Boolean).join(' · '));
-        if (selected?.sequenceId === state.sequenceId && !dirty &&
+        if (selected && selected.sequenceId === state.sequenceId && !dirty &&
             (state.index !== previous?.index || state.runId !== previous?.runId)) {
           if (state.runId !== previous?.runId) clearResults();
           rows.forEach((row, index) => {
@@ -398,7 +541,7 @@
           rows[state.index]?.item.scrollIntoView({ block: 'nearest' });
         }
       } else if (previous && !executing) {
-        if (!dirty && state.lastRun?.sequenceId === selected?.sequenceId && state.lastRun?.runId === previous.runId) {
+        if (!dirty && selected && state.lastRun?.sequenceId === selected.sequenceId && state.lastRun.runId === previous.runId) {
           report(state.lastRun);
         } else status('');
       }
@@ -441,6 +584,17 @@
     if (!discard()) return;
     dirty = false;
     await load();
+  }));
+  el('export').addEventListener('click', action(async () => {
+    const result = await tablet.exportLibrary('sequences');
+    if (result) status(t('已将 {views} 个视图和 {sequences} 条步骤序列导出到同一个数据库文件。', result.counts));
+  }));
+  el('import').addEventListener('click', action(async () => {
+    const result = await tablet.importLibrary('sequences');
+    if (!result) return;
+    if (!Object.values(result.counts).some(Boolean)) return status(t('没有需要新增的内容。'));
+    await load();
+    status(t('已合并导入。分组 {groups} · 视图 {views} · 跳转 {links} · 序列 {sequences}', result.counts));
   }));
   el('new').addEventListener('click', action(async () => {
     if (discard()) await select();

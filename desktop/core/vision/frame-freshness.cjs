@@ -10,4 +10,9 @@ function assertFresh(frame) {
   }
 }
 
-module.exports = { assertFresh };
+function frameNumber(frame) {
+  const n = Number(frame.frameId?.split(':').at(-1));
+  return Number.isSafeInteger(n) && n > 0 ? n : undefined;
+}
+
+module.exports = { assertFresh, frameNumber };

@@ -6,14 +6,14 @@ const { viewSchemas } = require('../../contracts/view-contract.cjs');
 const { visionError, signalCheck } = require('../../contracts/errors.cjs');
 const { algorithms, defaultSearchMode } = require('../vision/view-matching.cjs');
 const { createMatcher } = require('../vision/view-worker-client.cjs');
+const { maxViewsPerApp, maxFeaturesPerView, validateTransition, sameLinkSlot } = require('./view-rules.cjs');
 const { createAutomation } = require('./view-automation.cjs');
+const { createFrameAssertionRunner } = require('./frame-assertion-runner.cjs');
 const { createFrameContext } = require('../vision/frame-context.cjs');
 
 const frameLifetime = 5 * 60 * 1000;
 const maxFrameBytes = 40 * 1024 * 1024;
 const maxBatchBytes = 72 * 1024 * 1024;
-const maxViewsPerApp = 64;
-const maxFeaturesPerView = 64;
 
 function createViewService({ file, legacyFile, capture, withInput, isCurrent = () => true, onChanged, onRecognized,
   plugins, currentSession, resourcesPath }) {
@@ -108,28 +108,7 @@ function createViewService({ file, legacyFile, capture, withInput, isCurrent = (
   function validateLink(data, link) {
     const from = getView(data, link.fromViewId);
     const to = getView(data, link.toViewId);
-    if (!link.targetId) {
-      if (link.fromState || link.expectTargetId || link.expectState || link.timeoutMs !== undefined) {
-        throw visionError('INVALID_ARGUMENT', '只有指定 targetId 的跳转才能设置状态、预期按钮或超时');
-      }
-      return;
-    }
-    if (link.expectState && !link.expectTargetId) {
-      throw visionError('INVALID_ARGUMENT', '指定 expectState 时必须同时指定 expectTargetId');
-    }
-    if (from === to && (!link.fromState || !link.expectState || link.targetId !== link.expectTargetId ||
-        link.fromState === link.expectState)) {
-      throw visionError('INVALID_ARGUMENT', '同页跳转需要指定同一按钮的不同起始和预期状态');
-    }
-    const required = (view, targetId, state) => view.features.some(item =>
-      item.role === 'required' && item.targetId === targetId && (!state || item.state === state));
-    if (!required(from) || !required(to)) {
-      throw visionError('LINK_VIEW_NOT_READY', '可执行跳转的起点和终点均需有必要的页面特征');
-    }
-    if (!required(from, link.targetId, link.fromState) || (link.sameRowAs && !required(from, link.sameRowAs)) ||
-        (link.expectTargetId && !required(to, link.expectTargetId, link.expectState))) {
-      throw visionError('LINK_TARGET_NOT_READY', '跳转指定的按钮及状态需有必要特征');
-    }
+    validateTransition(from, to, link);
   }
 
   function checkFeatureLinks(data, view) {
@@ -457,9 +436,7 @@ function createViewService({ file, legacyFile, capture, withInput, isCurrent = (
     linkViews(args, { signal }) {
       return update(data => {
         validateLink(data, args);
-        const existing = data.links.find(item => item.fromViewId === args.fromViewId && item.targetId === args.targetId &&
-          (args.targetId ? (!item.fromState || !args.fromState || item.fromState === args.fromState)
-            : item.toViewId === args.toViewId && item.action === args.action));
+        const existing = data.links.find(item => sameLinkSlot(item, args));
         if (existing) {
           if (existing.fromState !== args.fromState || existing.toViewId !== args.toViewId ||
               existing.expectTargetId !== args.expectTargetId || existing.expectState !== args.expectState) {
@@ -660,7 +637,23 @@ function createViewService({ file, legacyFile, capture, withInput, isCurrent = (
     };
   }
 
-  return { call, close, holdFrame, automationReferences };
+  // The transfer callback runs synchronously while holding the same queue
+  // as view edits. Publish the new cache only after both stores committed.
+  function transferLibrary(signal, operation) {
+    if (closed) throw visionError('CANCELLED', '视图操作已取消');
+    return serialized(signal, current => {
+      const { result, next } = operation(current);
+      if (next) {
+        database = Promise.resolve(next);
+        try { onChanged?.({}); }
+        catch (error) { console.error('Unable to notify view library listeners:', error.message); }
+      }
+      return result;
+    });
+  }
+
+  const assertFrame = createFrameAssertionRunner({ capture, matcher, isCurrent, holdFrame });
+  return { call, close, holdFrame, automationReferences, assertFrame, transferLibrary };
 }
 
 module.exports = { createViewService };

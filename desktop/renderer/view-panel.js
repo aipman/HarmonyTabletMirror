@@ -492,6 +492,21 @@
     await openPanel();
     await refresh();
   }));
+  element('export').addEventListener('click', run(async () => {
+    const result = await tablet.exportLibrary('all');
+    if (result) return t('已将 {views} 个视图和 {sequences} 条步骤序列导出到同一个数据库文件。', result.counts);
+  }));
+  element('import').addEventListener('click', run(async () => {
+    const result = await tablet.importLibrary('all');
+    if (!result) return;
+    if (!Object.values(result.counts).some(Boolean)) return t('没有需要新增的内容。');
+    clearRecognition();
+    // Coalesce the library change notification sent during this operation.
+    refreshRequested = false;
+    await refresh();
+    if (!value('app') && apps.length) chooseApp(apps[0].appId);
+    return t('已合并导入。分组 {groups} · 视图 {views} · 跳转 {links} · 序列 {sequences}', result.counts);
+  }));
   tablet.viewLibraryChanged(requestRefresh);
   tablet.viewRecognized(result => {
     const matches = result.matches ?? (result.status === 'matched' ? [result] : []);

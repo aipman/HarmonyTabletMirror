@@ -7,33 +7,41 @@ const { openSequenceStore } = require('./sequence-store.cjs');
 const { runSteps } = require('./sequence-runner.cjs');
 
 function createSequenceService({ file, currentSession, withInput, views, onChanged }) {
-  let database, active, lastRun;
+  let database, active, lastRun, lastCheck;
   let closed = false;
   const store = () => database ??= openSequenceStore(file);
 
-  function run(args, context) {
-    if (active) throw visionError('BUSY', '已有步骤序列正在执行');
+  function loadSequence(args) {
     const record = store().get(args);
     if (args.revision !== undefined && args.revision !== record.revision) {
       throw visionError('SEQUENCE_CONFLICT', '步骤序列已被修改，请刷新后重试');
     }
     const validated = steps.safeParse(record.steps);
     if (!validated.success) throw visionError('SEQUENCE_CORRUPT', '保存的步骤格式无效，请检查步骤序列');
+    return { ...record, steps: validated.data };
+  }
+
+  function run(args, context, standalone = false) {
+    if (active) throw visionError('BUSY', '已有步骤序列正在执行');
+    const record = args.steps ? { steps: args.steps } : loadSequence(args);
     const controller = new AbortController();
     // Background calls outlive their HTTP request, but not the service owning it.
     const parent = args.background ? context.serviceSignal : context.signal;
     const signal = parent ? AbortSignal.any([parent, controller.signal]) : controller.signal;
-    const info = { runId: randomUUID(), sequenceId: record.sequenceId, revision: record.revision,
+    const info = { runId: randomUUID(),
+      ...(record.sequenceId && { sequenceId: record.sequenceId, revision: record.revision }),
       stepCount: record.steps.length, startedAt: Date.now() };
     const progress = { ...info, index: 0 };
     const execution = { controller, progress };
     active = execution;
     execution.done = runSteps({
-      record: { ...record, steps: validated.data }, currentSession, withInput, views, progress,
+      record, currentSession, withInput, views, progress,
       context: { signal, saveEvidence: context.saveEvidence },
     }).then(result => {
-      lastRun = { ...info, ...result };
-      return lastRun;
+      const completed = { ...info, ...result };
+      if (standalone) lastCheck = completed;
+      else lastRun = completed;
+      return completed;
     }).finally(() => { active = undefined; });
     return args.background ? { ...info, status: 'running' } : execution.done;
   }
@@ -50,6 +58,7 @@ function createSequenceService({ file, currentSession, withInput, views, onChang
     const args = parsed.data;
     if (name === 'sequenceStatus') {
       if (active && (!args.runId || active.progress.runId === args.runId)) return { running: true, ...active.progress };
+      if (args.runId && args.runId === lastCheck?.runId) return { running: false, lastRun: lastCheck };
       if (args.runId && args.runId !== lastRun?.runId) throw visionError('RUN_NOT_FOUND', '找不到指定的运行记录');
       return { running: false, ...(lastRun && { lastRun }) };
     }
@@ -63,7 +72,12 @@ function createSequenceService({ file, currentSession, withInput, views, onChang
     }
     if (name === 'listSequences') return store().list();
     if (name === 'getSequence') return store().get(args);
-    if (name === 'runSequence') return run(args, context);
+    if (name === 'runSequence' || name === 'runSteps') return run(args, context);
+    if (name === 'assertFrame') {
+      const result = await run({ steps: [{ type: 'assert_frame', ...args }] }, context, true);
+      const { runId, status, reason, assertionSummary, elapsedMs } = result;
+      return { ...result.steps[0], runId, status, ...(reason && { reason }), assertionSummary, elapsedMs };
+    }
     if (args.sequenceId && args.sequenceId === active?.progress.sequenceId) {
       throw visionError('BUSY', '不能更改运行中的步骤序列');
     }
@@ -80,7 +94,22 @@ function createSequenceService({ file, currentSession, withInput, views, onChang
     await active?.done;
     database?.close();
   }
-  return { call, close };
+  function appendLibrary(rows, viewFile) {
+    if (closed) throw visionError('CANCELLED', '步骤服务已关闭');
+    if (active) throw visionError('BUSY', '已有步骤序列正在执行');
+    store().appendLibrary(rows, viewFile);
+    if (rows.sequences.length) {
+      try { onChanged?.({ imported: rows.sequences.length }); }
+      catch (error) { console.error('Unable to notify sequence change:', error.code); }
+    }
+  }
+
+  function readLibrary() {
+    if (closed) throw visionError('CANCELLED', '步骤服务已关闭');
+    return store().readLibrary();
+  }
+
+  return { call, close, readLibrary, appendLibrary };
 }
 
 module.exports = { createSequenceService };

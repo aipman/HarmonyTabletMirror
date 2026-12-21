@@ -5,10 +5,12 @@ const { randomUUID } = require('node:crypto');
 const { existsSync } = require('node:fs');
 const path = require('node:path');
 const { networkInterfaces } = require('node:os');
+const { visionError } = require('../contracts/errors.cjs');
 const { createPluginHost } = require('../core/plugin-host.cjs');
 const { chooseProfile } = require('../shared/profile.cjs');
 const { productName } = require('../../package.json');
 const { minimumWindow, mirrorBounds } = require('./window-fit.cjs');
+const { showLibraryDialog } = require('./library-dialog.cjs');
 const { chooseLocale, translator } = require('../shared/i18n.js');
 
 let window;
@@ -163,6 +165,21 @@ function mcpConfig() {
 
 handle('view-call', (name, args) => mirror.view(name, args));
 handle('sequence-call', (name, args) => mirror.sequence(name, args));
+let libraryDialogOpen = false;
+async function libraryDialog(method, scope, signal) {
+  if (!window || window.isDestroyed() || quitting) return null;
+  if (libraryDialogOpen) throw visionError('BUSY', '请先处理已有的数据库操作');
+  libraryDialogOpen = true;
+  try {
+    return await showLibraryDialog({
+      dialog, window, t, userData: app.getPath('userData'), library: mirror.library,
+    }, method, scope, signal);
+  } finally {
+    libraryDialogOpen = false;
+  }
+}
+handle('export-library', scope => libraryDialog('exportLibrary', scope));
+handle('import-library', scope => libraryDialog('importLibrary', scope));
 handle('choose-plugin', async () => {
   const { canceled, filePaths } = await dialog.showOpenDialog(window, { properties: ['openDirectory'] });
   return canceled ? null : filePaths[0];
@@ -202,7 +219,7 @@ async function configureMcp({ enabled, host, port }) {
     const { startMcpServer } = require('../mcp/mcp-server.cjs');
     const { createMcpTools } = require('../mcp/mcp-tools.cjs');
     const server = await startMcpServer({
-      host, port, tools: artifacts => createMcpTools(mirror, artifacts, locale, controller.signal, { confirmPluginChange }),
+      host, port, tools: artifacts => createMcpTools(mirror, artifacts, locale, controller.signal, { confirmPluginChange, libraryDialog }),
       onActivity: entry => activity().record({ ...entry, actor: entry.agent, source: 'mcp' }),
     });
     mcp = { server, controller };
