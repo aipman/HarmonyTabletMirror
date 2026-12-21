@@ -75,7 +75,7 @@ test('help gives the normal device workflow and skill is downloadable without em
 for (const locale of ['zh-CN', 'en']) {
   test(`downloaded ${locale} skill covers published tools and uses valid automation examples`, async () => {
     let guide;
-    const tools = createMcpTools({}, {
+    const tools = createMcpTools({ sequence() {} }, {
       async addArtifact({ data, name, mime }) {
         guide = data.toString('utf8');
         return { uri: 'harmony-mirror://artifacts/guide', name, mime, bytes: data.length };
@@ -85,14 +85,31 @@ for (const locale of ['zh-CN', 'en']) {
     await byName.get('download_skill').handler();
     const missing = tools.filter(tool => !guide.includes('`' + tool.name + '`')).map(tool => tool.name);
     assert.deepEqual(missing, []);
-    const examples = new Set();
+    const examples = new Map();
     for (const [, name, json] of guide.matchAll(/`([a-z_]+)` +`(\{[^`\n]*\})`/g)) {
       assert.ok(byName.has(name), name);
-      z.strictObject(byName.get(name).inputSchema).parse(JSON.parse(json));
-      examples.add(name);
+      const schema = byName.get(name).inputSchema;
+      const input = JSON.parse(json);
+      (schema instanceof z.ZodObject ? schema : z.strictObject(schema)).parse(input);
+      if (!examples.has(name)) examples.set(name, []);
+      examples.get(name).push(input);
     }
     for (const name of ['execute_step', 'link_views', 'run_test', 'navigate_to_view', 'replay_view_samples']) {
       assert.ok(examples.has(name), 'Missing example for ' + name);
+    }
+    const { structuredContent: help } = await byName.get('help').handler();
+    for (const name of ['assert_frame', 'run_steps', 'save_sequence', 'run_sequence', 'sequence_status']) {
+      assert.deepEqual(examples.get(name)?.[0], help.examples[name], 'Keep the guide and help aligned for ' + name);
+    }
+    const trials = examples.get('run_steps').map(({ steps }) => steps);
+    assert.deepEqual(trials[0].map(step => step.type), ['recognize_view', 'assert_frame']);
+    assert.deepEqual(trials[1].map(step => step.type), ['recognize_view', 'tap', 'recognize_view', 'assert_frame']);
+    for (const step of trials.flat().filter(s => s.type === 'recognize_view')) {
+      assert.ok(step.viewId && step.timeoutMs > 0);
+    }
+    assert.deepEqual(examples.get('save_sequence')[0].steps.map(step => step.type), ['execute_step', 'assert_frame']);
+    for (const key of ['caseId', 'assertionSummary', 'lastRun.status', 'revision', 'verified', 'skipped']) {
+      assert.ok(guide.includes('`' + key + '`'), 'Missing guidance for ' + key);
     }
     for (const status of ['passed', 'planned', 'not_executed', 'sent_unconfirmed', 'failedIndex']) {
       assert.ok(guide.includes('`' + status + '`'), 'Missing result guidance for ' + status);

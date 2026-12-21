@@ -1,9 +1,9 @@
 ---
 name: harmony-mirror-mcp
-description: Use when an agent needs to inspect or operate a USB-connected HarmonyOS device through 鸿蒙高性能投屏, capture visual evidence, or deploy a signed HAP for real-device testing.
+description: Use when an agent needs to operate a USB-connected HarmonyOS device through 帧控台 (FramePilot), build a view library, turn test cases into reusable regression steps, verify results, capture evidence, or deploy a signed HAP.
 ---
 
-# 鸿蒙高性能投屏 MCP
+# 帧控台 MCP
 
 ## 建立真机连接
 
@@ -29,7 +29,62 @@ description: Use when an agent needs to inspect or operate a USB-connected Harmo
 - 扫描新页面时，用 `capture_frame` 获取截图，按下文登记视图、特征和跳转，标出需要人复核的项目。先试跑单步，确认后再批量测试。
 - 用 `help` 核对当前服务提供的工具。`download_skill` 返回本指南的资源链接。下文尖括号中的 ID 和 URI 都要替换成实际返回值。
 
-## 执行测试与判断结果
+## 如何生成回归步骤
+
+先把用例拆成起始页面、操作和可观察的预期。用视图库判断「在哪一页」，用断言核对「这项业务是否符合预期」。先看 `help` 的 `tools`，只调用当前服务已提供的工具。
+
+### 先复用已有数据
+
+1. 用 `list_sequences` 查已有用例，用 `get_sequence` 核对完整步骤、起点、目标和 `revision`。适用时直接按版本回归。不要只凭名称执行。
+2. 新编步骤前，用 `list_view_library`、`list_views` 和 `get_view_details` 查页面、按钮和跳转。详情同时含入向和出向关系，核对 `fromViewId`、`toViewId` 及 `targetId`。只有说明文字的关联不能执行。
+3. 页面缺失或匹配含糊时，先看候选描述、相似度和当前截图。确认是新页面后，在授权范围内按下文建库、验证特征并登记跳转。无法确认时标记待复核。不要用多条 OCR 断言重复识别已有页面，也不要用待测文案作为唯一的页面特征，否则文案缺失会被误报为页面错误。
+
+| 场景 | 步骤选择 |
+| --- | --- |
+| 已在某页，或需等待页面出现 | `recognize_view` 步骤指定预期 `viewId` 和 `timeoutMs`。省略 ID 仅要求任意视图唯一命中。独立查询的 `mode` 和 `expectedViewId` 不能填进步骤。 |
+| 已有可执行跳转 | 用 `execute_step` 步骤传 `linkId`。它会复核起点、定位按钮、点击一次并验证结果，通常无需在前后重复识别。 |
+| 暂无可执行跳转 | 优先补登记稳定按钮与跳转。确需坐标点击时先识别起点，点击后等待目标视图。同页弹窗或状态变化可用带超时的断言等待。固定 `wait` 只能延时。 |
+| 检查文案、数值文字或选中颜色 | `assert_frame` 只检查当前画面，不查询视图库。按原用例保留独立的业务预期和 `caseId`。入口可见只证明展示，不能据此认定后续业务成功。 |
+
+指定 `viewId` 的步骤还会复核该页不带 `targetId` 的 `required` 特征。快速查询命中但步骤失败时，检查必需特征能否稳定区分页面。遇到 `needsReview` 时核实候选，不要为了通过而省略目标 ID。
+
+### 检查「我的」页是否有「通知设置」
+
+下面是同一用例的不同起点和操作条件，按实际情况选一种。替换示例 ID、文案、版本和区域。坐标相对整帧，换设备或布局后重新确认。仅执行用户授权的操作。
+
+**已经在「我的」页**，先识别视图，再检查入口。此例不发送输入。
+
+`run_steps` `{"steps":[{"type":"recognize_view","viewId":"<profileId>","timeoutMs":3000},{"type":"assert_frame","timeoutMs":3000,"checks":[{"kind":"text","caseId":"C1","expected":"通知设置","language":"chi_sim","region":{"x":0.05,"y":0.25,"width":0.9,"height":0.5}}]}]}`
+
+**从首页出发，有可执行跳转**，优先使用下面的序列。要试跑时，只把其中的 `steps` 数组放进 `run_steps` 的 `steps` 字段。序列中的跳转仅接受 `linkId` 作为操作参数，不能照搬下文独立调用的 `action`、`expect` 或 `stableFrames`。
+
+`save_sequence` `{"name":"我的页面入口检查","steps":[{"type":"execute_step","linkId":"<homeToProfile>"},{"type":"assert_frame","timeoutMs":3000,"checks":[{"kind":"text","caseId":"C1","expected":"通知设置","language":"chi_sim","region":{"x":0.05,"y":0.25,"width":0.9,"height":0.5}}]}]}`
+
+**从首页出发，只有已核实的坐标**，下例会真实点击一次。点击后等待「我的」页，避免盲等或误点。若预期页面未能确认，先复核现场。
+
+`run_steps` `{"steps":[{"type":"recognize_view","viewId":"<homeId>","timeoutMs":3000},{"type":"tap","x":0.9,"y":0.92},{"type":"recognize_view","viewId":"<profileId>","timeoutMs":3000},{"type":"assert_frame","timeoutMs":3000,"checks":[{"kind":"text","caseId":"C1","expected":"通知设置","language":"chi_sim","region":{"x":0.05,"y":0.25,"width":0.9,"height":0.5}}]}]}`
+
+### 校准断言
+
+只调试单项时直接调用 `assert_frame`，省去导航。批量检查时，把必须同时成立的 1 至 16 项放在同一个 `checks` 数组中。相同区域、语言和文字模式会共用 OCR。需要按顺序出现的结果分成不同步骤。
+
+`assert_frame` `{"checks":[{"kind":"text","caseId":"C1","expected":"通知设置","language":"chi_sim","region":{"x":0.05,"y":0.25,"width":0.9,"height":0.5}}]}`
+
+- 文字默认 `contains`，可用 `equals` 校验整行、`not_contains` 校验不含。限定区域避免读到同名内容。空白或低置信度读数不能证明文字不存在。
+- 颜色检查指定 `region`、目标 RGB、每个通道的容差和最小像素占比。例如检查绿色选中标记时先按真实主题采样。
+  `assert_frame` `{"checks":[{"kind":"color","caseId":"C2","expected":"#00AA77","region":{"x":0.8,"y":0.9,"width":0.2,"height":0.1},"tolerance":30,"minRatio":0.05}]}`
+- 识别和断言步骤的 `timeoutMs` 为 0 至 30000 毫秒，默认 0 表示单次检查。非零时只重试观察，不重复输入。不要为了通过而降低阈值、改写预期或跳过失败项。
+
+### 试跑、保存和复测
+
+1. `run_steps` 会立即执行 1 至 128 步，不保存，也不支持 `dryRun`。先检查整条序列的影响。可混合识别、跳转、断言、`tap`、`long_press`、`swipe`、`system_key`、`wait` 和受支持的 `hdc` 操作。
+2. 确认稳定后用 `save_sequence` 保存同一份 `steps`。保存不会执行。新建时省略 ID 和版本，更新时带上 `sequenceId`、最新 `revision` 和完整内容。冲突时重新读取再比较。保存后用 `get_sequence` 核对，记录返回的 ID 和版本。只写本地 JSON 不会出现在桌面步骤库。
+3. 下次回归用 `run_sequence` `{"sequenceId":"<sequenceId>","revision":1,"background":true}`。不要在试跑后立即重复操作。后台返回 `running` 时按 `sequence_status` `{"runId":"<runId>"}` 查询，结束后看 `lastRun.status`。需要停止时用 `stop_sequence` 并传同一 `runId`。
+4. 查看 `structuredContent`。原始输入的 `verified` 为 false 时只确认已发送。按 `assertionSummary` 区分通过、失败和 `skipped`，检查数不等于用例数。失败后停止，按从 0 开始的 `failedIndex` 找到对应步骤。预检可能没有步骤结果。结合 `reason`、`checks` 中的 `caseId`、`expected`、`actual` 和 `evidenceRef` 区分页面未到达、画面不可读与实际业务差异。跳过或未验证的项目不可报通过。
+
+只有用户明确要求删除序列时，才用 `remove_sequence` 传入已核对的 `sequenceId` 和 `revision`。编辑时直接更新原序列，避免先删后建。
+
+## 单独验证跳转与连续导航
 
 已登记的跳转直接用 `execute_step` `{"linkId":"<linkId>"}`。仅可另加 `timeoutMs` 或 `stableFrames`。没有跳转记录时，用起点、点击目标和预期结果描述一次操作。
 
@@ -41,7 +96,7 @@ description: Use when an agent needs to inspect or operate a USB-connected Harmo
 
 - `run_test` `{"steps":[{"linkId":"<数据到地块>"},{"linkId":"<地块到详情>"}]}` 一次传 1 至 32 条首尾相接的步骤。先检查整条计划，再按顺序执行，首次失败即停。
 - `navigate_to_view` `{"viewId":"<详情页ID>","dryRun":true}` 从当前页沿可执行跳转规划最短路径。也可用唯一名称 `destination`。核对 `linkIds` 和每一步的影响，尤其是跨应用、提交或删除操作。只有用户授权执行整条路径时才传 `dryRun:false` 或省略该参数。`maxSteps` 默认 8，范围 1 至 16。
-- 步骤只支持点击。`timeoutMs` 范围 300 至 30000，默认 3000。`stableFrames` 范围 1 至 5，默认要求连续两张不同的新帧满足预期。验证期间不要并发发送其他输入。原始 `tap` 等命令只确认输入发送，结果需另行验证。
+- 这里的 `execute_step` 和 `run_test` 验证点击跳转。`timeoutMs` 范围 300 至 30000，默认 3000。`stableFrames` 范围 1 至 5，默认要求连续两张不同的新帧满足预期。验证期间不要并发发送其他输入。原始 `tap` 等命令只确认输入发送，结果需另行验证。
 
 读取 `structuredContent`，包括 `isError: true` 的响应。批量执行失败时，按从 0 开始的 `failedIndex` 读取 `steps[failedIndex]` 中的状态、`diagnostics` 和 `evidenceRef`。预检返回 `DISCONNECTED_STEPS` 且 `steps` 为空时，尚未发送输入，先修正相邻步骤的页面或状态衔接。
 

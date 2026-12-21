@@ -46,7 +46,7 @@ test('returns the English MCP guide under the same download name and tool schema
   assert.match(help.structuredContent.message, /^Call list_devices/);
   await english.find(tool => tool.name === 'download_skill').handler();
   assert.equal(skill.name, 'SKILL.md');
-  assert.match(skill.data.toString(), /# HarmonyTabletMirror MCP/);
+  assert.match(skill.data.toString(), /# FramePilot MCP/);
 });
 
 test('includes both language resources for native capture states and the desktop version', () => {

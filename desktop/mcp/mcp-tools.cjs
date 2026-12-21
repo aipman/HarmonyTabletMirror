@@ -13,6 +13,27 @@ const { visionError } = require('../contracts/errors.cjs');
 
 const inlineFrameLimit = 1024 * 1024;
 
+function sequenceExamples(locale) {
+  const en = locale === 'en';
+  const checkMenu = { type: 'assert_frame', timeoutMs: 3000, checks: [{
+    kind: 'text', caseId: 'C1', expected: en ? 'Notifications' : '通知设置',
+    language: en ? 'eng' : 'chi_sim', region: { x: 0.05, y: 0.25, width: 0.9, height: 0.5 },
+  }] };
+  return {
+    assert_frame: { checks: checkMenu.checks },
+    run_steps: { steps: [
+      { type: 'recognize_view', viewId: '<profileId>', timeoutMs: 3000 },
+      checkMenu,
+    ] },
+    save_sequence: { name: en ? 'Profile menu' : '我的页面入口检查', steps: [
+      { type: 'execute_step', linkId: '<homeToProfile>' },
+      checkMenu,
+    ] },
+    run_sequence: { sequenceId: '<sequenceId>', revision: 1, background: true },
+    sequence_status: { runId: '<runId>' },
+  };
+}
+
 const libraryOptions = z.strictObject({ scope: libraryScope.default('all') });
 const count = z.number().int().nonnegative();
 const libraryCounts = z.object({ groups: count, views: count, links: count, sequences: count });
@@ -180,9 +201,12 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
           : '用 export_library 导出或 import_library 导入单个 SQLite 文件。默认 scope=all 包含视图库和步骤，scope=sequences 包含步骤及其依赖的视图。由用户在桌面端选择文件，导入时预览并确认后合并。请勿传文件路径。',
       }),
       ...(hasSequences && {
+        sequenceGuide: locale === 'en'
+          ? 'Check list_sequences and get_sequence for a reusable test. Inspect list_views and get_view_details. To verify a known screen, use a recognize_view step with viewId and timeoutMs. For a registered transition, execute_step with linkId already checks both ends. If you must tap coordinates, verify the source and wait for the expected destination. Use assert_frame for business expectations only. It does not search the view library. Replace example IDs, revision and regions before use.'
+          : '先用 list_sequences 和 get_sequence 查找可复用的用例，再用 list_views 和 get_view_details 核对页面与跳转。检查已知页面用 recognize_view 步骤，指定 viewId 和 timeoutMs。已有可执行跳转时，execute_step 带 linkId 会验证起点和终点。必须用坐标点击时，先核对起点，再等待预期页面。业务预期用 assert_frame，它不会查询视图库。示例 ID、版本和区域需按实际情况替换。',
         sequences: locale === 'en'
-          ? 'Run up to 128 steps immediately with run_steps. Reuse the same steps in save_sequence, inspect with list_sequences or get_sequence, then run_sequence by sequenceId and revision. For long runs pass background=true, poll sequence_status by runId and check lastRun.status. Use stop_sequence to cancel. Raw inputs confirm dispatch only. Never retry sent_unconfirmed blindly.'
-          : '用 run_steps 直接执行最多 128 步。同一份 steps 可交给 save_sequence 保存，用 list_sequences 或 get_sequence 检查，再传 sequenceId 和 revision 调用 run_sequence。长任务传 background=true，用 runId 调用 sequence_status 查看 lastRun.status 或用 stop_sequence 取消。坐标输入只确认发送，sent_unconfirmed 时先检查现场，勿直接重试。',
+          ? 'run_steps executes 1–128 steps immediately. It has no dryRun. After review, save_sequence stores the same steps without running them. For later runs call run_sequence with sequenceId and revision. For background=true, poll sequence_status by runId and inspect lastRun.status. Use stop_sequence to cancel. Raw inputs confirm dispatch only. Check the screen before retrying sent_unconfirmed.'
+          : 'run_steps 会立即执行 1 至 128 步，不支持 dryRun。核对后用 save_sequence 保存同一份 steps，保存不会执行。下次用 sequenceId 和 revision 调用 run_sequence。后台运行传 background=true，按 runId 调用 sequence_status 查看 lastRun.status，或用 stop_sequence 取消。原始输入只确认已发送，遇到 sent_unconfirmed 先检查现场，勿直接重试。',
         assertions: locale === 'en'
           ? 'Use assert_frame directly or as a step. Group 1–16 text or color checks on one frame. Regions use screen fractions from 0 to 1. Reuse a region to share OCR. Add caseId per check. timeoutMs retries observation only. Failure stops the run. Inspect checks for expected, actual and reason, plus assertionSummary and zero-based failedIndex. Read evidenceRef with resources/read when available.'
           : 'assert_frame 可单独调用或作为步骤。在同一帧检查 1 至 16 项文字或颜色，区域为 0 至 1 的屏幕比例。相同区域可复用 OCR。用 caseId 关联用例。timeoutMs 只重试观察。断言失败即停，查看 checks 中的 expected、actual 和 reason。运行结果含 assertionSummary，failedIndex 从 0 开始。若有 evidenceRef，可用 resources/read 读取。',
@@ -199,23 +223,7 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
           export_library: { scope: 'all' },
           import_library: { scope: 'sequences' },
         }),
-        ...(hasSequences && {
-          assert_frame: { checks: [
-            { kind: 'text', caseId: 'C1', expected: locale === 'en' ? 'Settings' : '设置',
-              language: locale === 'en' ? 'eng' : 'chi_sim', region: { x: 0, y: 0, width: 1, height: 0.2 } },
-          ] },
-          run_steps: { steps: [
-            { type: 'assert_frame', timeoutMs: 3000, checks: [
-              { kind: 'color', caseId: 'C2', expected: '#00AA77', minRatio: 0.05,
-                region: { x: 0, y: 0.9, width: 0.2, height: 0.1 } },
-            ] },
-          ] },
-          save_sequence: { name: 'Smoke', steps: [
-            { type: 'recognize_view', viewId: '<source>', timeoutMs: 3000 },
-            { type: 'execute_step', linkId: '<link>' },
-          ] },
-          run_sequence: { sequenceId: '<sequenceId>', background: true },
-        }),
+        ...(hasSequences && sequenceExamples(locale)),
         ...(hasHost && {
           install_plugin: { directory: process.platform === 'win32' ? 'C:\\plugins\\example' : '/path/to/plugin' },
           set_plugin_enabled: { id: 'harmony.tree', enabled: true },

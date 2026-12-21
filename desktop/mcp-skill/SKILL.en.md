@@ -1,9 +1,9 @@
 ---
 name: harmony-mirror-mcp
-description: Use when an agent needs to inspect or operate a USB-connected HarmonyOS device through HarmonyTabletMirror, capture visual evidence, or install a signed HAP for device testing.
+description: Use when an agent needs to operate a USB-connected HarmonyOS device through FramePilot, build a view library, turn test cases into reusable regression steps, verify results, capture evidence, or install a signed HAP.
 ---
 
-# HarmonyTabletMirror MCP
+# FramePilot MCP
 
 ## Connect a device
 
@@ -29,7 +29,62 @@ Use `resources/read` with `artifact.uri` to read files up to 8 MiB. For larger f
 - When exploring, use `capture_frame` and the registration steps below. Flag uncertain screens and transitions for human review. Verify individual steps before running a batch.
 - Check `help` for the available tools. `download_skill` provides this guide as a resource. Replace IDs and URIs in angle brackets with real values from tool results.
 
-## Run and verify tests
+## Turn a test case into a regression sequence
+
+Identify the starting screen, actions and observable expectations. Use the view library to establish which screen is visible. Use assertions to check what the test case expects on that screen. Check `tools` in `help` for the capabilities of the connected server.
+
+### Reuse existing work
+
+1. Search `list_sequences` and inspect the full steps, source, targets and `revision` with `get_sequence`. If a sequence fits, run that revision. A matching name alone is insufficient.
+2. Before creating steps, inspect screens, targets and links with `list_view_library`, `list_views` and `get_view_details`. Details include both incoming and outgoing links. Check `fromViewId`, `toViewId` and `targetId`. A descriptive link without a target cannot execute.
+3. For an unknown or ambiguous screen, review the candidate descriptions, similarities and a fresh screenshot. When authorized, register the new view, validate its features and add transitions as described below. Flag unresolved matches for review. Avoid repeating library recognition with OCR checks. If the text under test is the only view feature, missing text can look like a navigation error.
+
+| Situation | Choose a step |
+| --- | --- |
+| Check the current screen or wait for a known page | Use `recognize_view` with the expected `viewId` and `timeoutMs`. Omitting the ID accepts any unique match. Standalone query fields `mode` and `expectedViewId` are invalid in a step. |
+| Follow an executable link | Use `execute_step` with `linkId`. It rechecks the source, locates the button, taps once and verifies the outcome. Usually you can skip duplicate recognition before and after it. |
+| No executable link | Prefer registering a stable target and transition. For a coordinate fallback, check the source before tapping and wait for the destination afterward. For a dialog or change on the same screen, wait with a timed assertion. A fixed `wait` only delays execution. |
+| Check a label, displayed value or selected color | `assert_frame` checks pixels or text on the current frame. It does not query the view library. Preserve the original expectation and `caseId`. A visible entry proves only its visibility. |
+
+A step with `viewId` also verifies the page's `required` features without a `targetId`. If a fast query finds the page but the step fails, check whether those features reliably distinguish the page. Inspect `needsReview` matches and keep the intended view ID.
+
+### Check for Notifications on the Profile screen
+
+Choose one path according to the starting screen and available links. Replace example IDs, labels, revision and regions. Coordinates are fractions of the full frame. Recheck them on a different device or layout. Only perform authorized actions.
+
+**Already on Profile.** Verify the screen, then the entry. This example sends no input.
+
+`run_steps` `{"steps":[{"type":"recognize_view","viewId":"<profileId>","timeoutMs":3000},{"type":"assert_frame","timeoutMs":3000,"checks":[{"kind":"text","caseId":"C1","expected":"Notifications","language":"eng","region":{"x":0.05,"y":0.25,"width":0.9,"height":0.5}}]}]}`
+
+**On Home with an executable link.** Prefer the following sequence. To try it first, pass the same `steps` array under `steps` in `run_steps`. A stored transition step takes only `linkId` as its action parameter. Standalone fields such as `action`, `expect` and `stableFrames` do not belong in the step.
+
+`save_sequence` `{"name":"Profile menu","steps":[{"type":"execute_step","linkId":"<homeToProfile>"},{"type":"assert_frame","timeoutMs":3000,"checks":[{"kind":"text","caseId":"C1","expected":"Notifications","language":"eng","region":{"x":0.05,"y":0.25,"width":0.9,"height":0.5}}]}]}`
+
+**On Home with only a verified coordinate.** This sends a real tap. Wait for Profile after the tap. If the destination is uncertain, inspect the screen before any further input.
+
+`run_steps` `{"steps":[{"type":"recognize_view","viewId":"<homeId>","timeoutMs":3000},{"type":"tap","x":0.9,"y":0.92},{"type":"recognize_view","viewId":"<profileId>","timeoutMs":3000},{"type":"assert_frame","timeoutMs":3000,"checks":[{"kind":"text","caseId":"C1","expected":"Notifications","language":"eng","region":{"x":0.05,"y":0.25,"width":0.9,"height":0.5}}]}]}`
+
+### Calibrate assertions
+
+Call `assert_frame` directly to tune checks without repeating navigation. Group 1–16 checks that must all pass on one frame in the same `checks` array. Matching regions, languages and text modes share OCR. Split sequential expectations into separate steps.
+
+`assert_frame` `{"checks":[{"kind":"text","caseId":"C1","expected":"Notifications","language":"eng","region":{"x":0.05,"y":0.25,"width":0.9,"height":0.5}}]}`
+
+- Text defaults to `contains`. Use `equals` for a whole line or `not_contains` for absence. Narrow the region to avoid matching another instance. Blank or low-confidence OCR cannot prove absence.
+- For a color check, specify the `region`, RGB value, tolerance per channel and minimum pixel ratio. Sample the active theme before testing a green selection indicator.
+  `assert_frame` `{"checks":[{"kind":"color","caseId":"C2","expected":"#00AA77","region":{"x":0.8,"y":0.9,"width":0.2,"height":0.1},"tolerance":30,"minRatio":0.05}]}`
+- Recognition and assertion steps accept `timeoutMs` from 0 to 30000. The default 0 checks once. A positive timeout retries observation only, never input. Do not lower thresholds, rewrite expectations or skip failures to make a test pass.
+
+### Try, save and replay
+
+1. `run_steps` immediately executes 1–128 steps without saving. It has no `dryRun`. Review all effects first. Mix recognition, links, assertions, `tap`, `long_press`, `swipe`, `system_key`, `wait` and supported `hdc` actions.
+2. Once stable, use `save_sequence` with the same `steps`. Saving sends no input. Omit ID and revision for a new sequence. For an update, pass `sequenceId`, the latest `revision` and the complete replacement. Re-read and compare on conflict. Verify with `get_sequence` and record the returned ID and revision. A local JSON file alone does not populate the desktop library.
+3. On the next regression, use `run_sequence` `{"sequenceId":"<sequenceId>","revision":1,"background":true}`. Avoid replaying a trial immediately. For `running`, poll `sequence_status` `{"runId":"<runId>"}` until completion and inspect `lastRun.status`. Use `stop_sequence` with that run ID to cancel.
+4. Inspect `structuredContent`. Raw input with `verified` set to false confirms dispatch only. Read `assertionSummary` for passed, failed and `skipped` checks. Several checks may belong to one case. Execution stops on failure. Use zero-based `failedIndex` if a step result exists. Preflight failures may have no step results. Inspect `reason`, the `caseId`, `expected` and `actual` in `checks`, and any `evidenceRef`. Distinguish navigation errors, unreadable frames and real application discrepancies. Never count skipped or unverified outcomes as passes.
+
+Use `remove_sequence` with the verified `sequenceId` and `revision` only when the user requests deletion. Update an existing sequence in place when editing it.
+
+## Verify standalone transitions and routes
 
 For a stored transition, call `execute_step` `{"linkId":"<linkId>"}`. Only `timeoutMs` and `stableFrames` can accompany `linkId`. Without a link, specify a source, a tap and an expectation.
 
@@ -41,7 +96,7 @@ Register the button first. Unique names can go in `fromView` and `expect.view`, 
 
 - `run_test` `{"steps":[{"linkId":"<data-to-fields>"},{"linkId":"<fields-to-detail>"}]}` takes 1–32 connected steps. It checks the plan before input and stops on the first failure.
 - `navigate_to_view` `{"viewId":"<detail>","dryRun":true}` plans a shortest route through executable links from the current page. Alternatively pass a unique `destination` name. Inspect `linkIds` and the effects of each hop, especially app switches, submissions and deletions. Only omit `dryRun` or set it to false when the entire route is authorized. `maxSteps` defaults to 8 and accepts 1–16.
-- Steps support taps. `timeoutMs` accepts 300–30000 and defaults to 3000. `stableFrames` accepts 1–5 and defaults to two consecutive distinct new frames meeting the expectation. Avoid concurrent input. Raw `tap` confirms dispatch only. Verify the outcome separately.
+- Standalone `execute_step` and `run_test` verify tap transitions. `timeoutMs` accepts 300–30000 and defaults to 3000. `stableFrames` accepts 1–5 and defaults to two consecutive distinct new frames meeting the expectation. Avoid concurrent input. Raw `tap` confirms dispatch only. Verify the outcome separately.
 
 Read `structuredContent` even when MCP returns `isError: true`. For a batch failure, use the zero-based `failedIndex` to inspect the status, `diagnostics` and `evidenceRef` in `steps[failedIndex]`. A preflight failure with `DISCONNECTED_STEPS` and an empty `steps` array means no input was sent. Check that the views and states of adjacent steps connect.
 

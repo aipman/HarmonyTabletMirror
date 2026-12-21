@@ -190,15 +190,21 @@ test('assertion examples match the registered schemas and respect the active loc
     const declarations = createMcpTools({ sequence() {} }, {}, locale);
     const tools = new Map(declarations.map(tool => [tool.name, tool]));
     const { structuredContent: help } = await tools.get('help').handler();
-    for (const name of ['assert_frame', 'run_steps', 'save_sequence', 'run_sequence']) {
+    for (const name of ['assert_frame', 'run_steps', 'save_sequence', 'run_sequence', 'sequence_status']) {
       tools.get(name).inputSchema.parse(help.examples[name]);
     }
+    for (const term of ['recognize_view', 'viewId', 'execute_step', 'linkId', 'assert_frame']) {
+      assert.ok(help.sequenceGuide.includes(term), term);
+    }
+    assert.equal(/[\u4e00-\u9fff]/.test(help.sequenceGuide), locale === 'zh-CN');
+    assert.equal(help.examples.run_sequence.revision, 1);
     assert.equal(help.examples.assert_frame.checks[0].language, locale === 'en' ? 'eng' : 'chi_sim');
     assert.equal(/[\u4e00-\u9fff]/.test(help.assertions), locale === 'zh-CN');
   }
   const bare = createMcpTools({}, {}).find(tool => tool.name === 'help');
   const { structuredContent: help } = await bare.handler();
   assert.equal(help.assertions, undefined);
+  assert.equal(help.sequenceGuide, undefined);
   assert.equal(help.examples.run_steps, undefined);
   assert.equal(help.examples.assert_frame, undefined);
 });
