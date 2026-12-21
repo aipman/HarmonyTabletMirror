@@ -1,0 +1,19 @@
+{
+  "apiVersion": 1,
+  "id": "example.mean-brightness",
+  "name": "区域平均亮度",
+  "kind": "feature",
+  "version": "1.0.0",
+  "entry": "index.cts",
+  "algorithm": {
+    "version": 1,
+    "defaults": {
+      "threshold": 0.9,
+      "searchMode": "local",
+      "options": { "channel": "luma" }
+    },
+    "parameters": {
+      "options": { "channel": ["luma", "red", "green", "blue"] }
+    }
+  }
+}

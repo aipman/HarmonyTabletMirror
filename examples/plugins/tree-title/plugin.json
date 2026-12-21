@@ -1,0 +1,9 @@
+{
+  "apiVersion": 1,
+  "id": "example.tree-title",
+  "name": "组件树标题识别",
+  "kind": "view",
+  "version": "1.0.0",
+  "entry": "index.cts",
+  "requires": ["harmony.tree"]
+}

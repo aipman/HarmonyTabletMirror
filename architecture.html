@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>HarmonyTabletMirror · 视图识别开发指南</title>
+<title>帧控台 FramePilot · 视图识别开发指南</title>
 <style>
 :root{color-scheme:light;--paper:#f6f8f6;--white:#fff;--ink:#182722;--muted:#485e54;--line:#cfdad3;--accent:#08644e;--soft:#e5f1ec;--deep:#142c25;--code:#eef3f0}
 *{box-sizing:border-box}
@@ -104,11 +104,11 @@ footer{padding-top:.7rem;color:var(--muted);font-size:.88rem}
 </div>
 <div class="table-wrap" tabindex="0" role="region" aria-label="现有源码入口">
 <table><thead><tr><th scope="col">现有能力</th><th scope="col">从这些文件开始</th><th scope="col">开发时关注</th></tr></thead><tbody>
-<tr><th scope="row">鸿蒙采集与传输</th><td><code>device/entry/src/main/cpp/capture.cpp</code>、<code>desktop/transport.cjs</code></td><td>识别使用已经解码的桌面帧，沿用现有采集和 HMT1 视频链路。</td></tr>
-<tr><th scope="row">渲染与捕帧 IPC</th><td><code>desktop/renderer.js</code>、<code>desktop/capture-renderer.js</code>、<code>desktop/capture.cjs</code>、<code>desktop/preload.cjs</code></td><td>目前截图支持原尺寸 PNG、压缩 JPEG、可选灰度。沿用现有请求取消和超时处理，增加识别所需的帧引用和元数据。</td></tr>
-<tr><th scope="row">会话与输入</th><td><code>desktop/main.cjs</code>、<code>desktop/control.cjs</code>、<code>desktop/live-touch.cjs</code></td><td>主进程拥有当前设备会话。HDC、UiTest 等负责触控、文本和键盘输入。UiTest 输入链路可供设备会话和能力探测参考，取树另行接入。</td></tr>
-<tr><th scope="row">MCP 与截图资源</th><td><code>desktop/mcp-tools.cjs</code>、<code>desktop/mcp-server.cjs</code></td><td><code>capture_frame</code> 已输出 <code>width</code>、<code>height</code>、<code>artifact.uri</code>。增加受控的内部帧引用解析，沿用现有 MCP 参数校验和资源鉴权方式。</td></tr>
-<tr><th scope="row">采集端部署</th><td><code>desktop/sign-install.cjs</code>、<code>scripts/package-desktop.cjs</code>、<code>package.json</code></td><td>Mac 开发模式缺签名资源时，具备 DevEco 构建环境后运行 <code>npm run prepare:signing</code>。离线算法和 MCP 单元测试可独立运行。</td></tr>
+<tr><th scope="row">鸿蒙采集与传输</th><td><code>device/entry/src/main/cpp/capture.cpp</code>、<code>desktop/plugins/harmony-usb/transport.cjs</code></td><td>识别使用已经解码的桌面帧，沿用现有采集和 HMT1 视频链路。</td></tr>
+<tr><th scope="row">渲染与捕帧 IPC</th><td><code>desktop/renderer/renderer.js</code>、<code>desktop/renderer/capture-renderer.js</code>、<code>desktop/electron/capture.cjs</code>、<code>desktop/electron/preload.cjs</code></td><td>目前截图支持原尺寸 PNG、压缩 JPEG、可选灰度。沿用现有请求取消和超时处理，增加识别所需的帧引用和元数据。</td></tr>
+<tr><th scope="row">会话与输入</th><td><code>desktop/electron/main.cjs</code>、<code>desktop/plugins/harmony-usb/control.cjs</code>、<code>desktop/plugins/harmony-usb/live-touch.cjs</code></td><td>主进程拥有当前设备会话。HDC、UiTest 等负责触控、文本和键盘输入。UiTest 输入链路可供设备会话和能力探测参考，取树另行接入。</td></tr>
+<tr><th scope="row">MCP 与截图资源</th><td><code>desktop/mcp/mcp-tools.cjs</code>、<code>desktop/mcp/mcp-server.cjs</code></td><td><code>capture_frame</code> 已输出 <code>width</code>、<code>height</code>、<code>artifact.uri</code>。增加受控的内部帧引用解析，沿用现有 MCP 参数校验和资源鉴权方式。</td></tr>
+<tr><th scope="row">采集端部署</th><td><code>desktop/plugins/harmony-usb/sign-install.cjs</code>、<code>scripts/package-desktop.cjs</code>、<code>package.json</code></td><td>Mac 开发模式缺签名资源时，具备 DevEco 构建环境后运行 <code>npm run prepare:signing</code>。离线算法和 MCP 单元测试可独立运行。</td></tr>
 </tbody></table>
 </div>
 <p>基线已有投屏、输入、截图、MCP 和签装。视图库、特征试验、本地视图识别、实时组件树及其新入口属于本次开发范围。</p>
@@ -268,7 +268,7 @@ footer{padding-top:.7rem;color:var(--muted);font-size:.88rem}
 npm test
 npm start</code></pre>
 <p>基线开发环境使用 Node.js 22.12 或更新版本。开始改动前运行既有测试。针对取帧、MCP 与传输的快速回归可以单独运行下列测试。连接设备前按项目要求启动采集端、授权录屏并检查 HDC 连接。Mac 签装素材缺失时，再使用 <code>npm run prepare:signing</code>。</p>
-<pre><code>node --test test/capture.test.cjs test/mcp-tools.test.cjs test/mcp-server.test.cjs test/transport.test.cjs</code></pre>
+<pre><code>node --test test/electron/capture.test.cjs test/mcp/mcp-tools.test.cjs test/mcp/mcp-server.test.cjs test/plugins/harmony-usb/transport.test.cjs</code></pre>
 </section>
 
 <section id="verify">
@@ -286,7 +286,7 @@ npm start</code></pre>
 </div>
 <p>交接时附可复现的样本来源、设备与应用环境、实际配置、观察到的误识别样本和性能数据。延迟与准确率目标依据真实样本基线确定。将未运行的真机、系统版本或入口验证列明。</p>
 </section>
-<footer>HarmonyTabletMirror · 视图管理、本地识别和组件树开发指南</footer>
+<footer>帧控台 FramePilot · 视图管理、本地识别和组件树开发指南</footer>
 </main>
 </div>
 </body>

@@ -1,0 +1,137 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { DatabaseSync } = require('node:sqlite');
+const { openSequenceStore } = require('../../../desktop/core/sequences/sequence-store.cjs');
+
+function temporaryFile(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'framepilot-steps-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  return path.join(root, 'profile', 'sequences.sqlite');
+}
+
+const example = {
+  name: '巡检', description: '从首页打开菜单',
+  steps: [
+    { type: 'recognize_view', viewId: 'home' },
+    { type: 'tap', x: 0.3, y: 0.4 },
+    { type: 'swipe', points: [{ x: 0, y: 1 }, { x: 0.3, y: 0.7 }, { x: 1, y: 0 }], durationMs: 200 },
+    { type: 'hdc', command: 'device_model' },
+  ],
+};
+
+test('an ordered sequence survives reopening independently of the view library', t => {
+  const file = temporaryFile(t);
+  const store = openSequenceStore(file);
+  const saved = store.save(example);
+  store.close();
+  assert.match(saved.sequenceId, /^[0-9a-f-]{36}$/);
+  assert.equal(saved.revision, 1);
+  assert.equal(saved.stepCount, example.steps.length);
+  assert.equal(saved.updatedAt, saved.createdAt);
+  assert.deepEqual(saved.steps, example.steps);
+  assert.deepEqual(fs.readdirSync(path.dirname(file)), ['sequences.sqlite']);
+
+  const reopened = openSequenceStore(file);
+  t.after(() => reopened.close());
+  const { steps, ...summary } = saved;
+  assert.deepEqual(reopened.list(), { sequences: [summary] });
+  assert.deepEqual(reopened.get(saved), saved);
+  steps[0].viewId = 'other';
+  assert.deepEqual(reopened.get(saved).steps, example.steps);
+});
+
+test('latest edits sort first even within one millisecond and duplicate names keep distinct IDs', t => {
+  t.mock.method(Date, 'now', () => 1770000000000);
+  const store = openSequenceStore();
+  t.after(() => store.close());
+  const first = store.save(example);
+  const second = store.save(example);
+  assert.notEqual(first.sequenceId, second.sequenceId);
+  const ids = () => store.list().sequences.map(item => item.sequenceId);
+  assert.deepEqual(ids(), [second.sequenceId, first.sequenceId]);
+  const updated = store.save({ ...first, name: '改名', description: '', steps: [{ type: 'wait', durationMs: 100 }] });
+  assert.equal(updated.createdAt, first.createdAt);
+  assert.equal(updated.revision, 2);
+  assert.equal(updated.description, '');
+  assert.equal(updated.stepCount, 1);
+  assert.deepEqual(updated.steps, [{ type: 'wait', durationMs: 100 }]);
+  assert.deepEqual(ids(), [first.sequenceId, second.sequenceId]);
+  assert.deepEqual(store.get(second), second);
+});
+
+test('stale revisions cannot overwrite or delete edits made through a second handle', t => {
+  const file = temporaryFile(t);
+  const a = openSequenceStore(file);
+  t.after(() => a.close());
+  const b = openSequenceStore(file);
+  t.after(() => b.close());
+  const original = a.save(example);
+  const current = b.save({ ...original, name: '保留此版本' });
+  assert.throws(() => a.save(original), { code: 'SEQUENCE_CONFLICT' });
+  assert.throws(() => a.remove(original), { code: 'SEQUENCE_CONFLICT' });
+  assert.deepEqual(a.get(original), current);
+  const { sequenceId } = current;
+  assert.deepEqual(a.remove(current), { sequenceId, removed: true });
+  assert.deepEqual(b.list(), { sequences: [] });
+  assert.throws(() => b.get({ sequenceId }), { code: 'SEQUENCE_NOT_FOUND' });
+  assert.throws(() => b.save(current), { code: 'SEQUENCE_NOT_FOUND' });
+  assert.throws(() => b.remove({ sequenceId }), { code: 'SEQUENCE_NOT_FOUND' });
+});
+
+test('an unrelated SQLite file cannot be initialized or modified as a sequence store', t => {
+  const file = temporaryFile(t);
+  fs.mkdirSync(path.dirname(file));
+  const db = new DatabaseSync(file);
+  db.exec('CREATE TABLE views (id TEXT PRIMARY KEY); PRAGMA user_version = 1');
+  db.close();
+  const before = fs.readFileSync(file);
+  assert.throws(() => openSequenceStore(file), { code: 'STORE_VERSION' });
+  assert.deepEqual(fs.readFileSync(file), before);
+});
+
+test('failed writes roll back and the handle closes safely even after an error', t => {
+  const file = temporaryFile(t);
+  const store = openSequenceStore(file);
+  t.after(() => store.close());
+  const saved = store.save(example);
+  const db = new DatabaseSync(file);
+  try {
+    db.exec(`CREATE TRIGGER interrupt AFTER UPDATE ON sequences
+             BEGIN SELECT RAISE(FAIL, 'interrupted'); END`);
+    assert.throws(() => store.save({ ...saved, name: '不应保存' }), { code: 'SEQUENCE_STORE_FAILED' });
+    assert.deepEqual(store.get(saved), saved);
+    db.exec('DROP TRIGGER interrupt');
+    assert.equal(store.save({ ...saved, name: '恢复写入' }).revision, 2);
+  } finally {
+    db.close();
+  }
+  store.close();
+  assert.throws(() => store.list(), { code: 'CANCELLED' });
+});
+
+test('an unreadable database or damaged sequence reports a clear error without losing the rest', t => {
+  const file = temporaryFile(t);
+  fs.mkdirSync(path.dirname(file));
+  fs.writeFileSync(file, 'broken'.repeat(100));
+  assert.throws(() => openSequenceStore(file), { code: 'SEQUENCE_STORE_FAILED' });
+  fs.unlinkSync(file);
+  const store = openSequenceStore(file);
+  t.after(() => store.close());
+  const broken = store.save(example);
+  const valid = store.save(example);
+  const db = new DatabaseSync(file);
+  try {
+    db.prepare('UPDATE sequences SET steps = ? WHERE sequenceId = ?').run('[', broken.sequenceId);
+  } finally {
+    db.close();
+  }
+  assert.throws(() => store.get(broken), { code: 'SEQUENCE_CORRUPT' });
+  assert.equal(store.list().sequences.length, 2);
+  store.remove({ sequenceId: broken.sequenceId });
+  assert.deepEqual(store.get(valid), valid);
+});

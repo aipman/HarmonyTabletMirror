@@ -12,7 +12,7 @@ export default defineConfig({
     strictPort: true,
     cors: false,
     fs: {
-      allow: [local('./'), local('../desktop/view-viewport.js')],
+      allow: [local('./'), local('../desktop/shared/view-viewport.js')],
       deny: ['**/.local/**', '.env', '.env.*', '*.{crt,pem}', '**/.git/**'],
     },
   },

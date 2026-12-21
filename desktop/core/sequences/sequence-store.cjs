@@ -1,0 +1,127 @@
+'use strict';
+
+const { randomUUID } = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const { DatabaseSync } = require('node:sqlite');
+const { visionError } = require('../../contracts/errors.cjs');
+
+const applicationId = 0x46505345; // FPSE
+const fields = 'sequenceId, name, description, stepCount, revision, createdAt, updatedAt';
+
+function access(run) {
+  try {
+    return run();
+  } catch (error) {
+    if (error.errno !== undefined || error.code?.startsWith('ERR_SQLITE')) {
+      throw visionError('SEQUENCE_STORE_FAILED', '无法读写步骤库，请检查文件是否损坏及目录权限');
+    }
+    throw error;
+  }
+}
+
+function transaction(db, run) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = run();
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    if (db.isTransaction) db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+function openDatabase(file) {
+  if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const db = new DatabaseSync(file);
+  try {
+    db.exec('PRAGMA busy_timeout = 500; PRAGMA secure_delete = ON');
+    transaction(db, () => {
+      const id = db.prepare('PRAGMA application_id').get().application_id;
+      const version = db.prepare('PRAGMA user_version').get().user_version;
+      if (id === applicationId && version === 1) return;
+      if (id || version || db.prepare('SELECT 1 FROM sqlite_schema LIMIT 1').get()) {
+        throw visionError('STORE_VERSION', '步骤库格式或版本不受支持');
+      }
+      db.exec(`
+        CREATE TABLE sequences (
+          sequenceId TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL,
+          steps TEXT NOT NULL, stepCount INTEGER NOT NULL, revision INTEGER NOT NULL,
+          createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL
+        ) STRICT;
+        CREATE INDEX sequences_by_time ON sequences(updatedAt DESC);
+        PRAGMA application_id = ${applicationId};
+        PRAGMA user_version = 1;
+      `);
+    });
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
+
+function openSequenceStore(file = ':memory:') {
+  const db = access(() => openDatabase(file));
+
+  function query(run) {
+    if (!db.isOpen) throw visionError('CANCELLED', '步骤库已关闭');
+    return access(run);
+  }
+
+  const change = run => query(() => transaction(db, run));
+
+  function existing(sequenceId, revision) {
+    const row = db.prepare('SELECT revision FROM sequences WHERE sequenceId = ?').get(sequenceId);
+    if (!row) throw visionError('SEQUENCE_NOT_FOUND', '找不到指定的步骤序列');
+    if (revision !== undefined && row.revision !== revision) {
+      throw visionError('SEQUENCE_CONFLICT', '步骤序列已被修改，请刷新后重试');
+    }
+  }
+
+  function read(sequenceId) {
+    const row = db.prepare(`SELECT ${fields}, steps FROM sequences WHERE sequenceId = ?`).get(sequenceId);
+    if (!row) throw visionError('SEQUENCE_NOT_FOUND', '找不到指定的步骤序列');
+    let steps;
+    try {
+      steps = JSON.parse(row.steps);
+    } catch {}
+    if (!Array.isArray(steps) || steps.length !== row.stepCount) {
+      throw visionError('SEQUENCE_CORRUPT', '步骤序列数据已损坏');
+    }
+    return { ...row, steps };
+  }
+
+  return {
+    list: () => query(() => ({
+      sequences: db.prepare(`SELECT ${fields} FROM sequences ORDER BY updatedAt DESC`).all().map(row => ({ ...row })),
+    })),
+    get: ({ sequenceId }) => query(() => read(sequenceId)),
+    save: ({ sequenceId, revision, name, description = '', steps }) => change(() => {
+      // Serialize the revision check and timestamp assignment across all database handles.
+      const last = db.prepare('SELECT MAX(updatedAt) AS stamp FROM sequences').get().stamp;
+      const now = Math.max(Date.now(), (last ?? 0) + 1);
+      const json = JSON.stringify(steps);
+      if (sequenceId === undefined) {
+        sequenceId = randomUUID();
+        db.prepare(`INSERT INTO sequences (${fields}, steps) VALUES (?, ?, ?, ?, 1, ?, ?, ?)`)
+          .run(sequenceId, name, description, steps.length, now, now, json);
+      } else {
+        existing(sequenceId, revision);
+        db.prepare(`UPDATE sequences SET name = ?, description = ?, steps = ?, stepCount = ?,
+                    revision = revision + 1, updatedAt = ? WHERE sequenceId = ?`)
+          .run(name, description, json, steps.length, now, sequenceId);
+      }
+      return read(sequenceId);
+    }),
+    remove: ({ sequenceId, revision }) => change(() => {
+      existing(sequenceId, revision);
+      db.prepare('DELETE FROM sequences WHERE sequenceId = ?').run(sequenceId);
+      return { sequenceId, removed: true };
+    }),
+    close() { if (db.isOpen) db.close(); },
+  };
+}
+
+module.exports = { openSequenceStore };

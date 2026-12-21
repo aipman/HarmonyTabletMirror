@@ -1,0 +1,8 @@
+{
+  "apiVersion": 1,
+  "id": "harmony.usb",
+  "kind": "device",
+  "name": "鸿蒙 USB 高速投屏",
+  "version": "1.0.0",
+  "entry": "index.cjs"
+}

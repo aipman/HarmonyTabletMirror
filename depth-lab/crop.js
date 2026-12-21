@@ -1,4 +1,4 @@
-import * as viewport from '../desktop/view-viewport.js'
+import * as viewport from '../desktop/shared/view-viewport.js'
 
 // The desktop detector exposes a browser global and a CommonJS export for Node.
 const detector = globalThis.hmtViewport ?? viewport

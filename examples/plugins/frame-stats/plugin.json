@@ -1,0 +1,9 @@
+{
+  "apiVersion": 1,
+  "id": "example.frame-stats",
+  "name": "当前画面亮度",
+  "kind": "context",
+  "version": "1.0.0",
+  "entry": "index.cts",
+  "pixels": true
+}

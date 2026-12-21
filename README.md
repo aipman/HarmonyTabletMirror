@@ -1,12 +1,100 @@
-# 鸿蒙高性能投屏
+# 帧控台 FramePilot
 
 简体中文 · [English](README.en.md)
 
-鸿蒙高性能投屏（HarmonyTabletMirror）是一款通过 USB 将鸿蒙设备投屏到 Windows 或 macOS 的桌面工具。可以在电脑上用鼠标和键盘控制设备，也可以通过内置 MCP 服务接入 Agent。
+帧控台是一款供开发者和 Agent 使用的设备调测与自动化测试工具。它把设备连接、画面采集、视图识别和输入操作放在同一套 API 中。人在桌面端标注页面和按钮后，Agent 可以通过 MCP 复用这些数据，在修改代码后操作设备、验证结果并保留失败现场。
 
-连接投屏后，Agent 无需建库就能截图和操作真机。对于反复执行的测试，可以按需登记页面、按钮和预期状态。[什么时候值得建库？](#什么时候值得建库)
+从 **0.1.26** 起，原「鸿蒙高性能投屏」更名为帧控台。鸿蒙 USB 是当前提供的真机设备插件。Android 设备和 PC 游戏窗口可以通过同一接口扩展，尚未提供对应插件。旧版用户可以继续使用原来的视图库、签名配置和 `harmony_device` 连接标识。
 
-## 功能
+连接后可以直接截图和操作设备。游戏画面缺少可用的控件树时，可以在本地识别画面特征。常规应用还可以按需获取组件树。[什么时候值得建库？](#什么时候值得建库)
+
+## 选择安装包
+
+| 使用场景 | 需要的内容 |
+| --- | --- |
+| 直接调测鸿蒙真机 | 完整版。默认启用 `harmony.usb`，附带的 `harmony.tree` 默认关闭 |
+| 只需要鸿蒙投屏和控制 | 核心版加独立的 `harmony-usb` 插件包 |
+| 在其他设备实现上开发或测试插件 | 核心版加自己的设备插件，或先安装[离线静态设备示例](examples/plugins/static-device/) |
+
+核心版包含桌面界面、共享 API、MCP、CLI、视图库、测试步骤、四种基础特征算法及插件管理。它不带鸿蒙 HDC、签名素材和设备驱动。插件压缩包需先解压，在「管理插件」中选择「从文件夹安装」，选中直接包含 `plugin.json` 的文件夹。一次可以安装多个插件，退出并重新启动帧控台后统一生效。
+
+**只安装可信插件。** 插件可以使用桌面应用的本机权限。Worker 用于分担计算和隔离部分故障，无法限制插件访问文件或网络。
+
+## 快速开始
+
+1. 解压并打开适用于本机的帧控台。使用核心版时，先安装设备插件。使用完整版时，可直接将启用 USB 调试的鸿蒙设备接入电脑。
+2. 在帧控台选中设备。首次使用时安装「鸿蒙USB投屏」采集应用，在设备上点「开启投屏」并授权，再在桌面端点「连接」。
+3. 需要 Agent 操作时，在帧控台启用 MCP 服务，复制接入配置到自己的客户端。Bearer 令牌允许读取画面和控制设备，请勿分享或写进仓库。
+4. 让 Agent 先调用 `help` 和 `list_plugins`。鸿蒙模式还可调用 `download_skill`。通过 `list_devices` 确认用户明确选定的设备，按需调用 `connect`，再用 `capture_frame` 检查画面。
+
+首次安装、签名依赖和平台环境见 [使用说明](使用说明.md) 或 [English user guide](USAGE.en.md)。旧版指南中的桌面应用名称对应现在的帧控台。
+
+## 软件架构
+
+桌面 UI、CLI 和 MCP 通过适配层调用同一个 [Mirror API](desktop/core/mirror-api.cjs)。[公共契约](desktop/contracts/) 定义参数、返回类型和插件接口，[核心服务](desktop/core/) 负责执行。设备会话由选中的设备插件管理。核心服务不依赖 Electron、客户端适配层或具体设备驱动，可以脱离桌面窗口运行和测试。
+
+```mermaid
+flowchart TB
+  UI["桌面 UI · IPC"] --> API["Mirror API"]
+  CLI["本地 CLI"] --> API
+  MCP["Agent · Streamable HTTP MCP"] --> API
+  API --> Host["插件管理 · 安装、选择、依赖"]
+  API --> Device["设备插件 · 会话、采集、输入"]
+  API --> Views["视图服务 · 识别、定位、测试"]
+  Host -.-> Device
+  Host -.-> Views
+  Views <--> Store["SQLite · 视图、特征、按钮和跳转"]
+  Device -->|"原始画面"| Vision["视觉 Worker · 内置算法和特征插件"]
+  Views --> Vision
+  Vision --> Context["上下文插件 · 可选组件树或画面统计"]
+  Context --> Match["视图插件 · 补充已登记的候选页面"]
+  Match --> Result["识别结果 · matches、needsReview、context"]
+```
+
+### 四类插件
+
+| 类型 | 入口 | 责任与示例 |
+| --- | --- | --- |
+| `device` 设备 | `createDevice` | 发现设备、管理会话、提供画面和支持的操作。一次启用一个设备实现。[鸿蒙 USB](desktop/plugins/harmony-usb/) · [静态画面](examples/plugins/static-device/) |
+| `feature` 特征 | `extract`、`match` | 同步提取可保存的特征并返回匹配分数和位置。宿主检查阈值和搜索范围。[区域平均亮度](examples/plugins/mean-brightness/) |
+| `context` 上下文 | `collect` | 为本次识别补充数据。需要原始 RGBA 时在清单声明 `pixels: true`。[鸿蒙组件树](desktop/plugins/harmony-tree/) · [帧亮度统计](examples/plugins/frame-stats/) |
+| `view` 视图 | `recognize` | 读取视觉结果、已登记的视图和 `requires` 声明的上下文，返回候选 `viewId` 与相似度。[用组件树标题识别视图](examples/plugins/tree-title/) |
+
+### 一次识别会返回什么
+
+1. `recognize_view` 获取一帧原始画面。桌面预览的缩放和滚动不会改变识别坐标。视觉 Worker 执行颜色、模板、轮廓、OCR 以及当前特征使用的扩展算法。
+2. 启用的上下文插件补充本次观测。视图插件可以根据这些数据提出候选。例如 `example.tree-title` 会自动请求它依赖的 `harmony.tree`。
+3. 顶层 `matches` 按相似度排序，同一视图的证据会合并。多个视图竞争时保留候选并标记 `ambiguous`。出现 `needsReview` 时应对照截图和视图描述复核。自动化步骤仍会单独验证画面和点击目标。
+
+使用扩展时，`context.frameId` 和 `context.capturedAt` 标记原始帧，`context.visual` 保留视觉结果，`context.extensions` 按插件 ID 保存成功值或错误码。组件树在截图后查询，页面可能已经变化。可比较 `startedAt`、`observedAt` 和截图时间，页面切换时重新识别。树查询失败时仍可读取视觉结果。
+
+## 用 MCP 管理插件
+
+以下调用使用与桌面端和 `hmt-view` 相同的插件目录和配置。无需先连接真机即可管理插件。
+
+| 工具 | 参数示例 | 行为 |
+| --- | --- | --- |
+| `list_plugins` | `{}` | 查看插件 ID、种类、来源、依赖、错误及启用状态 |
+| `install_plugin` | `{"directory":"/absolute/path/to/harmony-tree"}` | 从运行帧控台的电脑读取已解压目录，桌面确认后复制并启用 |
+| `set_plugin_enabled` | `{"id":"harmony.tree","enabled":true}` | 启停已有插件。启用另一个设备插件会替换原来的选择 |
+| `remove_plugin` | `{"id":"example.frame-stats"}` | 桌面确认后卸载本地安装的副本，保留原始目录。随包插件可以停用，内置算法常驻 |
+
+### 在鸿蒙真机上联合使用截图和组件树
+
+1. 调用 `list_plugins`。若已列出 `harmony.tree`，直接启用即可。核心版缺少插件时，先安装对应平台的 `harmony-usb` 和 `harmony-tree`。安装参数是帧控台主机上的绝对目录，不能传下载链接、ZIP 文件或另一台电脑的路径。
+2. 检查响应的 `restartRequired`。为真时退出并重新打开帧控台，重新接入 MCP 后再次查询。确认 `activeDevice` 为 `harmony.usb`，且 `harmony.tree` 的 `active` 为 `true`。`enabled` 和 `nextDevice` 表示下次启动的选择，依赖不满足时插件仍可能无法运行。
+3. 连接已选定的鸿蒙设备，调用 `recognize_view`，参数为 `{"plugins":["harmony.tree"]}`。检查 `context.extensions["harmony.tree"].status`，成功时读取 `value`，失败时查看 `code`。
+4. 游戏画面不需要组件树时，传 `{"plugins":[]}` 只做视觉识别。省略 `plugins` 时会使用全部正在运行的上下文和视图插件。如果这两类插件都没有运行，省略 `plugins` 的响应会沿用旧格式，不含 `context`。可用 `pluginOptions` 按 ID 传入本次调用的参数。
+
+## 开发插件
+
+参考 [TypeScript 接口定义](desktop/contracts/plugin-sdk.d.ts) 和 [四个可安装示例](examples/plugins/)。每个插件有独立目录和 `plugin.json`，声明 `apiVersion: 1`、唯一的点分 ID、名称、版本、类型与入口文件。可用 `device` 约束设备类型，视图插件可用 `requires` 声明依赖的上下文插件。
+
+入口支持 CommonJS `.cjs`，或仅含可擦除类型语法的 `.cts`、`.ts`。TypeScript 示例使用 `import type` 和 `module.exports`。安装时移除入口文件的类型，运行时直接执行 JavaScript。需要编译或打包依赖的插件，请先构建为独立的 CommonJS 包。特征签名格式发生不兼容变化时应递增 `algorithm.version`。
+
+无真机时，可先在核心版安装 `static-device`、`mean-brightness` 和 `frame-stats`。重启后连接 `static`，调用 `list_feature_algorithms` 查找 `example.mean-brightness`，用 `recognize_view` 读取 `context.extensions["example.frame-stats"]`。静态设备用于验证采集和识别，不支持触控。
+
+## 鸿蒙完整版功能
 
 - **USB 投屏**。设备端使用 AVScreenCapture 采集画面，硬件编码为 H.264。视频经 USB 传输，桌面端使用 WebCodecs 解码，目标为 30 FPS。
 - **设备控制**。支持点击、长按、连续拖动、键盘输入和系统按键。客户端内置 HDC、USB 库和 UiTest 连续触控组件。
@@ -15,21 +103,13 @@
 - **本地视图识别**。用颜色、模板、轮廓和中英文 OCR 识别画面并框出命中区域。左侧视图库随登记实时更新，下方的操作日志记录桌面、CLI 和 MCP 调用。Agent 可以先识别加载页和 Logo 页，再按返回的间隔等待。
 - **语言**。桌面客户端与鸿蒙采集端支持简体中文和英文，随各自系统语言显示。
 
-## 快速开始
-
-1. 选择与电脑匹配的发布包。支持 Windows x64、macOS Apple Silicon 和 macOS Intel。
-2. 解压并打开桌面客户端，将已启用 USB 调试的鸿蒙设备接入电脑。
-3. 在客户端选中设备，首次使用时安装「鸿蒙USB投屏」采集应用。设备端点「开启投屏」并授权，桌面端点「连接」。
-
-首次安装、签名依赖、MCP 接入和各平台打包步骤见 [使用说明](使用说明.md) 或 [English user guide](USAGE.en.md)。
-
 ## 模型已经能看懂截图，为什么还要做这个项目？
 
 多模态模型已经能根据截图选择操作。[Open-AutoGLM](https://github.com/zai-org/Open-AutoGLM) 支持通过 HDC 操作鸿蒙设备，[华为 UITest](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/uitest-guidelines/) 也提供截图、控件树查询和输入模拟。开发者可以直接让 Agent 调用这些工具或编写测试脚本。如果模型推理成本继续下降，节省的图片 Token 可能抵不过维护视图库的成本。
 
 这个项目要解决的实际问题是，**Agent 修改代码后，怎样在真机上复现操作、验证结果，并在失败时留下足够的排查证据？** 例如点击开关后连接中断，直接重试可能把已经打开的开关再次关闭。区分“还没点”和“可能已点，结果未知”很重要。
 
-当前的 [`execute_step` 和 `run_test`](desktop/view-automation.cjs) 支持验证点击步骤。点击前检查当前页面、目标及指定的状态，点击后默认要求连续两张新帧满足预期。返回 `sent_unconfirmed` 时应先核实现状，再决定是否重试。滑动、输入等操作可以通过 MCP 单独调用，尚未纳入这套步骤验证。
+当前的 [`execute_step` 和 `run_test`](desktop/core/views/view-automation.cjs) 支持验证点击步骤。点击前检查当前页面、目标及指定的状态，点击后默认要求连续两张新帧满足预期。返回 `sent_unconfirmed` 时应先核实现状，再决定是否重试。滑动、输入等操作可以通过 MCP 单独调用，尚未纳入这套步骤验证。
 
 ### 什么时候值得建库
 
@@ -84,18 +164,38 @@
 
 | 目录 | 用途 |
 | --- | --- |
-| [`desktop/`](desktop/) | Electron 客户端、USB 传输与设备控制、MCP 服务 |
+| [`desktop/contracts/`](desktop/contracts/) | 视图和插件命令、参数校验、错误定义、TypeScript 插件接口 |
+| [`desktop/core/`](desktop/core/) | 共享 API、[插件宿主](desktop/core/plugin-host.cjs) 和操作日志 |
+| [`desktop/core/views/`](desktop/core/views/) | 视图库、SQLite 存储、样本和自动化步骤 |
+| [`desktop/core/vision/`](desktop/core/vision/) | 像素处理、匹配算法、OCR、识别 Worker 和[单帧上下文](desktop/core/vision/frame-context.cjs) |
+| [`desktop/plugins/`](desktop/plugins/) | 鸿蒙 USB 驱动、签名安装、触控和组件树的具体实现 |
+| [`desktop/electron/`](desktop/electron/) | 应用启动、窗口、预加载脚本和 IPC |
+| [`desktop/renderer/`](desktop/renderer/) | 界面、视频解码、画布和各功能面板 |
+| [`desktop/mcp/`](desktop/mcp/) · [`desktop/cli/`](desktop/cli/) | Streamable HTTP 服务、MCP 工具和本地命令行入口 |
+| [`desktop/shared/`](desktop/shared/) | 多个入口共用的语言资源、配置目录选择和画面范围计算 |
+| [`examples/plugins/`](examples/plugins/) | 可安装的 TypeScript 示例 |
 | [`device/`](device/) | HarmonyOS 采集应用、H.264 编码与传输协议 |
 | [`scripts/`](scripts/) | 桌面发布包和签名素材的构建脚本 |
-| [`test/`](test/) | 桌面端测试 |
+| [`test/`](test/) | 按桌面模块归类的测试，以及检查依赖方向和启动入口的[模块测试](test/desktop-modules.test.cjs) |
 
 ## 从源码运行
 
-使用 Node.js 22.12 或更新版本，在已安装 HDC 的开发电脑上运行以下命令。HDC 可来自 DevEco Studio 或 OpenHarmony SDK。
+建议使用 Node.js 24。运行鸿蒙设备插件时需要 HDC，可来自 DevEco Studio 或 OpenHarmony SDK。
 
 ```sh
 npm ci
 npm start
 ```
 
-运行 `npm test` 执行桌面端测试。构建发布包所需的各平台工具和签名素材见 [构建发布包](使用说明.md#构建发布包)。
+运行 `npm test` 执行桌面端测试，`npm run check:plugins` 检查插件示例的类型。构建环境和签名素材见 [构建发布包](使用说明.md#构建发布包)。支持 Windows x64、macOS Apple Silicon 和 macOS Intel。
+
+| macOS 构建命令 | 产物 |
+| --- | --- |
+| `npm run package:mac` | 完整版 |
+| `npm run package:mac -- --core-only` | 不含鸿蒙设备实现的核心版 |
+| `npm run package:mac -- --plugins-only` | 可独立分发的插件目录，含其运行依赖 |
+| `npm run package:mac -- --without-tree` | 仅带鸿蒙 USB 设备插件的版本 |
+
+Windows 使用 `npm run package:win` 和对应参数。构建多个版本时，用 `HMT_RELEASE_DIR` 分别指定输出目录，避免同名应用互相覆盖。安装独立鸿蒙插件时请使用 `--plugins-only` 的产物，源码目录引用了仓库中的其他模块。
+
+构建包含鸿蒙设备插件的版本时，macOS 脚本默认从 Git 的 `HEAD` 导出干净的采集端工程。若工作区的桌面版本与 `HEAD` 不同，需使用与当前版本匹配的无凭据签名素材。将其放在输出目录的 `signing-assets/` 下，构建时追加 `--prebuilt-assets`。

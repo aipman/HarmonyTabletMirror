@@ -1,0 +1,10 @@
+{
+  "apiVersion": 1,
+  "id": "harmony.tree",
+  "kind": "context",
+  "device": "harmony.usb",
+  "name": "鸿蒙组件树",
+  "version": "1.0.0",
+  "entry": "index.cjs",
+  "timeoutMs": 12000
+}

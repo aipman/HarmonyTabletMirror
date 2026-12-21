@@ -1,21 +1,24 @@
 {
-  "name": "harmony-tablet-mirror",
-  "productName": "鸿蒙高性能投屏",
-  "version": "0.1.25",
+  "name": "framepilot",
+  "productName": "帧控台",
+  "executableName": "FramePilot",
+  "version": "0.1.26",
   "private": true,
-  "description": "通过 USB 投屏和控制鸿蒙设备",
-  "main": "desktop/main.cjs",
+  "description": "可扩展的设备投屏、画面识别与自动化测试工具",
+  "main": "desktop/electron/main.cjs",
   "scripts": {
     "start": "electron .",
-    "view": "node desktop/view-cli-client.cjs",
-    "test": "node --test test/*.test.cjs",
+    "view": "node desktop/cli/view-cli-client.cjs",
+    "test": "node --test \"test/**/*.test.cjs\"",
+    "check:plugins": "tsc -p examples/plugins/tsconfig.json --noEmit",
     "prepare:signing": "node scripts/package-desktop.cjs --assets-only",
     "package:mac": "node scripts/package-desktop.cjs",
     "package:win": "node scripts/package-desktop.cjs --win-x64"
   },
   "devDependencies": {
     "@electron/packager": "20.3.1",
-    "electron": "45.7.0"
+    "electron": "45.7.0",
+    "typescript": "5.8.3"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",

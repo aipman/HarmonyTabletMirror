@@ -5,8 +5,6 @@ const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { macHdcFiles, windowsHdcFiles, windowsSystemTool, missingSigningJavaModules } = require('../desktop/host-tools.cjs');
-const { touchAgentAssets } = require('../desktop/touch-agent.cjs');
 
 const root = path.resolve(__dirname, '..');
 const dist = path.resolve(root, process.env.HMT_RELEASE_DIR || 'dist');
@@ -19,7 +17,14 @@ const arch = windows ? 'x64' : process.env.HMT_MAC_ARCH || process.arch;
 const hostTools = path.join(root, 'dist', 'host-tools');
 const platformTools = path.join(hostTools, `${platform}-${arch}`);
 const prebuiltAssets = process.argv.includes('--prebuilt-assets') || (windows && windowsHost);
-const { version } = require('../package.json');
+const { version, productName, executableName } = require('../package.json');
+const coreOnly = process.argv.includes('--core-only');
+const withoutTree = process.argv.includes('--without-tree');
+const pluginsOnly = process.argv.includes('--plugins-only');
+
+function harmonyHostTools() {
+  return require('../desktop/plugins/harmony-usb/host-tools.cjs');
+}
 
 function captureVersionLabels(device) {
   return ['base', 'zh'].map(locale => {
@@ -86,6 +91,7 @@ function prepareAssets() {
 }
 
 function readArchiveEntry(archive, entry) {
+  const { windowsSystemTool } = harmonyHostTools();
   const options = { maxBuffer: 8 * 1024 * 1024 };
   return windowsHost
     ? execFileSync(windowsSystemTool('tar.exe'), ['-xOf', archive, entry], options)
@@ -116,6 +122,7 @@ function assertTargetBinary(file) {
 }
 
 function stageHdc(scratch) {
+  const { macHdcFiles, windowsHdcFiles } = harmonyHostTools();
   const files = windows ? windowsHdcFiles : macHdcFiles;
   const defaultDir = path.join(platformTools, 'hdc');
   const candidates = windows ? [process.env.HDC_WINDOWS_DIR, defaultDir, path.join(root, 'dist', 'hdc')]
@@ -136,6 +143,7 @@ function stageHdc(scratch) {
 }
 
 function stageTouchAgents(scratch) {
+  const { touchAgentAssets } = require('../desktop/plugins/harmony-usb/touch-agent.cjs');
   const archive = process.env.HMT_UITEST_SDK || path.join(hostTools, 'hosScrcpy-1.0.18-beta.jar');
   if (!fs.existsSync(archive)) throw new Error(`缺少官方 HOScrcpy SDK：${archive}`);
   const destination = path.join(scratch, 'uitest');
@@ -155,9 +163,10 @@ function stageTouchAgents(scratch) {
 }
 
 function zipWindowsPackage(output, scratch) {
-  const archive = path.join(dist, `HarmonyTabletMirror-${version}-windows-x64.zip`);
+  const archive = path.join(dist, `${executableName}-${version}-windows-x64.zip`);
   const temporary = path.join(scratch, path.basename(archive));
   if (windowsHost) {
+    const { windowsSystemTool } = harmonyHostTools();
     execFileSync(windowsSystemTool('tar.exe'), [
       '-a', '-cf', temporary, '--options', 'zip:hdrcharset=UTF-8', '-C', path.dirname(output), path.basename(output),
     ]);
@@ -210,6 +219,7 @@ function stageSigningRuntime(scratch, hdc) {
 }
 
 function stageCommandLineSigningRuntime(scratch, hdc) {
+  const { missingSigningJavaModules } = harmonyHostTools();
   const source = path.resolve(process.env.HMT_DEVECO_CLT_DIR);
   if (!process.env.HMT_DEVECO_JAVA_HOME) {
     throw new Error('请用 HMT_DEVECO_JAVA_HOME 指定目标平台的 Java 运行时。');
@@ -242,31 +252,98 @@ function stageCommandLineSigningRuntime(scratch, hdc) {
   return target;
 }
 
+function desktopIgnores({ coreOnly, withoutTree }) {
+  // Only ship the desktop runtime. Other local projects may contain private device data.
+  const patterns = [/^\/(?!(?:desktop|node_modules|package\.json)(?:\/|$)).+/];
+  if (coreOnly) patterns.push(/^\/desktop\/plugins(?:\/|$)/);
+  else if (withoutTree) patterns.push(/^\/desktop\/plugins\/harmony-tree(?:\/|$)/);
+  return patterns;
+}
+
+function copyResource(resource, destination) {
+  const root = fs.realpathSync(resource);
+  fs.cpSync(resource, destination, {
+    recursive: true, dereference: true,
+    filter(file) {
+      const entry = fs.lstatSync(file);
+      if (entry.isSymbolicLink()) {
+        const target = fs.realpathSync(file);
+        if (path.isAbsolute(fs.readlinkSync(file)) || !target.startsWith(root + path.sep) ||
+            (fs.statSync(target).isDirectory() && path.resolve(file).startsWith(target + path.sep))) {
+          throw new Error(`插件资源链接无效或超出目录：${file}`);
+        }
+      }
+      const stat = entry.isSymbolicLink() ? fs.statSync(file) : entry;
+      if (!stat.isFile() && !stat.isDirectory()) throw new Error(`不支持的插件资源类型：${file}`);
+      return true;
+    },
+  });
+}
+
+function exportPlugins(output, resources, { withoutTree }) {
+  function copyPlugin(name) {
+    const source = path.join(root, 'desktop', 'plugins', name);
+    const destination = path.join(output, name);
+    fs.mkdirSync(destination, { recursive: true });
+    for (const file of fs.readdirSync(source, { withFileTypes: true })) {
+      if (file.name !== 'plugin.json' && !/^[\w-]+\.cjs$/.test(file.name)) continue;
+      if (!file.isFile()) throw new Error('插件源码必须是普通文件：' + file.name);
+      fs.copyFileSync(path.join(source, file.name), path.join(destination, file.name));
+    }
+    return destination;
+  }
+  const usb = copyPlugin('harmony-usb');
+  if (!withoutTree) {
+    const tree = copyPlugin('harmony-tree');
+    // Installed plugins live in independent directories. Replace the development link.
+    fs.copyFileSync(path.join(usb, 'host-tools.cjs'), path.join(tree, 'host-tools.cjs'));
+  }
+  for (const resource of resources) copyResource(resource, path.join(usb, 'resources', path.basename(resource)));
+}
+
 async function packageDesktop(extraResource) {
   const { packager } = await import('@electron/packager');
   return packager({
     dir: root, out: dist, platform, arch,
     electronZipDir: process.env.ELECTRON_ZIP_DIR,
-    executableName: 'HarmonyTabletMirror',
-    ...(windows ? { name: 'HarmonyTabletMirror', win32metadata: { ProductName: '鸿蒙高性能投屏' } }
+    executableName,
+    ...(windows ? { name: executableName, win32metadata: { ProductName: productName } }
       : { appBundleId: 'com.harmonytabletmirror.mac' }),
     asar: true, overwrite: true, extraResource,
-    // Only ship the desktop runtime. Other local projects may contain private device data.
-    ignore: /^\/(?!(?:desktop|node_modules|package\.json)(?:\/|$)).+/,
+    ignore: desktopIgnores({ coreOnly, withoutTree }),
   });
 }
 
 async function main() {
-  if (process.argv.includes('--assets-only')) return prepareAssets();
+  const assetsOnly = process.argv.includes('--assets-only');
+  if ([coreOnly, pluginsOnly, assetsOnly].filter(Boolean).length > 1) {
+    throw new Error('--core-only、--plugins-only 和 --assets-only 不能同时使用。');
+  }
+  if (assetsOnly) return prepareAssets();
   if (!['x64', 'arm64'].includes(arch)) throw new Error(`不支持的桌面架构 ${arch}`);
-  if (!prebuiltAssets) prepareAssets();
-  validateAssets();
+  if (!coreOnly) {
+    if (!prebuiltAssets) prepareAssets();
+    validateAssets();
+  }
   fs.mkdirSync(dist, { recursive: true });
   const scratch = fs.mkdtempSync(path.join(dist, `${platform}-${arch}-package-`));
   try {
-    const hdc = stageHdc(scratch);
-    const resources = [assets, hdc, stageTouchAgents(scratch), stageDevEcoCli(scratch),
-      stageSigningRuntime(scratch, hdc)].filter(Boolean);
+    const resources = [];
+    if (!coreOnly) {
+      const hdc = stageHdc(scratch);
+      resources.push(assets, hdc, stageTouchAgents(scratch), stageDevEcoCli(scratch));
+      const runtime = stageSigningRuntime(scratch, hdc);
+      if (runtime) resources.push(runtime);
+    }
+    if (pluginsOnly) {
+      const staged = path.join(scratch, 'plugins');
+      exportPlugins(staged, resources, { withoutTree });
+      const output = path.join(dist, `plugins-${platform}-${arch}`);
+      fs.rmSync(output, { recursive: true, force: true });
+      fs.renameSync(staged, output);
+      process.stdout.write(output + '\n');
+      return;
+    }
     const [output] = await packageDesktop(resources);
     for (const guide of ['使用说明.md', 'USAGE.en.md']) {
       fs.copyFileSync(path.join(root, guide), path.join(output, guide));
@@ -281,7 +358,9 @@ async function main() {
   }
 }
 
-main().catch(error => {
+if (require.main === module) main().catch(error => {
   console.error(error.message);
   process.exitCode = 1;
 });
+
+module.exports = { desktopIgnores, exportPlugins };
