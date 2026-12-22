@@ -7,6 +7,7 @@ const { translator, localizeDiagnostic } = require('../shared/i18n.js');
 const { viewSchemas, viewTools } = require('../contracts/view-contract.cjs');
 const { pluginTools } = require('../contracts/plugin-contract.cjs');
 const { sequenceSchemas, sequenceTools } = require('../contracts/sequence-contract.cjs');
+const { defaultVideoOutputPort, videoOutputSchemas, videoOutputTools } = require('../contracts/video-output-contract.cjs');
 const { libraryScope } = require('../contracts/library-contract.cjs');
 const input = require('../contracts/input-contract.cjs');
 const { visionError } = require('../contracts/errors.cjs');
@@ -106,6 +107,7 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
   const t = translator(locale);
   const hasHost = Object.hasOwn(actions, 'listPlugins');
   const hasSequences = Object.hasOwn(actions, 'sequence') && typeof actions.sequence === 'function';
+  const hasVideoOutput = Object.hasOwn(actions, 'videoOutput') && typeof actions.videoOutput === 'function';
   const hasLibraryDialog = typeof libraryDialog === 'function';
   // The device provider stays fixed for the lifetime of the MCP server.
   const provider = hasHost ? actions.listPlugins().activeDevice : 'harmony.usb';
@@ -195,6 +197,11 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
         : '请先通过 install_plugin 安装设备插件，或用 set_plugin_enabled 启用已有设备插件，重启后调用 list_devices。',
     {
       tools: definitions.map(tool => tool.name),
+      ...(hasVideoOutput && {
+        videoOutput: locale === 'en'
+          ? 'For OBS on the desktop host, check video_output_status first. Start sharing only on request. Pass the selected activeDeviceId as deviceId to video_output_start. Local apps can read the video-only H.264 stream without a token. Use the returned url in OBS Media Source with Local File off and Input Format mpegts. Check ready and clients. Stop your stream with video_output_stop when done.'
+          : '在帧控台所在电脑使用 OBS 时，先查 video_output_status。仅在用户要求共享画面时，将选定的 activeDeviceId 作为 deviceId 传给 video_output_start。本机应用无需令牌即可读取无声 H.264 视频。在 OBS 媒体源取消「本地文件」，填入返回的 url，输入格式填 mpegts。查看 ready 和 clients，用完调用 video_output_stop 关闭本次开启的输出。',
+      }),
       ...(hasLibraryDialog && {
         libraryUsage: locale === 'en'
           ? 'Use export_library or import_library for a single SQLite file. With scope=all (default), include views and sequences. With scope=sequences, include sequences and their view dependencies. The user selects the file on the desktop and confirms a preview before merging. Never send a file path.'
@@ -219,6 +226,7 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
       }),
       testing: t('先用 link_views 登记带 targetId 的跳转，再传 linkId 调用 execute_step 或 run_test。仅 passed 表示验证通过。sent_unconfirmed 表示可能已点击，请检查现场，勿重复提交。navigate_to_view 可用 dryRun=true 先查看路径。'),
       examples: {
+        ...(hasVideoOutput && { video_output_start: { deviceId: 'USB-12', port: defaultVideoOutputPort } }),
         ...(hasLibraryDialog && {
           export_library: { scope: 'all' },
           import_library: { scope: 'sequences' },
@@ -289,6 +297,17 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
     ...quality,
     durationSeconds: z.number().min(1).max(60).describe(t('录像时长，单位为秒')),
   }, (args, signal) => capture('video', args, signal));
+
+  if (hasVideoOutput) {
+    for (const [tool, method, description] of videoOutputTools) {
+      add(tool, description, videoOutputSchemas[method], async (args, signal) => {
+        const result = await actions.videoOutput(method, args, { signal });
+        const message = method === 'videoOutputStart' ? '已开启本机视频输出。'
+          : method === 'videoOutputStop' ? '已停止本机视频输出。' : '已查询视频输出。';
+        return reply(message, result);
+      });
+    }
+  }
 
   if (hasHost) {
     const command = createPluginCommands(actions, confirmPluginChange);

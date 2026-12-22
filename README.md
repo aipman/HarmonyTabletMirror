@@ -29,6 +29,12 @@
 
 首次安装、签名依赖和平台环境见 [使用说明](使用说明.md) 或 [English user guide](USAGE.en.md)。旧版指南中的桌面应用名称对应现在的帧控台。
 
+## 接入 OBS Studio
+
+投屏连接后，在底部「视频输出」中开启并复制地址。向本机 OBS 添加「媒体」来源，取消「本地文件」，粘贴地址，输入格式填 `mpegts`。输出仅包含设备视频，未采集声音。默认关闭，开启后本机程序无需令牌即可读取。用完可单独关闭输出。
+
+CLI 与 MCP 共用 `video_output_list`、`video_output_start`、`video_output_status`、`video_output_clients`、`video_output_stats` 和 `video_output_stop`。见[操作步骤与静止画面设置](使用说明.md#把设备画面送到-obs-studio)。
+
 ## 软件架构
 
 桌面 UI、CLI 和 MCP 通过适配层调用同一个 [Mirror API](desktop/core/mirror-api.cjs)。[公共契约](desktop/contracts/) 定义参数、返回类型和插件接口，[核心服务](desktop/core/) 负责执行。设备会话由选中的设备插件管理。核心服务不依赖 Electron、客户端适配层或具体设备驱动，可以脱离桌面窗口运行和测试。
@@ -40,6 +46,9 @@ flowchart TB
   MCP["Agent · Streamable HTTP MCP"] --> API
   API --> Host["插件管理 · 安装、选择、依赖"]
   API --> Device["设备插件 · 会话、采集、输入"]
+  API --> Output["本机视频输出"]
+  Device -->|"H.264 Annex B"| Output
+  Output -->|"MPEG-TS / TCP"| OBS["OBS 媒体源"]
   API --> Views["视图服务 · 识别、定位、测试"]
   Host -.-> Device
   Host -.-> Views
@@ -145,6 +154,7 @@ flowchart TB
 | --- | --- | --- |
 | 桌面客户端 | Electron、Node.js、JavaScript、HTML、CSS | `BrowserWindow`、`contextBridge`、`ipcMain`、`ipcRenderer` |
 | 桌面视频 | Chromium WebCodecs、Canvas 2D、MediaRecorder | `VideoDecoder` 解码 H.264，`CanvasRenderingContext2D` 绘制和截图，`HTMLCanvasElement.captureStream` 和 `MediaRecorder` 录制 WebM |
+| 本机视频输出 | H.264 Annex B、MPEG-TS、Node.js TCP | [视频输出模块](desktop/core/video-output/) 复用设备码流，通过 `net.createServer` 监听本机回环。OBS 可直接使用媒体源接收，无需另装插件 |
 | 视图与按钮识别 | Node.js Worker Threads、Tesseract.js、PNG/JPEG 解码 | `recognize_view`、`locate_view_target`、`probe_view_features`。OCR 模型随包安装，识别在本地进行 |
 | 视图库 | SQLite、Node.js `node:sqlite` | `DatabaseSync` 保存视图、按钮位置和跳转关系，`list_view_library`、`get_view_details` 读取共享数据 |
 | 鸿蒙应用和资源 | ArkTS、ArkUI、AbilityKit、ResourceManager、Node-API、C++17、CMake | `UIAbility.onWindowStageCreate` 加载界面，`bundleManager.getBundleInfoForSelfSync` 读取采集端版本，`resourceManager.getStringByNameSync` 获取本地化文字，Node-API 连接 ArkTS 和 C++ |

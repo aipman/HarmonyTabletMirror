@@ -97,7 +97,7 @@ public:
         }
     }
 
-    bool Start()
+    bool Start(bool continuousFrames)
     {
         if (active_) {
             return false;
@@ -105,6 +105,7 @@ public:
         if (worker_.joinable()) {
             worker_.join();
         }
+        continuousFrames_ = continuousFrames;
         stopping_ = false;
         active_ = true;
         SetStatus("capture_starting");
@@ -269,9 +270,12 @@ private:
         OH_AVFormat_SetIntValue(format, OH_MD_KEY_PIXEL_FORMAT, AV_PIXEL_FORMAT_SURFACE_FORMAT);
         OH_AVFormat_SetIntValue(format, OH_MD_KEY_I_FRAME_INTERVAL, 1000);
         if (__builtin_available(ohos 18.0, *)) {
-            // Supply a few extra frames when the tablet is still, so the desktop decoder can emit its first picture.
-            OH_AVFormat_SetIntValue(format, OH_MD_KEY_VIDEO_ENCODER_REPEAT_PREVIOUS_FRAME_AFTER, 50);
-            OH_AVFormat_SetIntValue(format, OH_MD_KEY_VIDEO_ENCODER_REPEAT_PREVIOUS_MAX_COUNT, 6);
+            // A late media receiver needs a fresh IDR and enough frames for
+            // probing even on a static screen. Keep ordinary preview power use unchanged.
+            OH_AVFormat_SetIntValue(format, OH_MD_KEY_VIDEO_ENCODER_REPEAT_PREVIOUS_FRAME_AFTER,
+                continuousFrames_ ? 34 : 50);
+            OH_AVFormat_SetIntValue(format, OH_MD_KEY_VIDEO_ENCODER_REPEAT_PREVIOUS_MAX_COUNT,
+                continuousFrames_ ? -1 : 6);
         }
         const auto result = OH_VideoEncoder_Configure(encoder_, format);
         OH_AVFormat_Destroy(format);
@@ -518,14 +522,21 @@ private:
     OH_AVScreenCapture *capture_ = nullptr;
     bool encoderStarted_ = false;
     bool captureStarted_ = false;
+    bool continuousFrames_ = false;
 };
 
 Capture capture;
 
-napi_value Start(napi_env env, napi_callback_info)
+napi_value Start(napi_env env, napi_callback_info info)
 {
+    bool continuousFrames = false;
+    size_t argc = 1;
+    napi_value arg = nullptr;
+    if (napi_get_cb_info(env, info, &argc, &arg, nullptr, nullptr) == napi_ok && argc == 1) {
+        napi_get_value_bool(env, arg, &continuousFrames);
+    }
     napi_value result = nullptr;
-    napi_get_boolean(env, capture.Start(), &result);
+    napi_get_boolean(env, capture.Start(continuousFrames), &result);
     return result;
 }
 

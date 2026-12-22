@@ -26,6 +26,32 @@ async function setup(t) {
   return { start, write, bundled, root };
 }
 
+test('video output independently observes a device plugin without taking over preview events', async t => {
+  const { start, write, bundled } = await setup(t);
+  await write('demo.video', 'device', `
+    exports.createDevice = ({ onEvent }) => {
+      const current = { id: 'id', attempt: 5, screen: { width: 500, height: 360 } };
+      return {
+        currentSession: () => current, close() {}, listDevices: () => [],
+        actions: { connect() {
+          onEvent('geometry', { attempt: 5, screen: current.screen });
+          onEvent('video', { attempt: 5, packet: { pts: 0, data: Buffer.from('0000016742001e00000168ce06', 'hex') } });
+        } },
+      };
+    };`, {}, bundled);
+  const host = await start();
+  const preview = [];
+  const device = host.createDevice({ onEvent: name => preview.push(name) });
+  const api = createMirrorApi({ device });
+  t.after(() => api.close());
+  await api.connect();
+  assert.deepEqual(preview, ['geometry', 'video']);
+  const status = await api.videoOutput('videoOutputStatus');
+  assert.equal(status.available, true);
+  assert.equal(status.enabled, false);
+  assert.equal(status.width, 500);
+});
+
 test('the core starts without device packages and selects one trusted device after restart', async t => {
   const { start, write, bundled } = await setup(t);
   const empty = await start();

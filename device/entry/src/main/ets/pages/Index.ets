@@ -1,5 +1,6 @@
 import { bundleManager, common, wantAgent } from '@kit.AbilityKit';
 import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
+import { deviceInfo } from '@kit.BasicServicesKit';
 import capture from 'libcapture.so';
 
 @Entry
@@ -9,6 +10,7 @@ struct Index {
   @State private status: string = '';
   @State private active: boolean = false;
   @State private busy: boolean = false;
+  @State private continuousFrames: boolean = false;
   private timer: number = -1;
   private visible: boolean = false;
   private captureAttempted: boolean = false;
@@ -76,7 +78,7 @@ struct Index {
         return;
       }
       this.captureAttempted = true;
-      this.active = capture.start();
+      this.active = capture.start(this.continuousFrames);
       this.updateStatus();
     } catch (error) {
       const failure = error as Error;
@@ -110,6 +112,26 @@ struct Index {
         }
         Text($r('app.string.capture_instructions'))
           .fontSize(16).fontColor('#43576E').textAlign(TextAlign.Center)
+        if (deviceInfo.sdkApiVersion >= 18) {
+          Column({ space: 4 }) {
+            Row({ space: 12 }) {
+              Text($r('app.string.capture_continuous'))
+                .fontSize(16).fontColor('#142235').layoutWeight(1)
+              Toggle({ type: ToggleType.Switch, isOn: this.continuousFrames })
+                .enabled(!this.active && !this.busy)
+                .accessibilityText($r('app.string.capture_continuous'))
+                .onChange((enabled: boolean) => {
+                  this.continuousFrames = enabled;
+                })
+            }
+            Text($r('app.string.capture_continuous_hint'))
+              .fontSize(13).fontColor('#43576E').width('100%')
+          }
+          .width('100%')
+          .padding(14)
+          .backgroundColor('#FFFFFF')
+          .borderRadius(12)
+        }
         Button(this.active ? $r('app.string.capture_stop') : $r('app.string.capture_start'))
           .fontSize(17)
           .backgroundColor('#175BCB')

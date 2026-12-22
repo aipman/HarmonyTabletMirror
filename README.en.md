@@ -21,12 +21,19 @@ HarmonyTabletMirror streams a HarmonyOS device to Windows or macOS over USB. Con
 
 See the [user guide](USAGE.en.md) for first-time signing, MCP setup, and packaging.
 
+## Use OBS Studio
+
+Open **Video output** in FramePilot after connecting a device. Start the output and copy its URL. In OBS, add a Media Source, uncheck Local File, paste the URL into Input and set Input Format to `mpegts`. Video sharing is off by default. While enabled, applications on this computer can read the video without a token. Audio is not included.
+
+The desktop, CLI and MCP share one output service. See the [setup guide](USAGE.en.md#send-video-to-obs-studio) for commands, still screens and playback settings.
+
 ## Stack and APIs
 
 | Area | Stack | Main APIs or commands |
 | --- | --- | --- |
 | Desktop | Electron, Node.js, JavaScript, HTML, CSS | `BrowserWindow`, `contextBridge`, `ipcMain`, `ipcRenderer` |
 | Desktop video | Chromium WebCodecs, Canvas 2D, MediaRecorder | `VideoDecoder` decodes H.264, `CanvasRenderingContext2D` draws frames and screenshots, and `HTMLCanvasElement.captureStream` and `MediaRecorder` record WebM |
+| Local video output | H.264 Annex B, MPEG-TS, Node.js TCP | [Video output](desktop/core/video-output/) remuxes encoded frames without re-encoding and serves OBS Media Source on loopback via `net.createServer` |
 | View and button recognition | Node.js Worker Threads, Tesseract.js, PNG/JPEG decoding | `recognize_view`, `locate_view_target`, and `probe_view_features`. OCR runs locally with bundled models |
 | View library | SQLite, Node.js `node:sqlite` | `DatabaseSync` stores views, target positions, and transitions. `list_view_library` and `get_view_details` read the shared library |
 | HarmonyOS app and resources | ArkTS, ArkUI, AbilityKit, ResourceManager, Node-API, C++17, CMake | `UIAbility.onWindowStageCreate` loads the UI, `bundleManager.getBundleInfoForSelfSync` reads the capture app version, and `resourceManager.getStringByNameSync` loads localized strings. Node-API connects ArkTS and C++ |

@@ -10,6 +10,7 @@ const historyLimit = 300;
 const resultFields = [
   'status', 'code', 'reason', 'viewName', 'viewType', 'name', 'targetId', 'role', 'state',
   'viewId', 'featureId', 'featureKind', 'groupId', 'width', 'height', 'retryAfterMs', 'elapsedMs', 'score', 'threshold', 'ok', 'count',
+  'enabled', 'available', 'ready', 'port', 'clients', 'fps', 'bitrateBps', 'frames', 'droppedFrames',
 ];
 
 // Only expose fields used by the mirror tools. Never walk raw MCP content,
@@ -26,7 +27,7 @@ const detailFields = new Set([...resultFields, ...`
   scaleFactors color colorTolerance colorWeight edgeThreshold language textMode textMatch
   frameId frameRef sampleFrameRefs capturedAt viewport previewRef previewUnavailable
   devices deviceId activeDeviceId screen id label quality grayscale durationSeconds durationMs points repeat
-  artifact mime bytes tools message key truncated enabled timeoutMs
+  artifact mime bytes tools message key truncated timeoutMs stats connectedAt bytesSent
 `.trim().split(/\s+/)]);
 
 function safeText(value, token, limit = 140) {

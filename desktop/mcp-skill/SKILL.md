@@ -1,6 +1,6 @@
 ---
 name: harmony-mirror-mcp
-description: Use when an agent needs to operate a USB-connected HarmonyOS device through 帧控台 (FramePilot), build a view library, turn test cases into reusable regression steps, verify results, capture evidence, or deploy a signed HAP.
+description: Use when an agent needs to operate a USB-connected HarmonyOS device through 帧控台 (FramePilot), send its screen to local OBS Studio, build a view library, turn test cases into reusable regression steps, verify results, capture evidence, or deploy a signed HAP.
 ---
 
 # 帧控台 MCP
@@ -22,6 +22,14 @@ description: Use when an agent needs to operate a USB-connected HarmonyOS device
 画质默认 `compressed`，灰度默认关闭。判断页面位置或检查流程时，优先用压缩单帧。颜色无关时可指定 `grayscale: true`。检查像素细节时用 `original`。录像记录的是调用后这段时长内接收到的投屏画面。
 
 不超过 8 MiB 的文件可以把 `artifact.uri` 交给支持 MCP 资源的客户端调用 `resources/read`。较大的录像用 `artifact.url` 下载，并附带 MCP 接入时使用的 Bearer 头。需要把录屏或截图作为证据时，先下载并保存。临时文件闲置 30 分钟或服务关闭后失效。`download_skill` 用相同方式提供本文件。
+
+## 向本机 OBS Studio 输出视频
+
+1. 用 `video_output_list` 查看支持的输出方式，用 `video_output_status` 检查是否已开启。若 `available=false`，先确认当前投屏已收到 H.264 视频。仅在用户要求共享画面时开启。运行期间，帧控台所在电脑上的应用无需令牌即可读取无声 H.264 视频。
+2. 调用 `list_devices`，核对 `activeDeviceId` 与用户选定的设备一致。将示例中的 USB-12 替换为这个 ID，再调用 `video_output_start` `{"deviceId":"USB-12","port":38766}`。端口可省略，默认 38766，可选 1024 至 65535。
+3. 在同一电脑的 OBS 中添加「媒体」（媒体源），取消「本地文件」，将返回的 `url` 填入「输入」，「输入格式」填 `mpegts`。地址仅监听 127.0.0.1。不要填写 MCP 地址或令牌。
+4. 查 `video_output_status` 的 `enabled`、`ready` 和 `clients`，分别确认服务开启、视频就绪和接收端数量。刚开启时若 `ready=false`，等待下一关键帧。静止画面可能暂时没有新帧。用 `video_output_clients` 查看连接，`video_output_stats` 检查帧率、码率和丢帧。连接数无法证明 OBS 已解码显示，需在 OBS 预览区核对。
+5. 结束本次共享时调用 `video_output_stop`，保留投屏。投屏会话结束时输出自动停止。不要关闭用户原本在用的输出，除非用户要求。
 
 ## 先判断任务
 

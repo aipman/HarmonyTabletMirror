@@ -1,10 +1,12 @@
 {
   "string": [
     { "name": "app_name", "value": "Harmony USB Mirror" },
-    { "name": "pc_client_version", "value": "Compatible desktop version 0.1.28" },
+    { "name": "pc_client_version", "value": "Compatible desktop version 0.1.29" },
     { "name": "capture_version", "value": "Capture app version %1$s" },
     { "name": "capture_instructions", "value": "Connect to your computer by USB. Click Connect on the computer, then allow screen recording on this device." },
     { "name": "capture_start", "value": "Start mirroring" },
+    { "name": "capture_continuous", "value": "Keep sending still frames" },
+    { "name": "capture_continuous_hint", "value": "Useful for OBS. May increase power use. Start video output separately on the computer." },
     { "name": "capture_stop", "value": "Stop mirroring" },
     { "name": "capture_idle", "value": "Ready to start" },
     { "name": "capture_starting", "value": "Starting the USB mirroring listener" },

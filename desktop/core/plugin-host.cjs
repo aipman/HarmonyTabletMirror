@@ -203,10 +203,23 @@ async function createPluginHost({ root, bundled = path.join(__dirname, '../plugi
     createDevice(options) {
       if (!device) return adaptDevice();
       try {
-        const provider = require(device.entry).createDevice(options);
+        const listeners = new Set();
+        const provider = require(device.entry).createDevice({
+          ...options,
+          onEvent(name, payload) {
+            options?.onEvent?.(name, payload);
+            for (const listener of listeners) listener(name, payload);
+          },
+        });
         if (!provider || ['listDevices', 'currentSession', 'close'].some(k => typeof provider[k] !== 'function') ||
             !provider.actions) throw invalid('无效的设备接口');
-        return adaptDevice(provider);
+        return {
+          ...adaptDevice(provider),
+          subscribe(listener) {
+            listeners.add(listener);
+            return () => listeners.delete(listener);
+          },
+        };
       } catch {
         errors.set(device.id, '设备插件启动失败');
         device = undefined;

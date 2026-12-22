@@ -109,6 +109,7 @@ export interface DeviceEvents {
   'session-starting': { deviceId: string; attempt: number };
   geometry: { screen: DeviceScreen; attempt: number };
   'rgba-frame': { data: Uint8Array; attempt: number };
+  /** H.264 Annex B, one access unit or codec configuration per event. PTS in microseconds, no B frames. */
   video: { packet: { data: Uint8Array; pts: number }; attempt: number };
   ended: { message: string; attempt: number };
 }

@@ -3,6 +3,7 @@
 const path = require('node:path');
 const { createViewService } = require('./views/view-service.cjs');
 const { createSequenceService } = require('./sequences/sequence-service.cjs');
+const { createVideoOutputService } = require('./video-output/video-output-service.cjs');
 const { visionError } = require('../contracts/errors.cjs');
 
 // All clients share one view store and the same session checks. The capture
@@ -10,8 +11,10 @@ const { visionError } = require('../contracts/errors.cjs');
 function createMirrorApi({
   device, currentSession = device?.currentSession, listDevices = device?.listDevices,
   requestCapture = device?.requestCapture, withInput = device?.withInput, file, legacyFile, onChanged, onRecognized,
-  plugins, resourcesPath, sequenceFile, onSequenceChanged,
+  plugins, resourcesPath, sequenceFile, onSequenceChanged, onVideoOutputChanged,
 }) {
+  const output = createVideoOutputService({ currentSession, onChanged: onVideoOutputChanged });
+  const unsubscribe = device?.subscribe?.(output.onDeviceEvent);
   const views = createViewService({
     file, legacyFile, onChanged, onRecognized, withInput, plugins, currentSession, resourcesPath,
     capture: (signal, afterFrameNumber) => capture({
@@ -63,6 +66,8 @@ function createMirrorApi({
   }
 
   async function close() {
+    unsubscribe?.();
+    output.close();
     await sequences.close();
     const results = await Promise.allSettled([device?.close(), views.close()]);
     const failure = results.find(result => result.status === 'rejected');
@@ -71,11 +76,19 @@ function createMirrorApi({
 
   return {
     ...device?.actions,
+    ...(device?.actions?.disconnect && {
+      disconnect(attempt) {
+        // A local disconnect need not emit an 'ended' event.
+        output.disconnect(attempt);
+        return device.actions.disconnect(attempt);
+      },
+    }),
     supportedActions: device?.supportedActions,
     validateKeyCode: device?.validateKeyCode, maxInputTextLength: device?.maxInputTextLength,
     ...(plugins && { listPlugins: plugins.list }),
     listDevices: async () => ({ devices: await listDevices(), activeDeviceId: currentSession()?.id ?? null }),
-    capture, captureReference, setKeepAwake, view: views.call, sequence: sequences.call, library, close,
+    capture, captureReference, setKeepAwake, view: views.call, sequence: sequences.call,
+    videoOutput: output.call, library, close,
   };
 }
 

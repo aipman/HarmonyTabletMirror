@@ -75,7 +75,7 @@ test('help gives the normal device workflow and skill is downloadable without em
 for (const locale of ['zh-CN', 'en']) {
   test(`downloaded ${locale} skill covers published tools and uses valid automation examples`, async () => {
     let guide;
-    const tools = createMcpTools({ sequence() {} }, {
+    const tools = createMcpTools({ sequence() {}, videoOutput() {} }, {
       async addArtifact({ data, name, mime }) {
         guide = data.toString('utf8');
         return { uri: 'harmony-mirror://artifacts/guide', name, mime, bytes: data.length };
@@ -98,7 +98,9 @@ for (const locale of ['zh-CN', 'en']) {
       assert.ok(examples.has(name), 'Missing example for ' + name);
     }
     const { structuredContent: help } = await byName.get('help').handler();
-    for (const name of ['assert_frame', 'run_steps', 'save_sequence', 'run_sequence', 'sequence_status']) {
+    assert.match(help.videoOutput, /mpegts/);
+    assert.equal(/[\u4e00-\u9fff]/.test(help.videoOutput), locale === 'zh-CN');
+    for (const name of ['assert_frame', 'run_steps', 'save_sequence', 'run_sequence', 'sequence_status', 'video_output_start']) {
       assert.deepEqual(examples.get(name)?.[0], help.examples[name], 'Keep the guide and help aligned for ' + name);
     }
     const trials = examples.get('run_steps').map(({ steps }) => steps);

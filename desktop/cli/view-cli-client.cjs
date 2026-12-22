@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { localViewTools: viewTools } = require('../contracts/view-contract.cjs');
 const { sequenceTools } = require('../contracts/sequence-contract.cjs');
+const { defaultVideoOutputPort, videoOutputTools } = require('../contracts/video-output-contract.cjs');
 const { visionError } = require('../contracts/errors.cjs');
 const { portFile, maxRequest } = require('./view-cli-server.cjs');
 const { chooseProfile } = require('../shared/profile.cjs');
@@ -64,12 +65,22 @@ async function main(args) {
   }
   const [command, json, ...rest] = args;
   if (!command || command === '--help') {
+    const launcher = process.platform === 'win32' ? '.\\hmt-view.cmd' : './hmt-view';
     process.stdout.write([
       'hmt-view [--profile <directory>] <command> [JSON arguments]',
       'hmt-view [--profile <directory>] <command> -  # read JSON from stdin',
       ...viewTools.map(([name]) => '  ' + name),
       '  capture_view_reference',
       ...sequenceTools.map(([name]) => '  ' + name),
+      ...videoOutputTools.map(([name]) => '  ' + name),
+      '',
+      'Share the active screen with local apps over TCP (H.264 video only).',
+      `  ${launcher} video_output_start`,
+      `  ${launcher} video_output_status`,
+      'In OBS Media Source, clear Local File, paste the returned url and set Input Format to mpegts.',
+      `  ${launcher} video_output_stop`,
+      'To require a specific active device, replace USB-12 and use this form in PowerShell or a POSIX shell.',
+      `  echo '{"deviceId":"USB-12","port":${defaultVideoOutputPort}}' | ${launcher} video_output_start -`,
       '',
       'Run saved steps in order. Use the returned runId to check progress or stop a background run.',
       '  hmt-view run_sequence \'{"sequenceId":"<id>","background":true}\'',

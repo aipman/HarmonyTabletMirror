@@ -19,6 +19,18 @@ Automatic signing requires the DevEco signing runtime. If the package does not i
 
 The device needs USB HDC debugging, AVScreenCapture Surface recording, and hardware H.264 encoding. The client chooses a bundled UiTest component for the device architecture and UiTest version. If there is no matching component, mirror the device once with DevEco Testing and retry.
 
+## Send video to OBS Studio
+
+1. Connect a mirrored device. For mostly static screens, enable **Keep sending still frames** before starting mirroring in Harmony USB Mirror 1.0.19. This optional switch appears on API 18 or later and may increase power use. Existing capture apps can stream moving video.
+2. Open **Video output** at the bottom of FramePilot. Start the output and copy the URL. The default is `tcp://127.0.0.1:38766`. If the port is in use, choose another port from 1024 to 65535.
+3. On the same computer, add a **Media Source** in OBS. Clear **Local File**, paste the URL into **Input** and enter `mpegts` in **Input Format**. Keep the default network buffer. To shorten initial probing, try `probesize=32 analyzeduration=1 fpsprobesize=0` under **FFmpeg Options**. Clear these options if playback fails.
+4. Verify playback in the OBS preview. A connected client only indicates a TCP connection. If the device is idle, change the screen for a few seconds to supply fresh keyframes. Frame rate and bitrate cover one second of muxed video. Drops are counted across slow receivers. OBS decoding and buffering can add delay, so use the local preview for interactive control.
+5. **Stop video output** leaves mirroring active. Disconnecting, switching devices or restarting a session after rotation stops sharing. Start the output again after reconnecting.
+
+The stream contains H.264 video only. Desktop controls and recognition outlines are excluded. Up to four clients on this computer can read the loopback stream without authentication while it is on. Keep MCP addresses and tokens out of OBS. Starting output does not start recording or broadcasting.
+
+CLI and MCP commands include `video_output_list`, `video_output_start`, `video_output_status`, `video_output_clients`, `video_output_stats` and `video_output_stop`. From the application directory, run `.\hmt-view.cmd video_output_start` in Windows PowerShell or `./hmt-view video_output_start` on macOS. An optional `deviceId` must match the active session.
+
 ## Connect an MCP client
 
 1. In the bottom-right corner, select **Enable MCP server**, then **Copy agent setup prompt**.

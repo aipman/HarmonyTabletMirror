@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { inspectAnnexB, annexBCodec } = require('../../desktop/renderer/avc.js');
+const { inspectAnnexB, annexBCodec } = require('../../desktop/shared/avc.js');
 
 test('detects AVC codec, configuration and keyframe in mixed start codes', () => {
   const stream = Uint8Array.of(0, 0, 0, 1, 0x67, 0x64, 0, 0x28, 0, 0, 1, 0x68, 0xe0, 0, 0, 1, 0x65, 0x80);

@@ -51,7 +51,8 @@ function activity() {
 function traceDesktop(name, handler, args) {
   if (['version', 'mcp-config', 'activity-list'].includes(name)) return handler(...args);
   if (name === 'sequence-call' && args[0] === 'sequenceStatus') return handler(...args);
-  const command = ['view-call', 'sequence-call'].includes(name) ? args[0] : name === 'control' ? args[1]?.kind ?? name : name;
+  if (name === 'video-output-call' && args[0] === 'videoOutputStatus') return handler(...args);
+  const command = ['view-call', 'sequence-call', 'video-output-call'].includes(name) ? args[0] : name === 'control' ? args[1]?.kind ?? name : name;
   return activity().run('desktop', '', command, () => handler(...args));
 }
 
@@ -165,6 +166,12 @@ function mcpConfig() {
 
 handle('view-call', (name, args) => mirror.view(name, args));
 handle('sequence-call', (name, args) => mirror.sequence(name, args));
+handle('video-output-call', (name, args) => mirror.videoOutput(name, args));
+handle('video-output-copy', async () => {
+  const { enabled, url } = await mirror.videoOutput('videoOutputStatus');
+  if (!enabled) throw visionError('NOT_RUNNING', '视频输出尚未开启');
+  clipboard.writeText(url);
+});
 let libraryDialogOpen = false;
 async function libraryDialog(method, scope, signal) {
   if (!window || window.isDestroyed() || quitting) return null;
@@ -282,12 +289,14 @@ app.whenReady().then(async () => {
     }),
     onChanged: change => event('view-library-changed', change),
     onSequenceChanged: change => event('sequence-changed', change),
+    onVideoOutputChanged: status => event('video-output-changed', status),
     onRecognized: result => event('view-recognized', result),
   });
   viewCli = require('../cli/view-cli-server.cjs').startViewCli({
     directory: app.getPath('userData'),
     call: (name, args, context) => activity().run('cli', '', name, () => mirror.view(name, args, context)),
     sequence: (name, args, context) => activity().run('cli', '', name, () => mirror.sequence(name, args, context)),
+    videoOutput: (name, args, context) => activity().run('cli', '', name, () => mirror.videoOutput(name, args, context)),
     capture: signal => activity().run('cli', '', 'capture_view_reference', () => mirror.captureReference(signal)),
   }).catch(error => {
     console.error('View CLI unavailable:', error.code || error.message);

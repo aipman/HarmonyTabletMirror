@@ -6,12 +6,14 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { localViewTools: viewTools } = require('../contracts/view-contract.cjs');
 const { sequenceTools } = require('../contracts/sequence-contract.cjs');
+const { videoOutputTools } = require('../contracts/video-output-contract.cjs');
 const { visionError } = require('../contracts/errors.cjs');
 
 const portFile = 'view-cli.json';
 const maxRequest = 1024 * 1024;
 const methods = new Map(viewTools.map(([name, method]) => [name, method]));
 const sequences = new Map(sequenceTools.map(([name, method]) => [name, method]));
+const outputs = new Map(videoOutputTools.map(([name, method]) => [name, method]));
 
 async function readRequest(request) {
   if (Number(request.headers['content-length']) > maxRequest) throw visionError('INVALID_ARGUMENT', 'CLI 请求超出大小限制');
@@ -35,7 +37,7 @@ function reply(response, status, value) {
   response.end(JSON.stringify(value));
 }
 
-async function startViewCli({ directory, call, capture, sequence }) {
+async function startViewCli({ directory, call, capture, sequence, videoOutput }) {
   const token = randomBytes(32).toString('base64url');
   const authorized = Buffer.from('Bearer ' + token);
   let inFlight = 0;
@@ -57,6 +59,7 @@ async function startViewCli({ directory, call, capture, sequence }) {
       let result;
       if (method) result = await call(method, args, { signal: controller.signal });
       else if (sequence && sequences.has(command)) result = await sequence(sequences.get(command), args, { signal: controller.signal });
+      else if (videoOutput && outputs.has(command)) result = await videoOutput(outputs.get(command), args, { signal: controller.signal });
       else if (command === 'capture_view_reference' && args && typeof args === 'object' &&
           !Array.isArray(args) && Object.keys(args).length === 0) {
         result = await capture(controller.signal);

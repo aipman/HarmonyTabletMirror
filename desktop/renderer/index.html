@@ -7,11 +7,12 @@
   <title>帧控台</title>
   <link rel="stylesheet" href="style.css">
   <script defer src="../shared/i18n.js"></script>
-  <script defer src="avc.js"></script>
+  <script defer src="../shared/avc.js"></script>
   <script defer src="renderer.js"></script>
   <script defer src="../shared/view-viewport.js"></script>
   <script defer src="capture-renderer.js"></script>
   <script defer src="mcp-panel.js"></script>
+  <script defer src="video-output-panel.js"></script>
   <script defer src="plugin-panel.js"></script>
   <script defer src="sequence-panel.js"></script>
   <script defer src="view-browser.js"></script>
@@ -114,10 +115,49 @@
         </div>
         <span id="mcp-status" role="status" aria-live="polite"></span>
       </div>
+      <button type="button" id="video-output-open" aria-haspopup="dialog">
+        <span data-i18n>视频输出</span><span id="video-output-count"></span>
+      </button>
       <button type="button" id="sequence-open" aria-haspopup="dialog" data-i18n>步骤</button>
       <button type="button" id="plugin-open" aria-haspopup="dialog" data-i18n>管理插件</button>
     </div>
   </footer>
+  <dialog id="video-output-panel" aria-labelledby="video-output-heading">
+    <div class="view-heading">
+      <h2 id="video-output-heading" data-i18n>视频输出</h2>
+      <form method="dialog"><button type="submit" data-i18n>关闭</button></form>
+    </div>
+    <div class="view-layout">
+      <div class="video-output-summary">
+        <strong id="video-output-state" role="status"></strong>
+        <span data-i18n>H.264 · MPEG-TS / TCP · 无音频</span>
+      </div>
+      <div class="view-row">
+        <label><span data-i18n>端口</span><input id="video-output-port" type="number" min="1024" max="65535" required></label>
+        <button type="button" id="video-output-toggle" aria-describedby="video-output-privacy" disabled data-i18n>开启视频输出</button>
+      </div>
+      <p id="video-output-privacy" data-i18n>开启后，本机其他程序可读取设备画面。断开投屏时自动停止输出。</p>
+      <div class="view-row">
+        <label class="view-grow"><span data-i18n>输出地址</span><input id="video-output-url" readonly></label>
+        <button type="button" id="video-output-copy" disabled data-i18n>复制地址</button>
+      </div>
+      <dl id="video-output-stats" hidden>
+        <div><dt data-i18n>分辨率</dt><dd id="video-output-size"></dd></div>
+        <div><dt data-i18n>帧率</dt><dd id="video-output-fps"></dd></div>
+        <div><dt data-i18n>码率</dt><dd id="video-output-bitrate"></dd></div>
+        <div><dt data-i18n>丢帧</dt><dd id="video-output-dropped"></dd></div>
+      </dl>
+      <section class="video-output-help">
+        <h3 data-i18n>接入 OBS Studio</h3>
+        <ol>
+          <li data-i18n>在来源中添加「媒体」（媒体源），取消勾选「本地文件」。</li>
+          <li data-i18n>将输出地址粘贴到「输入」，把「输入格式」设为 mpegts。</li>
+            <li data-i18n>静止画面黑屏时，可在鸿蒙采集端开启「静止画面持续送帧」后重新投屏。</li>
+        </ol>
+      </section>
+    </div>
+    <p id="video-output-status" role="status"></p>
+  </dialog>
   <dialog id="sequence-panel" aria-labelledby="sequence-heading">
     <div class="view-heading">
       <h2 id="sequence-heading" data-i18n>步骤序列</h2>

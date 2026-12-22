@@ -1,6 +1,6 @@
 ---
 name: harmony-mirror-mcp
-description: Use when an agent needs to operate a USB-connected HarmonyOS device through FramePilot, build a view library, turn test cases into reusable regression steps, verify results, capture evidence, or install a signed HAP.
+description: Use when an agent needs to operate a USB-connected HarmonyOS device through FramePilot, send its screen to local OBS Studio, build a view library, turn test cases into reusable regression steps, verify results, capture evidence, or install a signed HAP.
 ---
 
 # FramePilot MCP
@@ -22,6 +22,14 @@ description: Use when an agent needs to operate a USB-connected HarmonyOS device
 The default quality is `compressed` and grayscale is off. Use compressed frames for navigation and `original` for pixel details. Recordings contain frames received after the call begins.
 
 Use `resources/read` with `artifact.uri` to read files up to 8 MiB. For larger files, download `artifact.url` with the same Bearer header. Save files you need to keep. Temporary files expire after 30 minutes of inactivity or when the server stops. `download_skill` provides this guide the same way.
+
+## Send video to OBS Studio on the same computer
+
+1. Check supported outputs with `video_output_list` and check for an existing stream with `video_output_status`. If `available=false`, first verify that the mirroring session is receiving H.264 video. Start sharing only on request. While enabled, applications on the FramePilot host can read the video-only H.264 stream without a token.
+2. Call `list_devices` and verify that `activeDeviceId` matches the user's selection. Replace USB-12 with that ID in `video_output_start` `{"deviceId":"USB-12","port":38766}`. The port defaults to 38766 and accepts integers from 1024 to 65535.
+3. In OBS on the same computer, add a Media Source, clear **Local File**, paste the returned `url` into **Input** and enter `mpegts` as **Input Format**. The stream listens only on 127.0.0.1. Keep the MCP address and token out of OBS.
+4. In `video_output_status`, check `enabled` for the listener, `ready` for video availability and `clients` for the receiver count. If `ready=false` at startup, wait for a keyframe. A static screen may pause frame delivery. Inspect connections with `video_output_clients` and check frame rate, bitrate and drops with `video_output_stats`. Verify playback in the OBS preview before claiming success.
+5. When sharing is complete, call `video_output_stop` to stop the stream and keep mirroring. Ending the mirroring session also stops the stream. Leave any pre-existing output running unless asked to stop it.
 
 ## Choose the workflow
 
