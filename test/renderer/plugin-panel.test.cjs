@@ -150,7 +150,7 @@ async function renderer(viewCall) {
     return nodes.get(selector);
   }
   const document = { documentElement: {}, title: '', querySelector, querySelectorAll: () => [] };
-  const callbacks = Object.fromEntries(['mcpSession', 'geometry', 'rgbaFrame', 'ended', 'captureRequest']
+  const callbacks = Object.fromEntries(['mcpSession', 'geometry', 'rgbaFrame', 'ended', 'captureRequest', 'video', 'touchState']
     .map(name => [name, listener => { events[name] = listener; }]));
   const tablet = new Proxy({ viewCall, ...callbacks, locale: 'en', devices: async () => [], version: async () => '1' },
     { get: (target, key) => key in target ? target[key] : () => {} });
@@ -241,4 +241,86 @@ test('the shared drawing path closes each H.264 frame, including late decoder ou
   runInNewContext('output(frame)', context);
   assert.equal(closed, 2);
   assert.equal(draws.length, 1);
+});
+
+test('output-only mode drops local input and preview, then renders only the final cached picture', async () => {
+  const { context, events, querySelector, draws } = await renderer();
+  const screen = querySelector('#screen');
+  const decoders = [], touches = [], focus = [];
+  const timers = new Map();
+  Object.assign(context, require('../../desktop/shared/avc.js'), {
+    VideoDecoder: class {
+      constructor(callbacks) { Object.assign(this, callbacks); decoders.push(this); this.chunks = []; }
+      get decodeQueueSize() { return this.chunks.length; }
+      configure() { this.state = 'configured'; }
+      decode(chunk) { this.chunks.push(chunk); }
+      close() { this.state = 'closed'; }
+      async flush() { this.flushed = true; }
+    },
+    EncodedVideoChunk: class { constructor(input) { Object.assign(this, input); } },
+    setTimeout(handler, ms) { timers.set(ms, handler); return ms; },
+    clearTimeout(ms) { timers.delete(ms); },
+  });
+  context.tablet.touch = (_, action) => touches.push(action);
+  context.tablet.keyboardFocus = (_, focused) => focus.push(focused);
+  context.document.hasFocus = () => true;
+  Object.assign(screen, {
+    focus() { context.document.activeElement = this; this.focused = true; },
+    blur() { this.focused = false; },
+    getBoundingClientRect() { return { left: 0, top: 0, width: 3, height: 4 }; },
+    setPointerCapture() {}, hasPointerCapture() { return false; },
+  });
+  const attempt = 42;
+  const packet = (type, pts, replay) => events.video({ attempt, replay, packet: { data: [0, 0, 1, type, 1], pts } });
+  const frame = timestamp => ({ timestamp, displayWidth: 3, displayHeight: 4, close() { this.closed = true; } });
+  events.mcpSession({ attempt, deviceId: 'harmony' });
+  events.geometry({ attempt, screen: { width: 3, height: 4 } });
+  assert.ok(timers.has(75000));
+  events.video({ attempt, packet: { data: [0, 0, 1, 0x67, 0x42, 0, 0x28, 0, 0, 1, 0x68, 1] } });
+  context.setPreviewPaused(true);
+  assert.equal(timers.has(75000), false);
+  packet(0x65, 0);
+  assert.equal(decoders.length, 0);
+  context.setPreviewPaused(false);
+  packet(0x41, 1);
+  assert.equal(decoders.length, 0);
+  packet(0x65, 2);
+  assert.equal(decoders.length, 1);
+  decoders[0].output(frame(2));
+  events.touchState({ attempt, ready: true });
+  const down = { pointerId: 1, clientX: 1, clientY: 1, button: 0 };
+  screen.pointerdown(down);
+  context.setPreviewPaused(true);
+  assert.equal(decoders[0].state, 'closed');
+  assert.equal(screen.width, 0);
+  assert.equal(screen.hidden, true);
+  assert.equal(screen.focused, false);
+  assert.equal(focus.at(-1), false);
+  assert.equal(querySelector('#preview-paused').hidden, false);
+  screen.pointerdown(down);
+  assert.deepEqual(touches, ['down', 'up']);
+  context.setPreviewPaused(false);
+  const late = frame(3);
+  decoders[0].output(late);
+  assert.equal(late.closed, true);
+  packet(0x65, 4, true);
+  for (let i = 5; i < 20; i++) packet(0x41, i, true);
+  packet(0x41, 20, false);
+  const decoder = decoders[1];
+  assert.equal(decoder.chunks.length, 17);
+  assert.equal(decoder.state, 'configured');
+  for (const chunk of decoder.chunks.slice(0, -1)) {
+    const historical = frame(chunk.timestamp);
+    decoder.output(historical);
+    assert.equal(historical.closed, true);
+  }
+  assert.equal(draws.length, 1);
+  assert.equal(screen.hidden, true);
+  timers.get(250)();
+  assert.ok(decoder.flushed);
+  decoder.output(frame(decoder.chunks.at(-1).timestamp));
+  assert.equal(draws.length, 2);
+  assert.equal(draws[1].timestamp, 20);
+  assert.equal(screen.hidden, false);
+  assert.equal(querySelector('#preview-paused').hidden, true);
 });

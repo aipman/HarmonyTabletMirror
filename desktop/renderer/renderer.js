@@ -20,6 +20,7 @@ const canvas = document.querySelector('#screen');
 const stage = document.querySelector('#stage');
 const recognitionOutline = document.querySelector('#recognition-outline');
 const placeholder = document.querySelector('#placeholder');
+const previewPaused = document.querySelector('#preview-paused');
 const status = document.querySelector('#status');
 const details = document.querySelector('#details');
 const keyboardHint = document.querySelector('#keyboard-hint');
@@ -266,6 +267,7 @@ function recognitionFeatureText(feature) {
 }
 
 tablet.viewRecognized(result => {
+  if (!session?.firstFrame) return;
   recognizedBounds = result.status === 'matched' ? result.bounds : undefined;
   recognitionOutline.firstElementChild.textContent = [result.viewName, recognitionFeatureText(result.matchFeature)]
     .filter(Boolean).join(' · ');
@@ -277,8 +279,41 @@ tablet.activityChanged(entry => {
 });
 
 function closeDecoder(current) {
+  clearTimeout(current.replayTimeout);
+  current.flushing = false;
   if (current.decoder && current.decoder.state !== 'closed') current.decoder.close();
   current.decoder = null;
+}
+
+function setPreviewPaused(paused) {
+  const current = session;
+  if (!current?.screen || current.stopping || !!current.previewPaused === paused) return;
+  current.previewPaused = paused;
+  if (paused) {
+    clearTimeout(current.firstFrameTimeout);
+    closeDecoder(current);
+    releaseTouch();
+    current.firstFrame = false;
+    tablet.keyboardFocus(current.id, false);
+    if (document.activeElement === canvas) canvas.blur();
+    keyboardHint.hidden = true;
+    // Drop the backing store too. A pending capture must never read an old frame.
+    canvas.hidden = true;
+    canvas.width = canvas.height = 0;
+    centeredSession = undefined;
+    details.textContent = '';
+    clearRecognition();
+  }
+  placeholder.hidden = true;
+  previewPaused.hidden = false;
+  document.querySelector('#preview-heading').textContent = status.textContent =
+    t(paused ? '纯净模式 · 本地预览已暂停' : '正在恢复预览');
+  document.querySelector('#preview-note').textContent = t(paused ? '视频仍在输出。恢复预览不会中断接收端连接。'
+    : '正在等待新的关键帧。画面静止时，请让设备画面动起来。');
+  document.querySelector('#video-output-resume').hidden = !paused;
+  displayOriginal.disabled = displayFit.disabled = true;
+  buttons();
+  window.dispatchEvent(new Event('preview-changed'));
 }
 
 function clear(current, text) {
@@ -290,7 +325,10 @@ function clear(current, text) {
   keepAwakeNote.hidden = keepAwakeNote.dataset.state !== 'restore_failed';
   pointer = null;
   canvas.hidden = true;
+  previewPaused.hidden = true;
+  displayOriginal.disabled = displayFit.disabled = false;
   clearRecognition();
+  window.dispatchEvent(new Event('preview-changed'));
   placeholder.hidden = false;
   status.textContent = text;
   details.textContent = '';
@@ -351,7 +389,7 @@ function connectedStatus(current) {
 
 function draw(current, frame) {
   try {
-    if (session !== current || current.stopping) return;
+    if (session !== current || current.stopping || current.previewPaused) return;
     const rgba = frame instanceof ImageData;
     const width = rgba ? frame.width : frame.displayWidth;
     const height = rgba ? frame.height : frame.displayHeight;
@@ -368,9 +406,12 @@ function draw(current, frame) {
       clearTimeout(current.firstFrameTimeout);
       canvas.hidden = false;
       placeholder.hidden = true;
+      previewPaused.hidden = true;
+      displayOriginal.disabled = displayFit.disabled = false;
       status.textContent = connectedStatus(current);
       updateKeyboardFocus();
       buttons();
+      window.dispatchEvent(new Event('preview-changed'));
     }
     details.textContent = (rgba ? 'RGBA' : 'H.264') + ' · ' + width + ' × ' + height;
     resize();
@@ -385,12 +426,12 @@ tablet.geometry(({ attempt, screen }) => {
   clearRecognition();
   current.screen = screen;
   buttons();
-  if (current.firstFrame) return;
+  if (current.firstFrame || current.previewPaused) return;
   const harmony = isHarmonyUsb();
   status.textContent = t(harmony ? '请在设备允许屏幕共享，正在等候首帧…' : '等待首帧…');
   clearTimeout(current.firstFrameTimeout);
   current.firstFrameTimeout = setTimeout(() => {
-    if (session === current && !current.firstFrame) {
+    if (session === current && !current.firstFrame && !current.previewPaused) {
       void stop(t(harmony ? '未收到 H.264 首帧，请检查设备的录屏状态' : '未收到首帧，请检查设备连接'));
     }
   }, 75_000);
@@ -398,7 +439,7 @@ tablet.geometry(({ attempt, screen }) => {
 
 tablet.rgbaFrame?.(({ attempt, data }) => {
   const current = session;
-  if (!current?.screen || current.id !== attempt || current.stopping) return;
+  if (!current?.screen || current.id !== attempt || current.stopping || current.previewPaused) return;
   const { width, height } = current.screen;
   if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 ||
       !ArrayBuffer.isView(data) || data.BYTES_PER_ELEMENT !== 1 || data.byteLength !== width * height * 4) return;
@@ -415,9 +456,9 @@ function withParameterSets(data, sps, pps) {
   return packet;
 }
 
-tablet.video(({ attempt, packet }) => {
+tablet.video(({ attempt, packet, replay }) => {
   const current = session;
-  if (current?.id !== attempt || current.stopping || !current.screen) return;
+  if (current?.id !== attempt || current.stopping || !current.screen || current.previewPaused) return;
   const bytes = new Uint8Array(packet.data);
   const info = inspectAnnexB(bytes);
   current.sps = info.sps || current.sps;
@@ -427,13 +468,22 @@ tablet.video(({ attempt, packet }) => {
   try {
     const key = info.key;
     const codec = annexBCodec(current.sps);
-    if (current.decoder && (current.decoder.decodeQueueSize >= 8 || current.codec !== codec)) closeDecoder(current);
+    if (current.flushing && !key) return;
+    if (current.decoder && (current.flushing || current.codec !== codec ||
+        (replay === undefined && current.decoder.decodeQueueSize >= 8))) closeDecoder(current);
     if (!current.decoder) {
       if (!key || !codec || !current.pps) return;
-      current.decoder = new VideoDecoder({
-        output: frame => draw(current, frame),
-        error: error => { if (session === current) void stop(t('视频解码失败 · {error}', { error: message(error) })); },
+      const decoder = new VideoDecoder({
+        output(frame) {
+          if (current.decoder !== decoder || frame.timestamp < 0) frame.close();
+          else draw(current, frame);
+        },
+        error(error) {
+          if (session === current && current.decoder === decoder) void stop(t('视频解码失败 · {error}', { error: message(error) }));
+        },
       });
+      current.decoder = decoder;
+      current.replayTimestamp = -1_000_000;
       current.codec = codec;
       current.decoder.configure({
         codec, codedWidth: current.screen.width, codedHeight: current.screen.height,
@@ -444,11 +494,23 @@ tablet.video(({ attempt, packet }) => {
     const data = key && (!info.sps || !info.pps) && current.sps && current.pps
       ? withParameterSets(bytes, current.sps, current.pps)
       : bytes;
+    clearTimeout(current.replayTimeout);
     current.decoder.decode(new EncodedVideoChunk({
       type: key ? 'key' : 'delta',
-      timestamp: packet.pts,
+      // Device timestamps are non-negative. Tag reference pictures in the bounded
+      // replay batch so only the latest image can enable preview and interaction.
+      timestamp: replay ? current.replayTimestamp++ : packet.pts,
       data,
     }));
+    if (replay === false) {
+      // Some hardware buffers the last picture on a motionless screen. Only flush
+      // if it remains pending, since WebCodecs requires a keyframe after flush.
+      current.replayTimeout = setTimeout(() => {
+        if (current.firstFrame || !current.decoder) return;
+        current.flushing = true;
+        void current.decoder.flush().catch(() => {});
+      }, 250);
+    }
   } catch (error) {
     void stop(t('无法解码 H.264 · {error}', { error: message(error) }));
   }
@@ -474,9 +536,9 @@ async function control(action) {
   buttons();
   try {
     await tablet.control(current.id, action);
-    if (session === current && !current.stopping) status.textContent = connectedStatus(current);
+    if (session === current && current.firstFrame && !current.stopping) status.textContent = connectedStatus(current);
   } catch (error) {
-    if (session === current && !current.stopping) status.textContent = t('控制失败 · {error}', { error: message(error) });
+    if (session === current && current.firstFrame && !current.stopping) status.textContent = t('控制失败 · {error}', { error: message(error) });
   } finally {
     current.inputPending = false;
     buttons();
@@ -559,7 +621,7 @@ window.addEventListener('focus', updateKeyboardFocus);
 window.addEventListener('blur', updateKeyboardFocus);
 tablet.keyboardReleaseFocus(() => connection.focus());
 tablet.keyboardError(({ attempt, message: detail }) => {
-  if (session?.id === attempt && !session.stopping) {
+  if (session?.id === attempt && session.firstFrame && !session.stopping) {
     status.textContent = t('键盘控制失败 · {error}', { error: hmtI18n.localizeDiagnostic(locale, detail) });
   }
 });

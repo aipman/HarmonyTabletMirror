@@ -50,6 +50,17 @@ test('video output independently observes a device plugin without taking over pr
   assert.equal(status.available, true);
   assert.equal(status.enabled, false);
   assert.equal(status.width, 500);
+  const observed = [];
+  const unsubscribe = device.subscribe(name => observed.push(name));
+  device.pausePreview(true);
+  await api.connect();
+  assert.deepEqual(preview.slice(2), ['geometry']);
+  assert.deepEqual(observed, ['geometry', 'video']);
+  device.pausePreview(false);
+  device.replayPreview({ attempt: 5, replay: false });
+  assert.equal(preview.at(-1), 'video');
+  assert.deepEqual(observed, ['geometry', 'video']);
+  unsubscribe();
 });
 
 test('the core starts without device packages and selects one trusted device after restart', async t => {

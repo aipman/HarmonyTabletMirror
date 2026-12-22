@@ -21,6 +21,12 @@ The device needs USB HDC debugging, AVScreenCapture Surface recording, and hardw
 
 ## Send video to OBS Studio
 
+**One-click setup**. Enable the WebSocket server under Tools in OBS and keep authentication enabled. In FramePilot, open **Video output**, enter the WebSocket port (default 4455) and password, and check OBS support. Once mirroring is active, connect to OBS to start output and add or reuse a `FramePilot (port)` media source in the current program scene. New sources fit inside the canvas. Existing sources keep their placement. Closing the panel clears the password.
+
+Detection leaves scenes untouched. Use manual setup if a source conflicts or streaming, recording, virtual camera or replay buffer is active. Stopping output retains the source. CLI and MCP expose `video_output_obs_detect` and `video_output_obs_connect`. For password-protected connections, use the desktop panel. Keep the password out of agent messages.
+
+**Manual setup**
+
 1. Connect a mirrored device. For mostly static screens, enable **Keep sending still frames** before starting mirroring in Harmony USB Mirror 1.0.19. This optional switch appears on API 18 or later and may increase power use. Existing capture apps can stream moving video.
 2. Open **Video output** at the bottom of FramePilot. Start the output and copy the URL. The default is `tcp://127.0.0.1:38766`. If the port is in use, choose another port from 1024 to 65535.
 3. On the same computer, add a **Media Source** in OBS. Clear **Local File**, paste the URL into **Input** and enter `mpegts` in **Input Format**. Keep the default network buffer. To shorten initial probing, try `probesize=32 analyzeduration=1 fpsprobesize=0` under **FFmpeg Options**. Clear these options if playback fails.
@@ -29,7 +35,9 @@ The device needs USB HDC debugging, AVScreenCapture Surface recording, and hardw
 
 The stream contains H.264 video only. Desktop controls and recognition outlines are excluded. Up to four clients on this computer can read the loopback stream without authentication while it is on. Keep MCP addresses and tokens out of OBS. Starting output does not start recording or broadcasting.
 
-CLI and MCP commands include `video_output_list`, `video_output_start`, `video_output_status`, `video_output_clients`, `video_output_stats` and `video_output_stop`. From the application directory, run `.\hmt-view.cmd video_output_start` in Windows PowerShell or `./hmt-view video_output_start` on macOS. An optional `deviceId` must match the active session.
+**Output-only mode** is off by default. It stops forwarding video to the window and releases the local decoder while OBS stays connected. Screenshots, recognition and local recording are unavailable and pending captures are cancelled. Resume the preview without reconnecting OBS, or stop video output to resume preview only.
+
+CLI and MCP commands include `video_output_list`, `video_output_start`, `video_output_set_pure_mode`, `video_output_status`, `video_output_clients`, `video_output_stats` and `video_output_stop`. From the application directory, run `.\hmt-view.cmd video_output_start` in Windows PowerShell or `./hmt-view video_output_start` on macOS. An optional `deviceId` must match the active session. Pass `{"pureMode":true}` when starting or changing the mode. Use `video_output_set_pure_mode` with `{"pureMode":false}` to restore preview.
 
 ## Connect an MCP client
 

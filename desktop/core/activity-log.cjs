@@ -10,7 +10,7 @@ const historyLimit = 300;
 const resultFields = [
   'status', 'code', 'reason', 'viewName', 'viewType', 'name', 'targetId', 'role', 'state',
   'viewId', 'featureId', 'featureKind', 'groupId', 'width', 'height', 'retryAfterMs', 'elapsedMs', 'score', 'threshold', 'ok', 'count',
-  'enabled', 'available', 'ready', 'port', 'clients', 'fps', 'bitrateBps', 'frames', 'droppedFrames',
+  'enabled', 'available', 'ready', 'pureMode', 'port', 'clients', 'fps', 'bitrateBps', 'frames', 'droppedFrames',
 ];
 
 // Only expose fields used by the mirror tools. Never walk raw MCP content,

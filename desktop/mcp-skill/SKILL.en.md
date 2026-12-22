@@ -25,11 +25,22 @@ Use `resources/read` with `artifact.uri` to read files up to 8 MiB. For larger f
 
 ## Send video to OBS Studio on the same computer
 
+### Detect and connect OBS
+
+1. Call `video_output_obs_detect` `{"obsPort":4455}` for a read-only check on the FramePilot computer. Detection leaves the stream and scenes unchanged. `obsPort` is the WebSocket port on 127.0.0.1 and defaults to 4455. The video stream uses `port`, which defaults to 38766.
+2. Only proceed when `state=ready` and the user explicitly authorizes sharing the screen and editing the current program scene. Check the selected `activeDeviceId` with `list_devices` and replace USB-12 in `video_output_obs_connect` `{"deviceId":"USB-12","obsPort":4455}`. This starts video output if needed and adds or reuses a Media Source in the current program scene. Optional settings include `port` and `pureMode`. Omitting the mode preserves any existing setting.
+3. When `state=connected`, inspect `sceneName`, `inputName` and `created`, then verify the OBS preview. For `failed`, check the scene before retrying to avoid duplicate sources.
+4. For `password_required` or `auth_failed`, ask the user to enter the password in the FramePilot desktop app and keep authentication enabled. Never request, send or log passwords. A `busy` state means OBS has an active output. Leave streams, recordings and replay buffers running. Let the user handle busy outputs, source conflicts or unsupported setups manually.
+
+### Manual setup and output controls
+
 1. Check supported outputs with `video_output_list` and check for an existing stream with `video_output_status`. If `available=false`, first verify that the mirroring session is receiving H.264 video. Start sharing only on request. While enabled, applications on the FramePilot host can read the video-only H.264 stream without a token.
 2. Call `list_devices` and verify that `activeDeviceId` matches the user's selection. Replace USB-12 with that ID in `video_output_start` `{"deviceId":"USB-12","port":38766}`. The port defaults to 38766 and accepts integers from 1024 to 65535.
 3. In OBS on the same computer, add a Media Source, clear **Local File**, paste the returned `url` into **Input** and enter `mpegts` as **Input Format**. The stream listens only on 127.0.0.1. Keep the MCP address and token out of OBS.
 4. In `video_output_status`, check `enabled` for the listener, `ready` for video availability and `clients` for the receiver count. If `ready=false` at startup, wait for a keyframe. A static screen may pause frame delivery. Inspect connections with `video_output_clients` and check frame rate, bitrate and drops with `video_output_stats`. Verify playback in the OBS preview before claiming success.
-5. When sharing is complete, call `video_output_stop` to stop the stream and keep mirroring. Ending the mirroring session also stops the stream. Leave any pre-existing output running unless asked to stop it.
+5. Only enable output-only mode on request. Add `"pureMode":true` to `video_output_start` or call `video_output_set_pure_mode` `{"pureMode":true}` while streaming. Omitting `pureMode` keeps preview on for new streams and preserves the mode for existing streams.
+6. When `video_output_status` reports `pureMode=true`, OBS continues receiving video. FramePilot pauses local decoding and preview, so screenshots, recognition and recording are unavailable. Avoid repeated retries after `PREVIEW_PAUSED`. To use those features, call `video_output_set_pure_mode` `{"pureMode":false}` when authorized and wait for preview to resume.
+7. When sharing is complete, call `video_output_stop` to stop the stream and restore local preview. Ending the mirroring session also stops the stream. Leave any pre-existing output running unless asked to stop it.
 
 ## Choose the workflow
 

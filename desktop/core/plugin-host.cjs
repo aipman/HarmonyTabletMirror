@@ -204,10 +204,13 @@ async function createPluginHost({ root, bundled = path.join(__dirname, '../plugi
       if (!device) return adaptDevice();
       try {
         const listeners = new Set();
+        let previewPaused = false;
         const provider = require(device.entry).createDevice({
           ...options,
           onEvent(name, payload) {
-            options?.onEvent?.(name, payload);
+            // Gate encoded video before Electron IPC. Session events and the
+            // output service continue even when no local decoder is running.
+            if (name !== 'video' || !previewPaused) options?.onEvent?.(name, payload);
             for (const listener of listeners) listener(name, payload);
           },
         });
@@ -215,6 +218,10 @@ async function createPluginHost({ root, bundled = path.join(__dirname, '../plugi
             !provider.actions) throw invalid('无效的设备接口');
         return {
           ...adaptDevice(provider),
+          pausePreview(paused) { previewPaused = paused; },
+          replayPreview(payload) {
+            if (!previewPaused) options?.onEvent?.('video', payload);
+          },
           subscribe(listener) {
             listeners.add(listener);
             return () => listeners.delete(listener);

@@ -7,7 +7,8 @@ const { translator, localizeDiagnostic } = require('../shared/i18n.js');
 const { viewSchemas, viewTools } = require('../contracts/view-contract.cjs');
 const { pluginTools } = require('../contracts/plugin-contract.cjs');
 const { sequenceSchemas, sequenceTools } = require('../contracts/sequence-contract.cjs');
-const { defaultVideoOutputPort, videoOutputSchemas, videoOutputTools } = require('../contracts/video-output-contract.cjs');
+const { defaultVideoOutputPort, defaultObsPort, videoOutputSchemas, videoOutputTools, obsGuidance } =
+  require('../contracts/video-output-contract.cjs');
 const { libraryScope } = require('../contracts/library-contract.cjs');
 const input = require('../contracts/input-contract.cjs');
 const { visionError } = require('../contracts/errors.cjs');
@@ -198,9 +199,12 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
     {
       tools: definitions.map(tool => tool.name),
       ...(hasVideoOutput && {
+        obs: locale === 'en'
+          ? 'Use video_output_obs_detect to check local OBS without changing scenes. obsPort is the WebSocket port (default 4455). Only when ready and explicitly authorized may you call video_output_obs_connect for the selected device. It starts output as needed and adds or reuses a Media Source in the current program scene. Keep authentication enabled. Enter passwords only in the FramePilot desktop app. For busy or unsupported OBS, use manual setup. Check the scene before retrying an interrupted request.'
+          : '先用 video_output_obs_detect 只读检测本机 OBS。obsPort 为 WebSocket 端口，默认 4455。仅在 ready 且用户明确授权后，才可对选定设备调用 video_output_obs_connect。它会按需启动输出，在当前节目场景添加或复用媒体源。保留身份验证，密码仅在帧控台桌面端输入。OBS 忙碌或不支持时改为手动配置。请求中断后先核对场景再重试。',
         videoOutput: locale === 'en'
-          ? 'For OBS on the desktop host, check video_output_status first. Start sharing only on request. Pass the selected activeDeviceId as deviceId to video_output_start. Local apps can read the video-only H.264 stream without a token. Use the returned url in OBS Media Source with Local File off and Input Format mpegts. Check ready and clients. Stop your stream with video_output_stop when done.'
-          : '在帧控台所在电脑使用 OBS 时，先查 video_output_status。仅在用户要求共享画面时，将选定的 activeDeviceId 作为 deviceId 传给 video_output_start。本机应用无需令牌即可读取无声 H.264 视频。在 OBS 媒体源取消「本地文件」，填入返回的 url，输入格式填 mpegts。查看 ready 和 clients，用完调用 video_output_stop 关闭本次开启的输出。',
+          ? 'Check video_output_status first. Share only on request with video_output_start using the selected activeDeviceId as deviceId. Local apps can read H.264 video without audio or a token. In OBS Media Source, turn off Local File and enter the returned url and format mpegts. Check ready and clients. Only set pureMode=true on request. This pauses local preview, screenshots, recognition and recording. Omission preserves the mode and defaults to false on new streams. Restore preview with video_output_set_pure_mode and pureMode=false or stop your stream with video_output_stop.'
+          : '先查 video_output_status。用户要求共享时，将选定的 activeDeviceId 作为 deviceId 传给 video_output_start。本机应用无需令牌即可读取无声 H.264 视频。在 OBS 媒体源取消「本地文件」，填入返回的 url，输入格式填 mpegts。查看 ready 和 clients。仅在用户要求纯净模式时设 pureMode=true，会暂停本地预览、截图、识别和录像。省略时沿用当前模式，新输出默认关闭纯净模式。输出期间调用 video_output_set_pure_mode 传 pureMode=false 可恢复预览，停止本次输出用 video_output_stop 也会恢复预览。',
       }),
       ...(hasLibraryDialog && {
         libraryUsage: locale === 'en'
@@ -226,7 +230,12 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
       }),
       testing: t('先用 link_views 登记带 targetId 的跳转，再传 linkId 调用 execute_step 或 run_test。仅 passed 表示验证通过。sent_unconfirmed 表示可能已点击，请检查现场，勿重复提交。navigate_to_view 可用 dryRun=true 先查看路径。'),
       examples: {
-        ...(hasVideoOutput && { video_output_start: { deviceId: 'USB-12', port: defaultVideoOutputPort } }),
+        ...(hasVideoOutput && {
+          video_output_obs_detect: { obsPort: defaultObsPort },
+          video_output_obs_connect: { deviceId: 'USB-12', obsPort: defaultObsPort },
+          video_output_start: { deviceId: 'USB-12', port: defaultVideoOutputPort },
+          video_output_set_pure_mode: { pureMode: true },
+        }),
         ...(hasLibraryDialog && {
           export_library: { scope: 'all' },
           import_library: { scope: 'sequences' },
@@ -302,7 +311,14 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
     for (const [tool, method, description] of videoOutputTools) {
       add(tool, description, videoOutputSchemas[method], async (args, signal) => {
         const result = await actions.videoOutput(method, args, { signal });
+        if (method === 'videoOutputObsDetect') return reply(obsGuidance(result.state) ?? '已检测本机 OBS。', result);
+        if (method === 'videoOutputObsConnect') {
+          if (result.state === 'connected') return reply('已接入 OBS。', result);
+          const hint = obsGuidance(result.state) ?? obsGuidance('failed');
+          return { ...reply(hint, { ...result, ok: false }), isError: true };
+        }
         const message = method === 'videoOutputStart' ? '已开启本机视频输出。'
+          : method === 'videoOutputSetPureMode' ? '已更新纯净模式。'
           : method === 'videoOutputStop' ? '已停止本机视频输出。' : '已查询视频输出。';
         return reply(message, result);
       });

@@ -14,12 +14,13 @@ const active = { ...stopped, enabled: true, ready: true, clients: 1, width: 1920
 
 async function setup(locale = 'en') {
   const ui = Object.fromEntries([...html.matchAll(/id="video-output-([\w-]+)"/g)].map(([, id]) => [id, {
-    dataset: {}, showModal() { this.open = true; },
+    dataset: {}, showModal() { this.open = true; }, scrollIntoView() {},
     addEventListener(type, listener) { this[type] = listener; },
     get valueAsNumber() { return Number(this.value); },
     reportValidity() { return this.valueAsNumber >= 1024 && this.valueAsNumber <= 65535; },
   }]));
   const calls = [];
+  ui['obs-port'].value = '4455';
   const tablet = {
     videoOutputChanged(fn) { ui.change = fn; },
     async videoOutputCall(method, args) {
@@ -30,6 +31,7 @@ async function setup(locale = 'en') {
   };
   runInNewContext(script('video-output-panel.js'), {
     tablet, document: { getElementById: id => ui[id.slice('video-output-'.length)] },
+    setPreviewPaused(paused) { ui.paused = paused; },
     t: translator(locale), message: error => localizeDiagnostic(locale, error.message),
     setInterval(fn) { ui.poll = fn; return fn; },
     clearInterval(fn) { assert.equal(ui.poll, fn); delete ui.poll; },
@@ -76,6 +78,113 @@ test('video output controls keep edited ports, use the shared API and stop polli
   assert.equal(ui.stats.hidden, true);
   ui.panel.close();
   assert.equal(ui.poll, undefined);
+});
+
+test('output-only mode is opt-in, follows external changes and resumes without stopping output', async () => {
+  const { ui, tablet, calls } = await setup();
+  await ui.open.click();
+  ui.pure.checked = true;
+  await ui.pure.change();
+  ui.change(stopped);
+  assert.equal(ui.paused, false);
+  tablet.videoOutputCall = async (method, args) => {
+    calls.push([method, { ...args }]);
+    return { ...active, pureMode: args.pureMode };
+  };
+  await ui.toggle.click();
+  assert.deepEqual(calls.at(-1), ['videoOutputStart', { port: 38766, pureMode: true }]);
+  assert.equal(ui.paused, true);
+  ui.pure.checked = false;
+  await ui.pure.change();
+  assert.deepEqual(calls.at(-1), ['videoOutputSetPureMode', { pureMode: false }]);
+  assert.equal(ui.paused, false);
+  ui.change({ ...active, pureMode: true });
+  assert.equal(ui.pure.checked, true);
+  assert.equal(ui.resume.disabled, false);
+  await ui.resume.click();
+  assert.deepEqual(calls.at(-1), ['videoOutputSetPureMode', { pureMode: false }]);
+  assert.equal(ui.pure.checked, false);
+  assert.equal(ui.paused, false);
+  assert.equal(ui.open.dataset.enabled, 'true');
+  ui.change({ ...active, pureMode: true });
+  ui.change(stopped);
+  assert.equal(ui.paused, false);
+});
+
+test('a failed mode change restores the checkbox to the actual stream state', async () => {
+  const { ui, tablet } = await setup();
+  await ui.open.click();
+  ui.change(active);
+  tablet.videoOutputCall = async () => { throw new Error('视频输出尚未开启'); };
+  ui.pure.checked = true;
+  await ui.pure.change();
+  assert.equal(ui.pure.disabled, false);
+  assert.equal(ui.pure.checked, false);
+  assert.equal(ui.paused, false);
+  assert.match(ui.status.textContent, /Video output is off/);
+});
+
+test('OBS detection does not require mirroring or send output settings and never echoes a password', async () => {
+  const { ui, tablet, calls } = await setup();
+  await ui.open.click();
+  ui.change({ ...stopped, available: false });
+  assert.equal(ui['obs-detect'].disabled, false);
+  assert.equal(ui['obs-connect'].disabled, true);
+  tablet.videoOutputCall = async (method, args) => {
+    calls.push([method, { ...args }]);
+    return { state: 'password_required' };
+  };
+  await ui['obs-detect'].click();
+  assert.deepEqual(calls.at(-1), ['videoOutputObsDetect', { obsPort: 4455 }]);
+  assert.match(ui['obs-status'].textContent, /password/);
+  ui['obs-password'].value = 'test_secret';
+  tablet.videoOutputCall = async (_, args) => { throw new Error('Failed ' + args.password); };
+  await ui['obs-detect'].click();
+  assert.equal(ui['obs-status'].dataset.error, 'true');
+  assert.doesNotMatch(ui['obs-status'].textContent, /test_secret/);
+  ui.panel.close();
+  assert.equal(ui['obs-password'].value, '');
+});
+
+test('one-click OBS setup respects draft output settings, then safely reuses a running stream', async () => {
+  const { ui, tablet, calls } = await setup('zh-CN');
+  await ui.open.click();
+  ui['obs-password'].value = 'example';
+  ui['obs-port'].value = '4459';
+  ui.pure.checked = true;
+  ui.port.value = '38801';
+  let created = true;
+  tablet.videoOutputCall = async (method, args) => {
+    calls.push([method, { ...args }]);
+    if (method === 'videoOutputStatus') return { ...active, pureMode: true };
+    return { state: 'connected', created, obsVersion: '33', sceneName: 'My Scene', inputName: 'FramePilot' };
+  };
+  await ui['obs-connect'].click();
+  assert.deepEqual(calls.at(-2), ['videoOutputObsConnect', { obsPort: 4459, password: 'example', port: 38801, pureMode: true }]);
+  assert.equal(calls.at(-1)[0], 'videoOutputStatus');
+  assert.ok(ui.paused);
+  assert.match(ui['obs-status'].textContent, /已添加媒体源.*OBS 33.*My Scene.*FramePilot/);
+  assert.equal(ui['obs-password'].value, '');
+  created = false;
+  await ui['obs-connect'].click();
+  assert.deepEqual(calls.at(-2), ['videoOutputObsConnect', { obsPort: 4459 }]);
+  assert.match(ui['obs-status'].textContent, /已复用媒体源/);
+});
+
+test('OBS reports actionable guidance without automatic retries or port changes', async () => {
+  const { ui, tablet } = await setup();
+  await ui.open.click();
+  for (const [state, expected] of [
+    ['unreachable', /port/], ['auth_failed', /rejected/], ['unsupported', /manually/],
+    ['busy', /Stop active outputs/], ['source_conflict', /unchanged/], ['failed', /before retrying/], ['ready', /ready/],
+  ]) {
+    let count = 0;
+    tablet.videoOutputCall = async () => { count++; return { state }; };
+    await ui['obs-detect'].click();
+    assert.equal(count, 1);
+    assert.match(ui['obs-status'].textContent, expected);
+    assert.equal(ui['obs-status'].dataset.error, String(state !== 'ready'));
+  }
 });
 
 test('push events update the indicator while closed and override stale polls on disconnect', async () => {

@@ -5,7 +5,8 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, execFile } = require('node:child_process');
+const { promisify } = require('node:util');
 
 test('CLI uses the desktop service with its own local authorization and preserves view IDs', async t => {
   const { startViewCli } = require('../../desktop/cli/view-cli-server.cjs');
@@ -42,15 +43,34 @@ test('all video output commands are discoverable and reach the desktop API with 
     directory,
     videoOutput(name, args, { signal }) {
       assert.ok(signal instanceof AbortSignal);
+      if (name.startsWith('videoOutputObs') && args.obsPort === undefined) return { supported: false, state: 'password_required' };
       return { name, args };
     },
   });
   t.after(() => server.close());
   assert.match(help, /mpegts/);
+  assert.match(help, /"pureMode":false/);
+  assert.match(help, /"obsPort":4455/);
+  const options = {
+    videoOutputStart: { deviceId: 'USB-12', port: 38888, pureMode: true },
+    videoOutputSetPureMode: { pureMode: false },
+    videoOutputObsDetect: { obsPort: 4455 },
+    videoOutputObsConnect: { deviceId: 'USB-12', obsPort: 4456, port: 38888 },
+  };
   for (const [command, name] of videoOutputTools) {
     assert.ok(help.includes(command));
-    const args = name === 'videoOutputStart' ? { deviceId: 'USB-12', port: 38888 } : {};
+    const args = options[name] ?? {};
     assert.deepEqual(await callViewCli(directory, command, args), { name, args });
   }
+  assert.deepEqual((await callViewCli(directory, 'video_output_start')).args, {});
+  for (const command of ['video_output_obs_detect', 'video_output_obs_connect']) {
+    await assert.rejects(callViewCli(directory, command, { password: 'rejected' }), { code: 'INVALID_ARGUMENT' });
+  }
+  const invoke = command => promisify(execFile)(process.execPath, [client, '--profile', directory, command]);
+  const probe = JSON.parse((await invoke('video_output_obs_detect')).stdout);
+  assert.equal(probe.state, 'password_required');
+  assert.match(probe.message, /桌面端/);
+  await assert.rejects(invoke('video_output_obs_connect'), error =>
+    error.code === 1 && JSON.parse(error.stdout).state === 'password_required');
   await assert.rejects(callViewCli(directory, 'video_output_unknown'), { code: 'INVALID_ARGUMENT' });
 });

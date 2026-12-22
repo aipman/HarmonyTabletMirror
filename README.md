@@ -31,9 +31,11 @@
 
 ## 接入 OBS Studio
 
+在 OBS「工具 → WebSocket 服务器设置」启用服务并保留密码验证。帧控台「视频输出」里的「检测 OBS」会检查本机服务、媒体源和当前场景。「一键接入」会开启输出，在当前节目场景添加或复用帧控台媒体源，按画布等比适配新来源。密码仅在桌面窗口输入，不写入配置。
+
 投屏连接后，在底部「视频输出」中开启并复制地址。向本机 OBS 添加「媒体」来源，取消「本地文件」，粘贴地址，输入格式填 `mpegts`。输出仅包含设备视频，未采集声音。默认关闭，开启后本机程序无需令牌即可读取。用完可单独关闭输出。
 
-CLI 与 MCP 共用 `video_output_list`、`video_output_start`、`video_output_status`、`video_output_clients`、`video_output_stats` 和 `video_output_stop`。见[操作步骤与静止画面设置](使用说明.md#把设备画面送到-obs-studio)。
+打开「纯净模式」可以暂停帧控台本地预览和解码，保留 OBS 视频流。点击「恢复预览」或停止输出即可恢复。CLI 与 MCP 共用 `video_output_obs_detect`、`video_output_obs_connect`、`video_output_list`、`video_output_start`、`video_output_set_pure_mode`、`video_output_status`、`video_output_clients`、`video_output_stats` 和 `video_output_stop`。见[操作步骤与静止画面设置](使用说明.md#把设备画面送到-obs-studio)。
 
 ## 软件架构
 

@@ -120,13 +120,16 @@
     element('group').replaceChildren(...groupOptions());
     if ([...element('group').options].some(item => item.value === groupId)) element('group').value = groupId;
     updateGroupActions();
-    element('recognize').disabled = !value('app');
     syncQuickRecognition();
   }
 
   function syncQuickRecognition() {
-    element('quick-recognize').disabled = pending || !apps.some(app => app.views.length);
+    const paused = !previewPaused.hidden;
+    element('capture').disabled = paused;
+    element('recognize').disabled = paused || !value('app');
+    element('quick-recognize').disabled = paused || pending || !apps.some(app => app.views.length);
   }
+  window.addEventListener('preview-changed', syncQuickRecognition);
 
   function renderTree(focusLast = false) {
     browser.render({ apps, appId: trail[0]?.view.appId ?? value('app'), trail, matches: recognizedViews, partial, focusLast });
@@ -509,6 +512,7 @@
   }));
   tablet.viewLibraryChanged(requestRefresh);
   tablet.viewRecognized(result => {
+    if (!previewPaused.hidden) return;
     const matches = result.matches ?? (result.status === 'matched' ? [result] : []);
     const previous = [...recognizedViews.values()];
     const incomplete = result.scope?.complete === false;

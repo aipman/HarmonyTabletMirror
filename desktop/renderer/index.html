@@ -74,6 +74,17 @@
         <strong data-i18n>等待设备画面</strong>
         <p><span data-i18n>用 USB 连接设备并开启调试。</span><br><span data-i18n>首次使用请点击「签名并安装投屏所需应用」，再在设备上开启投屏。</span></p>
       </div>
+      <div id="preview-paused" hidden>
+        <svg width="38" height="38" viewBox="0 0 32 32" stroke="currentColor" fill="none"
+          stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true">
+          <rect x="3" y="5" width="26" height="19" rx="3"/>
+          <path d="M11 28h10M16 24v4M13 11v7m6-7v7"/>
+        </svg>
+        <strong id="preview-heading"></strong>
+        <p id="preview-note"></p>
+        <button type="button" id="video-output-resume" data-i18n>恢复预览</button>
+        <p id="video-output-resume-status" role="status"></p>
+      </div>
       <canvas id="screen" tabindex="0" aria-label="设备画面，点击后可使用键盘，按 Control 加 Escape 退出键盘控制" data-i18n-aria hidden></canvas>
       <div id="recognition-outline" aria-hidden="true" hidden><span></span></div>
     </section>
@@ -137,6 +148,10 @@
         <button type="button" id="video-output-toggle" aria-describedby="video-output-privacy" disabled data-i18n>开启视频输出</button>
       </div>
       <p id="video-output-privacy" data-i18n>开启后，本机其他程序可读取设备画面。断开投屏时自动停止输出。</p>
+      <label class="video-output-mode">
+        <input type="checkbox" id="video-output-pure">
+        <span><strong data-i18n>纯净模式</strong><span data-i18n>仅输出视频，暂停本地预览、截图、识别和录像。</span></span>
+      </label>
       <div class="view-row">
         <label class="view-grow"><span data-i18n>输出地址</span><input id="video-output-url" readonly></label>
         <button type="button" id="video-output-copy" disabled data-i18n>复制地址</button>
@@ -147,14 +162,31 @@
         <div><dt data-i18n>码率</dt><dd id="video-output-bitrate"></dd></div>
         <div><dt data-i18n>丢帧</dt><dd id="video-output-dropped"></dd></div>
       </dl>
-      <section class="video-output-help">
+      <section class="video-output-obs">
         <h3 data-i18n>接入 OBS Studio</h3>
+        <p id="video-output-obs-help" data-i18n>在 OBS「工具 → WebSocket 服务器设置」中启用服务。一键接入会在当前节目场景添加或复用媒体源，保留其他来源。</p>
+        <div class="view-row">
+          <label><span data-i18n>WebSocket 端口</span>
+            <input id="video-output-obs-port" type="number" value="4455" min="1024" max="65535" required>
+          </label>
+          <label class="view-grow"><span data-i18n>OBS 密码（不保存）</span>
+            <input id="video-output-obs-password" type="password" autocomplete="off" spellcheck="false">
+          </label>
+        </div>
+        <div class="view-row">
+          <button type="button" id="video-output-obs-detect" data-i18n>检测 OBS</button>
+          <button type="button" id="video-output-obs-connect" aria-describedby="video-output-obs-help" disabled data-i18n>一键接入</button>
+        </div>
+        <p id="video-output-obs-status" role="status"></p>
+      </section>
+      <details class="video-output-help">
+        <summary data-i18n>手动设置媒体源</summary>
         <ol>
           <li data-i18n>在来源中添加「媒体」（媒体源），取消勾选「本地文件」。</li>
           <li data-i18n>将输出地址粘贴到「输入」，把「输入格式」设为 mpegts。</li>
-            <li data-i18n>静止画面黑屏时，可在鸿蒙采集端开启「静止画面持续送帧」后重新投屏。</li>
+          <li data-i18n>静止画面黑屏时，可在鸿蒙采集端开启「静止画面持续送帧」后重新投屏。</li>
         </ol>
-      </section>
+      </details>
     </div>
     <p id="video-output-status" role="status"></p>
   </dialog>

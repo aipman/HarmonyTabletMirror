@@ -13,7 +13,21 @@ function createMirrorApi({
   requestCapture = device?.requestCapture, withInput = device?.withInput, file, legacyFile, onChanged, onRecognized,
   plugins, resourcesPath, sequenceFile, onSequenceChanged, onVideoOutputChanged,
 }) {
-  const output = createVideoOutputService({ currentSession, onChanged: onVideoOutputChanged });
+  let preview = new AbortController();
+  const output = createVideoOutputService({
+    currentSession, replayPreview: device?.replayPreview,
+    onChanged(status) {
+      if (status.pureMode !== preview.signal.aborted) {
+        device?.pausePreview?.(status.pureMode);
+        if (status.pureMode) {
+          preview.abort(visionError('PREVIEW_PAUSED', '纯净模式已暂停预览，请先恢复预览再采集画面'));
+        } else {
+          preview = new AbortController();
+        }
+      }
+      onVideoOutputChanged?.(status);
+    },
+  });
   const unsubscribe = device?.subscribe?.(output.onDeviceEvent);
   const views = createViewService({
     file, legacyFile, onChanged, onRecognized, withInput, plugins, currentSession, resourcesPath,
@@ -38,7 +52,16 @@ function createMirrorApi({
     const current = currentSession();
     if (!current?.screen || current.closing) throw visionError('NO_ACTIVE_SESSION', '请先连接投屏');
     const screenId = current.screenId;
-    const result = await requestCapture(request, signal);
+    const live = preview.signal;
+    live.throwIfAborted();
+    let result;
+    try {
+      result = await requestCapture(request, signal ? AbortSignal.any([live, signal]) : live);
+    } finally {
+      // An in-flight recording or screenshot must not return the last frame
+      // from before the preview was disabled, even if it has since resumed.
+      live.throwIfAborted();
+    }
     if (currentSession() !== current || current.closing || current.screenId !== screenId || result.attempt !== current.attempt) {
       throw visionError('SESSION_CHANGED', '投屏会话或画面方向已变化，请重新识别');
     }

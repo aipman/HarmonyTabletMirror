@@ -6,6 +6,14 @@
   const open = element('open');
   const port = element('port');
   const toggle = element('toggle');
+  const pure = element('pure');
+  const resume = element('resume');
+  const resumeStatus = element('resume-status');
+  const detect = element('obs-detect');
+  const connect = element('obs-connect');
+  const obsPort = element('obs-port');
+  const password = element('obs-password');
+  const obsStatus = element('obs-status');
   const copy = element('copy');
   const summary = element('state');
   const status = element('status');
@@ -24,15 +32,26 @@
   function controls() {
     port.disabled = busy || current?.enabled;
     toggle.disabled = busy || !(current?.enabled || current?.available);
+    pure.disabled = busy;
+    resume.disabled = busy || !current?.pureMode;
+    obsPort.disabled = password.disabled = detect.disabled = busy;
+    connect.disabled = toggle.disabled;
     copy.disabled = busy || !current?.enabled;
   }
 
   function render(state) {
     const { enabled, available, ready, clients, width, height, stats } = state;
-    if (current?.enabled !== enabled || current?.available !== available) notice();
+    if (current?.enabled !== enabled || current?.available !== available || current?.pureMode !== state.pureMode) {
+      notice();
+      resumeStatus.textContent = '';
+    }
     // Leave a port under edit untouched by background status reads.
-    if (!current || enabled || current.enabled) port.value = state.port;
+    if (!current || enabled || current.enabled) {
+      port.value = state.port;
+      pure.checked = !!state.pureMode;
+    }
     current = state;
+    setPreviewPaused(enabled && !!state.pureMode);
     open.dataset.enabled = panel.dataset.enabled = String(enabled);
     element('count').textContent = enabled ? t(' · {clients} 个连接', { clients }) : '';
     open.title = open.ariaLabel = t('视频输出') + element('count').textContent;
@@ -74,24 +93,92 @@
     timer = setInterval(() => current?.enabled && refresh(), 1000);
     return refresh();
   });
-  panel.addEventListener('close', () => clearInterval(timer));
-  toggle.addEventListener('click', async () => {
-    if (toggle.disabled || (!current.enabled && !port.reportValidity())) return;
+  panel.addEventListener('close', () => {
+    clearInterval(timer);
+    password.value = '';
+    obsStatus.textContent = '';
+  });
+  async function change(method, args = {}) {
+    if (busy) return;
     busy = true;
     controls();
     notice();
+    resumeStatus.textContent = '';
     const request = ++revision;
     try {
-      const state = current.enabled ? await tablet.videoOutputCall('videoOutputStop')
-        : await tablet.videoOutputCall('videoOutputStart', { port: port.valueAsNumber });
+      const state = await tablet.videoOutputCall(method, args);
       if (request === revision) render(state);
     } catch (error) {
+      if (current.enabled) pure.checked = !!current.pureMode;
+      if (!panel.open) resumeStatus.textContent = message(error);
       notice(message(error), true);
     } finally {
       busy = false;
       controls();
     }
+  }
+  toggle.addEventListener('click', () => {
+    if (toggle.disabled || (!current.enabled && !port.reportValidity())) return;
+    if (current.enabled) return change('videoOutputStop');
+    return change('videoOutputStart', { port: port.valueAsNumber, ...(pure.checked && { pureMode: true }) });
   });
+  pure.addEventListener('change', () => {
+    if (current?.enabled) return change('videoOutputSetPureMode', { pureMode: pure.checked });
+  });
+  resume.addEventListener('click', () => change('videoOutputSetPureMode', { pureMode: false }));
+
+  const obsMessages = {
+    unreachable: '无法连接本机 OBS。请启动 OBS，检查 WebSocket 服务和端口。',
+    password_required: '请填写 OBS WebSocket 密码，可在服务器设置中查看。',
+    auth_failed: 'OBS 密码不正确，请在服务器设置中核对。',
+    unsupported: '当前 OBS 不支持自动接入，请手动设置媒体源。',
+    ready: 'OBS 已就绪，可一键接入。',
+    source_conflict: 'OBS 中存在同名来源，已保留原设置。请手动添加媒体源。',
+    busy: 'OBS 正在直播、录像或使用虚拟摄像机或回放缓存。请停止后重试，或手动设置媒体源。',
+    failed: 'OBS 请求未完成，请先核对场景中的来源再重试。',
+  };
+
+  async function setupObs(addSource) {
+    if (busy || !obsPort.reportValidity()) return;
+    if (addSource && (connect.disabled || (!current.enabled && !port.reportValidity()))) return;
+    const args = { obsPort: obsPort.valueAsNumber };
+    if (password.value) args.password = password.value;
+    if (addSource && !current.enabled) {
+      args.port = port.valueAsNumber;
+      args.pureMode = pure.checked;
+    }
+    busy = true;
+    controls();
+    notice();
+    obsStatus.dataset.error = 'false';
+    obsStatus.textContent = t(addSource ? '正在接入 OBS…' : '正在检测 OBS…');
+    try {
+      const result = await tablet.videoOutputCall(addSource ? 'videoOutputObsConnect' : 'videoOutputObsDetect', args);
+      if (!panel.open) return;
+      const { state, obsVersion, sceneName, inputName, created } = result;
+      const connected = state === 'connected';
+      obsStatus.dataset.error = String(!connected && state !== 'ready');
+      const label = connected ? (created ? '已添加媒体源' : '已复用媒体源') : obsMessages[state] ?? obsMessages.failed;
+      obsStatus.textContent = [t(label), obsVersion && 'OBS ' + obsVersion, sceneName, inputName].filter(Boolean).join(' · ');
+      if (connected) password.value = '';
+    } catch {
+      // Never render raw OBS errors, which may include request details.
+      if (!panel.open) return;
+      obsStatus.dataset.error = 'true';
+      obsStatus.textContent = t('OBS 操作未完成，请检查投屏、端口和 OBS 设置。');
+    } finally {
+      busy = false;
+      controls();
+      if (addSource) await refresh();
+      if (panel.open) obsStatus.scrollIntoView({ block: 'nearest' });
+    }
+  }
+  for (const field of [obsPort, password]) {
+    field.addEventListener('input', () => { obsStatus.textContent = ''; });
+  }
+  detect.addEventListener('click', () => setupObs(false));
+  connect.addEventListener('click', () => setupObs(true));
+
   copy.addEventListener('click', async () => {
     const address = url.value;
     try {

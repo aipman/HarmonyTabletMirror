@@ -99,10 +99,15 @@ for (const locale of ['zh-CN', 'en']) {
     }
     const { structuredContent: help } = await byName.get('help').handler();
     assert.match(help.videoOutput, /mpegts/);
+    assert.match(help.videoOutput, /pureMode=false/);
+    assert.match(help.obs, /video_output_obs_detect/);
+    assert.equal(/[\u4e00-\u9fff]/.test(help.obs), locale === 'zh-CN');
     assert.equal(/[\u4e00-\u9fff]/.test(help.videoOutput), locale === 'zh-CN');
-    for (const name of ['assert_frame', 'run_steps', 'save_sequence', 'run_sequence', 'sequence_status', 'video_output_start']) {
+    for (const name of ['assert_frame', 'run_steps', 'save_sequence', 'run_sequence', 'sequence_status',
+      'video_output_start', 'video_output_set_pure_mode', 'video_output_obs_detect', 'video_output_obs_connect']) {
       assert.deepEqual(examples.get(name)?.[0], help.examples[name], 'Keep the guide and help aligned for ' + name);
     }
+    assert.deepEqual(examples.get('video_output_set_pure_mode'), [{ pureMode: true }, { pureMode: false }]);
     const trials = examples.get('run_steps').map(({ steps }) => steps);
     assert.deepEqual(trials[0].map(step => step.type), ['recognize_view', 'assert_frame']);
     assert.deepEqual(trials[1].map(step => step.type), ['recognize_view', 'tap', 'recognize_view', 'assert_frame']);

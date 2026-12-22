@@ -166,7 +166,17 @@ function mcpConfig() {
 
 handle('view-call', (name, args) => mirror.view(name, args));
 handle('sequence-call', (name, args) => mirror.sequence(name, args));
-handle('video-output-call', (name, args) => mirror.videoOutput(name, args));
+handle('video-output-call', (name, args) => {
+  if (name === 'videoOutputObsDetect' || name === 'videoOutputObsConnect') {
+    // Keep OBS credentials out of the serializable CLI/MCP command contract.
+    const { password, ...options } = args ?? {};
+    if (password !== undefined && (typeof password !== 'string' || password.length > 1024)) {
+      throw visionError('INVALID_ARGUMENT', '视频输出参数无效');
+    }
+    return mirror.videoOutput(name, options, { obsPassword: password });
+  }
+  return mirror.videoOutput(name, args);
+});
 handle('video-output-copy', async () => {
   const { enabled, url } = await mirror.videoOutput('videoOutputStatus');
   if (!enabled) throw visionError('NOT_RUNNING', '视频输出尚未开启');

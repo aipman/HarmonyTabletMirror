@@ -17,6 +17,8 @@
     video_output_list: '查看视频输出方式', video_output_start: '开启视频输出', video_output_stop: '停止视频输出',
     video_output_status: '查看视频输出状态', video_output_clients: '查看视频接收端',
     video_output_stats: '查看视频输出统计', video_output_copy: '复制视频输出地址',
+    video_output_set_pure_mode: '切换纯净模式',
+    video_output_obs_detect: '检测 OBS', video_output_obs_connect: '接入 OBS Studio',
     view_capture: '抓取参考帧', capture_view_reference: '抓取参考帧',
     list_plugins: '查看插件', install_plugin: '安装插件', set_plugin_enabled: '设置插件启用状态', remove_plugin: '卸载插件',
     create_view: '登记视图', update_view: '更新视图', list_view_library: '浏览视图库',

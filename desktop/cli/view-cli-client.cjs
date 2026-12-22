@@ -7,7 +7,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { localViewTools: viewTools } = require('../contracts/view-contract.cjs');
 const { sequenceTools } = require('../contracts/sequence-contract.cjs');
-const { defaultVideoOutputPort, videoOutputTools } = require('../contracts/video-output-contract.cjs');
+const { defaultVideoOutputPort, defaultObsPort, videoOutputSchemas, videoOutputTools, obsGuidance } =
+  require('../contracts/video-output-contract.cjs');
 const { visionError } = require('../contracts/errors.cjs');
 const { portFile, maxRequest } = require('./view-cli-server.cjs');
 const { chooseProfile } = require('../shared/profile.cjs');
@@ -21,6 +22,11 @@ function defaultProfile() {
 }
 
 async function callViewCli(directory, command, args = {}) {
+  // Reject unsupported options (especially OBS passwords) before sending a request.
+  const method = videoOutputTools.find(([name]) => name === command)?.[1];
+  if (method && !videoOutputSchemas[method].safeParse(args).success) {
+    throw visionError('INVALID_ARGUMENT', '视频输出参数无效');
+  }
   let info;
   try {
     info = JSON.parse(await fs.readFile(path.join(directory, portFile), 'utf8'));
@@ -74,6 +80,13 @@ async function main(args) {
       ...sequenceTools.map(([name]) => '  ' + name),
       ...videoOutputTools.map(([name]) => '  ' + name),
       '',
+      `Check local OBS without changing scenes. obsPort is the WebSocket port (default ${defaultObsPort}).`,
+      `  ${launcher} video_output_obs_detect`,
+      'If ready and explicitly authorized, start output as needed and add or reuse a Media Source in the program scene.',
+      `  echo '{"deviceId":"USB-12","obsPort":${defaultObsPort}}' | ${launcher} video_output_obs_connect -`,
+      'Keep authentication enabled. Enter passwords only in the FramePilot desktop app.',
+      'If OBS is busy or unavailable, use manual setup. Check the scene before retrying an interrupted request.',
+      '',
       'Share the active screen with local apps over TCP (H.264 video only).',
       `  ${launcher} video_output_start`,
       `  ${launcher} video_output_status`,
@@ -81,6 +94,11 @@ async function main(args) {
       `  ${launcher} video_output_stop`,
       'To require a specific active device, replace USB-12 and use this form in PowerShell or a POSIX shell.',
       `  echo '{"deviceId":"USB-12","port":${defaultVideoOutputPort}}' | ${launcher} video_output_start -`,
+      'Set pureMode=true only for output-only mode. It pauses local preview, screenshots, recognition and recording.',
+      'Omit pureMode on start to keep the current mode. New streams default to normal preview.',
+      'While streaming, set pureMode=false to restore preview. Stopping the output also restores preview.',
+      `  echo '{"pureMode":true}' | ${launcher} video_output_set_pure_mode -`,
+      `  echo '{"pureMode":false}' | ${launcher} video_output_set_pure_mode -`,
       '',
       'Run saved steps in order. Use the returned runId to check progress or stop a background run.',
       '  hmt-view run_sequence \'{"sequenceId":"<id>","background":true}\'',
@@ -106,6 +124,11 @@ async function main(args) {
     }
   }
   const result = await callViewCli(directory, command, parsed);
+  if (command === 'video_output_obs_detect' || command === 'video_output_obs_connect') {
+    const hint = obsGuidance(result.state);
+    if (hint) result.message = hint;
+    if (command === 'video_output_obs_connect' && result.state !== 'connected') process.exitCode = 1;
+  }
   process.stdout.write(JSON.stringify(result, null, 2) + '\n');
   const outcome = command === 'sequence_status' ? result.lastRun?.status : result.status;
   if (command !== 'stop_sequence' && ['not_executed', 'sent_unconfirmed', 'failed', 'cancelled'].includes(outcome)) {

@@ -54,6 +54,22 @@
     '新建步骤序列无需版本号': 'Omit the revision when creating a sequence.',
     '找不到可执行的视图跳转': 'Executable view link not found.',
     '视频输出': 'Video output',
+    '纯净模式': 'Output-only mode',
+    '切换纯净模式': 'Toggle output-only mode',
+    '恢复预览': 'Resume preview',
+    '正在恢复预览': 'Resuming preview',
+    '纯净模式 · 本地预览已暂停': 'Output-only mode · Preview paused',
+    '视频仍在输出。恢复预览不会中断接收端连接。':
+      'Video output continues. Resuming preview keeps clients connected.',
+    '正在等待新的关键帧。画面静止时，请让设备画面动起来。':
+      'Waiting for a keyframe. If the screen is still, try changing the picture on the device.',
+    '仅输出视频，暂停本地预览、截图、识别和录像。':
+      'Keep video output on and pause local preview, screenshots, recognition and recording.',
+    '纯净模式已暂停预览，请先恢复预览再采集画面':
+      'Output-only mode has paused the preview. Resume it before capturing the screen.',
+    '在输出期间切换纯净模式。开启后暂停本地预览、截图、识别和录像':
+      'Toggle output-only mode while streaming. Turning it on pauses local preview, screenshots, recognition and recording.',
+    '已更新纯净模式。': 'Output-only mode updated.',
     ' · {clients} 个连接': ' · {clients} connected',
     'H.264 · MPEG-TS / TCP · 无音频': 'H.264 · MPEG-TS / TCP · No audio',
     '开启后，本机其他程序可读取设备画面。断开投屏时自动停止输出。':
@@ -67,6 +83,48 @@
     '码率': 'Bitrate',
     '丢帧': 'Dropped frames',
     '接入 OBS Studio': 'Connect OBS Studio',
+    '检测本机 OBS WebSocket 和媒体源支持情况，不修改场景':
+      'Check local OBS WebSocket and Media Source support without modifying the scene',
+    '为当前投屏开启本机视频输出，在 OBS 当前节目场景添加或复用媒体源。仅在用户明确授权后调用':
+      'Start local video output and add or reuse a Media Source in the current OBS program scene. Use only with explicit permission.',
+    '已检测本机 OBS。': 'Local OBS check complete.',
+    '已接入 OBS。': 'Connected to OBS.',
+    '检测 OBS': 'Detect OBS',
+    '一键接入': 'Connect to OBS',
+    '在 OBS「工具 → WebSocket 服务器设置」中启用服务。一键接入会在当前节目场景添加或复用媒体源，保留其他来源。':
+      'In OBS, enable the server under Tools → WebSocket Server Settings. Connecting adds or reuses a Media Source in the current program scene and preserves other sources.',
+    'WebSocket 端口': 'WebSocket port',
+    'OBS 密码（不保存）': 'OBS password (never saved)',
+    '手动设置媒体源': 'Set up a Media Source manually',
+    '正在检测 OBS…': 'Checking OBS…',
+    '正在接入 OBS…': 'Connecting to OBS…',
+    '无法连接本机 OBS。请启动 OBS，检查 WebSocket 服务和端口。':
+      'Could not reach local OBS. Start OBS and check the WebSocket server and port.',
+    '请填写 OBS WebSocket 密码，可在服务器设置中查看。':
+      'Enter the OBS WebSocket password shown in the server settings.',
+    'OBS 密码不正确，请在服务器设置中核对。':
+      'The OBS password was rejected. Check the password in the server settings.',
+    '当前 OBS 不支持自动接入，请手动设置媒体源。':
+      'Automatic setup is unavailable with this OBS configuration. Set up a Media Source manually.',
+    'OBS 已就绪，可一键接入。': 'OBS is ready to connect.',
+    '已添加媒体源': 'Media Source added',
+    '已复用媒体源': 'Existing Media Source used',
+    'OBS 中存在同名来源，已保留原设置。请手动添加媒体源。':
+      'An OBS source already has this name. Its settings are unchanged. Add a Media Source manually.',
+    'OBS 正在直播、录像或使用虚拟摄像机或回放缓存。请停止后重试，或手动设置媒体源。':
+      'OBS is streaming, recording, using its virtual camera or buffering replays. Stop active outputs and retry, or set up a Media Source manually.',
+    'OBS 操作未完成，请检查投屏、端口和 OBS 设置。':
+      'The OBS operation did not complete. Check mirroring, ports and OBS settings.',
+    '请在帧控台桌面端输入 OBS WebSocket 密码，保留身份验证。请勿向 Agent 提供密码。':
+      'Enter the OBS WebSocket password in the FramePilot desktop app. Keep authentication enabled and never share the password with an agent.',
+    '无法自动接入 OBS，请检查本机 WebSocket 设置或手动添加媒体源。':
+      'Check the local OBS WebSocket settings or add a Media Source manually.',
+    'OBS 正在使用输出功能，请在 OBS 中手动处理场景。':
+      'An OBS output is active. Manage the scene manually in OBS.',
+    'OBS 来源冲突，请在 OBS 中检查现有来源并手动处理。':
+      'There is an OBS source conflict. Inspect and resolve it manually in OBS.',
+    'OBS 请求未完成，请先核对场景中的来源再重试。':
+      'The OBS request did not complete. Check the sources in the scene before retrying.',
     '在来源中添加「媒体」（媒体源），取消勾选「本地文件」。':
       'In Sources, add a Media Source and uncheck “Local File”.',
     '将输出地址粘贴到「输入」，把「输入格式」设为 mpegts。':

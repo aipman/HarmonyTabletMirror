@@ -198,3 +198,82 @@ test('MCP and the desktop share one output and manual disconnect stops it even w
   await api.close();
   assert.equal(emit, null);
 });
+
+test('output-only mode cancels captures and preserves the TCP connection across preview changes', { timeout: 5000 }, async t => {
+  const { port, release } = await reserve();
+  await release();
+  const active = session();
+  const gates = [];
+  let emit, requests = 0;
+  const device = {
+    currentSession: () => active,
+    subscribe(listener) { emit = listener; }, close() {},
+    pausePreview(paused) { gates.push(paused); },
+    requestCapture(_request, signal) {
+      requests++;
+      return new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('cancelled'))));
+    },
+  };
+  const api = createMirrorApi({ device });
+  t.after(() => api.close());
+  const mode = pureMode => api.videoOutput('videoOutputSetPureMode', { pureMode });
+  const video = (data, pts = 0) => emit('video', { attempt: 1, packet: { data, pts } });
+  video(config);
+  await assert.rejects(mode(true), { code: 'NOT_RUNNING' });
+  await assert.rejects(mode(1), { code: 'INVALID_ARGUMENT' });
+  const recording = assert.rejects(api.capture({ kind: 'video' }), { code: 'PREVIEW_PAUSED' });
+  assert.ok((await api.videoOutput('videoOutputStart', { port, pureMode: true })).pureMode);
+  await recording;
+  assert.ok((await api.videoOutput('videoOutputStart')).pureMode);
+  for (const kind of ['frame', 'video', 'pixels']) {
+    await assert.rejects(api.capture({ kind }), { code: 'PREVIEW_PAUSED' });
+  }
+  assert.equal(requests, 1);
+  const socket = net.connect({ port, host });
+  t.after(() => socket.destroy());
+  await once(socket, 'connect');
+  const first = once(socket, 'data');
+  video(key);
+  assert.ok((await first)[0].includes(key));
+  const [client] = (await api.videoOutput('videoOutputClients')).clients;
+  assert.equal((await mode(false)).pureMode, false);
+  const next = once(socket, 'data');
+  video(delta, 33333);
+  assert.ok((await next)[0].includes(delta));
+  assert.equal((await api.videoOutput('videoOutputClients')).clients[0].connectedAt, client.connectedAt);
+  assert.equal((await mode(true)).clients, 1);
+  const stopped = await api.videoOutput('videoOutputStop');
+  assert.equal(stopped.pureMode, false);
+  assert.deepEqual(gates, [true, false, true, false]);
+});
+
+test('idle local recovery restores just the last GOP, never forwards it to TCP or to a new session', async t => {
+  const { port, release } = await reserve();
+  await release();
+  const active = session();
+  const events = [];
+  const service = createVideoOutputService({
+    currentSession: () => active, replayPreview: packet => events.push(packet),
+    onChanged: state => events.push(state.pureMode),
+  });
+  t.after(service.close);
+  const video = (data, pts) => service.onDeviceEvent('video', { attempt: 1, packet: { data, pts } });
+  video(config, 0);
+  await service.call('videoOutputStart', { port, pureMode: true });
+  video(key, 0);
+  video(delta, 33333);
+  video(key, 66666);
+  video(delta, 99999);
+  await new Promise(resolve => setTimeout(resolve, 210));
+  events.length = 0;
+  await service.call('videoOutputSetPureMode', { pureMode: false });
+  assert.equal(events[0], false);
+  assert.equal(events[1].packet.config, true);
+  assert.deepEqual(events.slice(2).map(({ replay, packet }) => [replay, packet.pts]), [[true, 66666], [false, 99999]]);
+  assert.equal((await service.call('videoOutputStats')).frames, 4);
+  await service.call('videoOutputSetPureMode', { pureMode: true });
+  events.length = 0;
+  active.screenId = 'new';
+  service.onDeviceEvent('geometry', { attempt: 1, screen: active.screen });
+  assert.deepEqual(events, [false]);
+});
