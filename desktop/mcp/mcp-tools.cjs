@@ -107,6 +107,7 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
   const definitions = [];
   const t = translator(locale);
   const hasHost = Object.hasOwn(actions, 'listPlugins');
+  const hasSelection = Object.hasOwn(actions, 'getUserSelection') && typeof actions.getUserSelection === 'function';
   const hasSequences = Object.hasOwn(actions, 'sequence') && typeof actions.sequence === 'function';
   const hasVideoOutput = Object.hasOwn(actions, 'videoOutput') && typeof actions.videoOutput === 'function';
   const hasLibraryDialog = typeof libraryDialog === 'function';
@@ -198,6 +199,11 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
         : '请先通过 install_plugin 安装设备插件，或用 set_plugin_enabled 启用已有设备插件，重启后调用 list_devices。',
     {
       tools: definitions.map(tool => tool.name),
+      ...(hasSelection && {
+        userSelection: locale === 'en'
+          ? 'When the user refers to a selected item, call get_user_selection first. If selection is null, ask the user to select it on the desktop. stepIndex and checkIndex start at 0. stepNumber and checkNumber start at 1 as shown in the UI. If dirty is true, only identifiers and positions are available. Wait for the user to save, then read the selection again. Before editing, verify the target with get_view_details or get_sequence. For save_sequence, check the revision and preserve the other steps.'
+          : '用户提到选中项时先调用 get_user_selection。selection 为 null 时，请用户在桌面端选中目标。stepIndex 和 checkIndex 从 0 开始，stepNumber 和 checkNumber 对应界面上从 1 开始的编号。dirty 为 true 时只提供标识和位置，等用户保存后重新读取。修改前用 get_view_details 或 get_sequence 核对目标。调用 save_sequence 时核对 revision，保留其他步骤。',
+      }),
       ...(hasVideoOutput && {
         obs: locale === 'en'
           ? 'Use video_output_obs_detect to check local OBS without changing scenes. obsPort is the WebSocket port (default 4455). Only when ready and explicitly authorized may you call video_output_obs_connect for the selected device. It starts output as needed and adds or reuses a Media Source in the current program scene. In OBS, enable the server and authentication under Tools → WebSocket Server Settings. Enter passwords only in the FramePilot desktop app. For busy or unsupported OBS, use manual setup. Check the scene before retrying an interrupted request.'
@@ -233,6 +239,7 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
       }),
       testing: t('先用 link_views 登记带 targetId 的跳转，再传 linkId 调用 execute_step 或 run_test。仅 passed 表示验证通过。sent_unconfirmed 表示可能已点击，请检查现场，勿重复提交。navigate_to_view 可用 dryRun=true 先查看路径。'),
       examples: {
+        ...(hasSelection && { get_user_selection: {} }),
         ...(hasVideoOutput && {
           video_output_obs_detect: { obsPort: defaultObsPort },
           video_output_obs_connect: { deviceId: 'USB-12', obsPort: defaultObsPort },
@@ -276,6 +283,15 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
     });
     return reply('下载后保存为 harmony-mirror-mcp/SKILL.md。', { artifact }, [resourceLink(artifact)]);
   });
+
+  if (hasSelection) {
+    add('get_user_selection', '只读查询用户在桌面端选中的视图、序列、步骤或断言检查项，无需连接设备', z.strictObject({}), async () => {
+      const { selection } = await actions.getUserSelection();
+      const message = !selection ? '桌面端当前没有选中项。'
+        : selection.dirty ? '选中项有未保存的更改，请等用户保存后重新读取。' : '已读取用户选中项。';
+      return reply(message, { selection });
+    });
+  }
 
   add('list_devices', '列出当前设备插件发现的设备和正在投屏的设备', {}, async () => {
     const { devices, activeDeviceId } = await actions.listDevices();

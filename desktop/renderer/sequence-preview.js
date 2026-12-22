@@ -1,7 +1,7 @@
 'use strict';
 
 // The outline is a sibling of the video canvas. Only the local preview sees it.
-function createSequencePreview(el, readRegion, expand) {
+function createSequencePreview(el, readRegion, expand, selectCheck) {
   const screen = document.getElementById('screen');
   const stage = document.getElementById('stage');
   const overlay = el('overlay');
@@ -103,6 +103,7 @@ function createSequencePreview(el, readRegion, expand) {
   function cycle(direction) {
     const checks = current.checks;
     show(current, (checks.indexOf(check) + direction + checks.length) % checks.length, true);
+    selectCheck(current, check);
     if (!current.fields.hidden) check.item.scrollIntoView({ block: 'nearest' });
   }
   el('prev').addEventListener('click', () => cycle(-1));
@@ -110,6 +111,7 @@ function createSequencePreview(el, readRegion, expand) {
   el('clear').addEventListener('click', clear);
   el('locate').addEventListener('click', () => {
     const index = current.checks.indexOf(check);
+    selectCheck(current, check);
     expand(current, true, index);
     check.item.scrollIntoView({ block: 'nearest' });
   });

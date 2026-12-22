@@ -49,7 +49,7 @@ function activity() {
 }
 
 function traceDesktop(name, handler, args) {
-  if (['version', 'mcp-config', 'activity-list'].includes(name)) return handler(...args);
+  if (['version', 'mcp-config', 'activity-list', 'set-user-selection'].includes(name)) return handler(...args);
   if (name === 'sequence-call' && args[0] === 'sequenceStatus') return handler(...args);
   if (name === 'video-output-call' && args[0] === 'videoOutputStatus') return handler(...args);
   const command = ['view-call', 'sequence-call', 'video-output-call'].includes(name) ? args[0] : name === 'control' ? args[1]?.kind ?? name : name;
@@ -166,6 +166,7 @@ function mcpConfig() {
 
 handle('view-call', (name, args) => mirror.view(name, args));
 handle('sequence-call', (name, args) => mirror.sequence(name, args));
+handle('set-user-selection', target => mirror.setUserSelection(target));
 handle('video-output-call', (name, args) => {
   if (name === 'videoOutputObsDetect' || name === 'videoOutputObsConnect') {
     // Keep OBS credentials out of the serializable CLI/MCP command contract.
@@ -337,7 +338,9 @@ app.whenReady().then(async () => {
   window.on('page-title-updated', event => event.preventDefault());
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', event => event.preventDefault());
+  window.webContents.on('did-start-loading', () => mirror.setUserSelection(null));
   window.webContents.on('render-process-gone', () => {
+    mirror.setUserSelection(null);
     void mirror.releaseInput().catch(error => console.error(error.message));
   });
   window.loadFile(path.join(__dirname, '../renderer/index.html'));
@@ -345,6 +348,7 @@ app.whenReady().then(async () => {
     void mirror.releaseInput().catch(error => console.error(error.message));
   });
   window.on('closed', () => {
+    mirror.setUserSelection(null);
     window = null;
     app.quit();
   });

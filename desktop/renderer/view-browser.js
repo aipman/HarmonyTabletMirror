@@ -6,7 +6,7 @@ function templateColorWeightText(feature) {
 }
 
 // Each level has a fixed scroll step. Its visible width can change without moving the scroll bar.
-function createViewBrowser({ chooseApp, chooseView, register, edit, followLink }) {
+function createViewBrowser({ chooseApp, chooseView, register, edit, followLink, selectView }) {
   const tree = document.getElementById('view-tree');
   const track = document.getElementById('view-track');
   const columns = document.getElementById('view-columns');
@@ -112,6 +112,17 @@ function createViewBrowser({ chooseApp, chooseView, register, edit, followLink }
   new MutationObserver(updateDevice).observe(devicePicker, { childList: true });
   tablet.mcpSession(updateDevice);
 
+  const selectable = [];
+
+  function markSelection(target) {
+    for (const { button, viewId, features } of selectable) {
+      const active = target?.kind === 'view' && target.viewId === viewId &&
+        (features ? features.some(item => item.featureId === target.featureId) : !target.featureId);
+      if (active) button.dataset.userSelected = 'true';
+      else delete button.dataset.userSelected;
+    }
+  }
+
   function render({ apps, appId, trail, matches, partial, focusLast }) {
     const oldScroll = new Map([...columns.children].map(column => [column.dataset.key, column.lastElementChild.scrollTop]));
     const oldPosition = tree.scrollLeft;
@@ -122,6 +133,15 @@ function createViewBrowser({ chooseApp, chooseView, register, edit, followLink }
     const views = new Map();
     for (const app of apps) {
       for (const view of app.views) views.set(view.viewId, { ...view, appId: app.appId });
+    }
+
+    // Capture intent before any async navigation. Rendering a match or restoring focus must not select it.
+    selectable.length = 0;
+    function selectableView(button, view, features) {
+      const { viewId } = view;
+      selectable.push({ button, viewId, features });
+      const source = view.appId ? view : views.get(viewId);
+      button.addEventListener('click', () => selectView(source, features?.[0]), { capture: true });
     }
 
     function column(key, title, context) {
@@ -174,6 +194,7 @@ function createViewBrowser({ chooseApp, chooseView, register, edit, followLink }
 
     function viewEntry(list, view, subtitle) {
       const button = row(list, view.name, subtitle, () => chooseView(view.viewId), view.viewId);
+      selectableView(button, view);
       button.dataset.viewId = view.viewId;
       if (current?.viewId === view.viewId) button.setAttribute('aria-current', 'true');
       if (view.description) button.title = view.description;
@@ -238,6 +259,7 @@ function createViewBrowser({ chooseApp, chooseView, register, edit, followLink }
 
     for (const [index, { view, links }] of trail.entries()) {
       const list = column('view/' + view.viewId, view.name, view.appId === '@device' ? t('设备视图') : view.appId);
+      selectableView(list.previousElementSibling, view);
       highlight(list.previousElementSibling, view);
       if (view.description) list.append(textNode('p', view.description));
       section(list, t('视图特征'));
@@ -249,7 +271,8 @@ function createViewBrowser({ chooseApp, chooseView, register, edit, followLink }
           templateColorWeightText(item),
           t(hmtI18n.viewSearchModes[item.params.searchMode ?? 'auto']),
           t('阈值 {score}%', { score: Math.round(item.params.threshold * 100) })].filter(Boolean).join(' · ');
-        row(list, label, summary, () => edit(view.viewId, item.featureId), item.featureId);
+        const button = row(list, label, summary, () => edit(view.viewId, item.featureId), item.featureId);
+        selectableView(button, view, [item]);
       }
       if (!features.length) list.append(textNode('p', t('暂无特征')));
       section(list, t('按钮目标'));
@@ -257,7 +280,8 @@ function createViewBrowser({ chooseApp, chooseView, register, edit, followLink }
         const variants = view.features.filter(item => item.targetId === target.targetId);
         const states = new Set(variants.map(item => [item.state, templateColorWeightText(item)].filter(Boolean).join(' ')));
         const summary = [...states, target.draft && t('待验证')].filter(Boolean).join(' · ');
-        row(list, target.targetId, summary, () => edit(view.viewId, variants[0]?.featureId), target.targetId);
+        const button = row(list, target.targetId, summary, () => edit(view.viewId, variants[0]?.featureId), target.targetId);
+        selectableView(button, view, variants);
       }
       if (!view.targets.length) list.append(textNode('p', t('暂无按钮')));
       section(list, t('跳转关系'));
@@ -270,10 +294,13 @@ function createViewBrowser({ chooseApp, chooseView, register, edit, followLink }
         const button = row(list, title, [scope, link.action, link.targetId, link.fromState].filter(Boolean).join(' · '),
           () => followLink(index, other.viewId), other.viewId);
         button.dataset.linkedView = other.viewId;
+        selectableView(button, other);
         highlight(button, other);
         if (other.viewId === trail[index + 1]?.view.viewId) button.setAttribute('aria-current', 'true');
       }
-      row(list, t('管理视图'), '', () => edit(view.viewId), 'edit').classList.add('view-add');
+      const manage = row(list, t('管理视图'), '', () => edit(view.viewId), 'edit');
+      manage.classList.add('view-add');
+      manage.addEventListener('click', () => selectView(view));
     }
 
     track.style.width = 'calc(100% + ' + (fragment.childElementCount - 1) * step + 'px)';
@@ -290,5 +317,5 @@ function createViewBrowser({ chooseApp, chooseView, register, edit, followLink }
     if (focusLast) centerColumn(columns.childElementCount - 1);
   }
 
-  return { render, revealMatches };
+  return { render, revealMatches, markSelection };
 }

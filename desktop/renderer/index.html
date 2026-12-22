@@ -17,6 +17,7 @@
   <script defer src="mcp-panel.js"></script>
   <script defer src="video-output-panel.js"></script>
   <script defer src="plugin-panel.js"></script>
+  <script defer src="user-selection.js"></script>
   <script defer src="sequence-preview.js"></script>
   <script defer src="sequence-panel.js"></script>
   <script defer src="view-browser.js"></script>
@@ -26,7 +27,13 @@
 </head>
 <body>
   <header>
-    <h1><span data-i18n>帧控台</span> <span id="version"></span></h1>
+    <div class="app-caption">
+      <h1><span data-i18n>帧控台</span> <span id="version"></span></h1>
+      <div id="user-selection" hidden>
+        <span id="user-selection-label" role="status"></span>
+        <button id="user-selection-clear" type="button" aria-label="清除当前选择" data-i18n-aria>×</button>
+      </div>
+    </div>
     <div class="device-tools">
       <label for="device" class="visually-hidden" data-i18n>设备</label>
       <select id="device" disabled><option value="" data-i18n>正在查找设备</option></select>

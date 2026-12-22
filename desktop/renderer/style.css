@@ -13,6 +13,20 @@ header, footer {
 header { flex-wrap: wrap; background: #181c20; border-bottom: 1px solid #2b333a; }
 h1 { margin: 0; font-size: 16px; font-weight: 650; white-space: nowrap; }
 #version { color: #a8b2ba; font-size: 12px; font-weight: 500; margin-left: 5px; }
+.app-caption { display: flex; align-items: center; gap: 10px; flex: 1 1 240px; min-width: 0; max-width: 100%; }
+#user-selection {
+  display: flex; align-items: center; min-width: 0; max-width: min(38vw, 330px);
+  color: #c3e1ff; border: 1px solid #426a8d; background: #1d3449; border-radius: 7px;
+  padding-left: 9px; font-size: 12px;
+}
+#user-selection-label { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+#user-selection-clear { min-height: 26px; padding: 1px 8px; background: transparent; border: 0; font-size: 16px; }
+#user-selection-clear:hover { color: white; background: #345571; }
+#view-tree button[data-user-selected], #view-feature[data-user-selected],
+#sequence-picker[data-user-selected], #sequence-steps li[data-user-selected], .sequence-check[data-user-selected] {
+  box-shadow: inset 3px 0 #7bc3ff, inset 0 0 0 1px #7bc3ff94;
+}
+#view-selection[data-user-selected] { color: #9cd1ff; }
 .device-tools { flex-wrap: wrap; justify-content: flex-end; }
 .device-tools, nav { display: flex; align-items: center; gap: 8px; }
 button, select {

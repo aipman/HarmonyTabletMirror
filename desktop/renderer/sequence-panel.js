@@ -4,7 +4,7 @@
   const el = name => document.getElementById('sequence-' + name);
   const call = (name, args = {}) => tablet.sequenceCall(name, args);
   const panel = el('panel');
-  const preview = createSequencePreview(el, readRegion, expand);
+  const preview = createSequencePreview(el, readRegion, expand, selectItem);
   const types = {
     recognize_view: '识别视图', assert_frame: '画面断言', tap: '点击', swipe: '持续移动', long_press: '长按',
     wait: '等待', execute_step: '验证点击', system_key: '系统按键', hdc: 'HDC 操作',
@@ -25,6 +25,47 @@
   let progress;
   let timer;
   let generation = 0;
+
+  function editorSelection() {
+    const target = userSelection.current();
+    return target && target.kind !== 'view' && target.sequenceId === selected?.sequenceId &&
+      target.revision === selected?.revision ? target : null;
+  }
+
+  function markSelection() {
+    const target = editorSelection();
+    delete el('picker').dataset.userSelected;
+    if (target?.kind === 'sequence') el('picker').dataset.userSelected = 'true';
+    rows.forEach((row, index) => {
+      const active = target?.stepIndex === index;
+      if (active) row.item.dataset.userSelected = 'true';
+      else delete row.item.dataset.userSelected;
+      row.checks?.forEach((check, i) => {
+        if (active && target.checkIndex === i) check.item.dataset.userSelected = 'true';
+        else delete check.item.dataset.userSelected;
+      });
+    });
+  }
+  userSelection.watch(markSelection);
+
+  function selectItem(row, check) {
+    const stepIndex = row && rows.indexOf(row);
+    const checkIndex = check && row.checks.indexOf(check);
+    if (stepIndex === -1 || checkIndex === -1) return;
+    const target = { kind: row ? 'step' : 'sequence', ...revision(), dirty: dirty || !selected };
+    const labels = [];
+    if (row) {
+      target.stepIndex = stepIndex;
+      labels.push(t('第 {index} 步', { index: stepIndex + 1 }));
+    }
+    if (check) {
+      target.checkIndex = checkIndex;
+      labels.push(t('检查项 {index}', { index: checkIndex + 1 }));
+    }
+    if (target.dirty) labels.push(t('未保存'));
+    labels.push(selected?.name ?? t('新建序列'));
+    userSelection.select(target, labels.join(' / '));
+  }
 
   function node(tag, text = '') {
     const item = document.createElement(tag);
@@ -108,6 +149,7 @@
     el('empty').hidden = !!rows.length;
     el('count').textContent = t('{count} 步', { count: rows.length });
     preview.refresh();
+    markSelection();
     controls();
   }
 
@@ -258,13 +300,18 @@
         update();
         edit();
         preview.show(step, checks.length - 1);
+        selectItem(step, checks.at(-1));
         checks.at(-1).expected.focus();
       }
     });
     function append(check) {
-      const locate = () => preview.show(step, checks.indexOf(row), true);
+      const locate = () => {
+        selectItem(step, row);
+        preview.show(step, checks.indexOf(row), true);
+      };
       const row = makeCheck(check, () => {
         edit();
+        selectItem(step, row);
         preview.show(step, checks.indexOf(row));
       }, () => {
         if (checks.length < 2) return;
@@ -272,6 +319,7 @@
         checks.splice(index, 1);
         update();
         edit();
+        selectItem(step);
         preview.show(step, Math.min(index, checks.length - 1));
       });
       row.item.addEventListener('focusin', locate);
@@ -310,7 +358,10 @@
     fields.className = 'sequence-fields';
     const number = node('span');
     number.className = 'sequence-index';
-    const heading = button(t(types[type]), () => expand(row, fields.hidden));
+    const heading = button(t(types[type]), () => {
+      selectItem(row);
+      expand(row, fields.hidden);
+    });
     heading.className = 'sequence-select';
     const summary = node('small');
     heading.append(summary);
@@ -318,13 +369,17 @@
     outcome.className = 'sequence-result';
     const row = { item, number, heading, fields, outcome, read };
     const edit = () => { describe(); change(); };
-    const { inputs, field, read: readFields } = formFields(fields, edit);
+    const { inputs, field, read: readFields } = formFields(fields, () => { edit(); selectItem(row); });
+    item.addEventListener('click', event => {
+      if (!event.target.closest('button, .sequence-check')) selectItem(row);
+    });
     let checks;
     const move = direction => {
       const index = rows.indexOf(row);
       rows.splice(index, 1);
       rows.splice(index + direction, 0, row);
       change();
+      selectItem(row);
       order();
       item.scrollIntoView({ block: 'nearest' });
     };
@@ -336,6 +391,7 @@
       if (preview.active(row)) preview.clear();
       rows.splice(rows.indexOf(row), 1);
       change();
+      selectItem();
       order();
     });
     remove.className = 'view-remove';
@@ -436,7 +492,10 @@
     el('picker').title = el('picker').textContent;
     const entries = catalog.filter(entry => entry.name.toLowerCase().includes(query)).map(entry => {
       const item = button(entry.name, action(async () => {
-        if (discard()) await select(entry.sequenceId);
+        if (!discard()) return;
+        const before = userSelection.current();
+        await select(entry.sequenceId);
+        if (userSelection.current() === before) selectItem();
       }));
       item.append(node('small', t('{count} 步', { count: entry.stepCount })));
       item.setAttribute('aria-current', String(entry.sequenceId === selected?.sequenceId));
@@ -458,7 +517,10 @@
     el('editor').scrollTop = 0;
     showList();
     order();
-    preview.show(rows.find(row => row.checks), 0, true);
+    const target = editorSelection();
+    const row = target?.kind === 'step' && !target.dirty ? rows[target.stepIndex] : undefined;
+    preview.show(row ?? rows.find(entry => entry.checks), target?.checkIndex ?? 0, true);
+    row?.item.scrollIntoView({ block: 'nearest' });
     status(libraryUnavailable ? t('视图库读取失败，仍可编辑步骤。已有视图和跳转标识将保留。') : '', libraryUnavailable);
   }
 
@@ -473,6 +535,8 @@
       return;
     }
     await select((entry ?? catalog[0])?.sequenceId);
+    const target = userSelection.current();
+    if (target && target.kind !== 'view' && (!editorSelection() || target.dirty)) userSelection.clear();
   }
 
   async function load() {
@@ -514,8 +578,13 @@
       }
     }
     return action(async () => {
+      const target = editorSelection();
       selected = await call('saveSequence', { ...revision(), name, description: el('description').value.trim(), steps });
       dirty = false;
+      if (target && userSelection.current() === target) {
+        const row = rows[target.stepIndex];
+        selectItem(row, row?.checks?.[target.checkIndex]);
+      }
       await refresh();
       status(t('序列已保存'));
     })();
@@ -662,10 +731,14 @@
     status(t('已合并导入。分组 {groups} · 视图 {views} · 跳转 {links} · 序列 {sequences}', result.counts));
   }));
   el('new').addEventListener('click', action(async () => {
-    if (discard()) await select();
+    if (!discard()) return;
+    await select();
+    selectItem();
   }));
-  el('name').addEventListener('input', change);
-  el('description').addEventListener('input', change);
+  for (const key of ['name', 'description']) el(key).addEventListener('input', () => {
+    change();
+    selectItem();
+  });
   el('add').addEventListener('click', action(async () => {
     if (rows.length >= 128) return;
     const type = el('type').value;
@@ -676,6 +749,7 @@
     const row = makeRow({ type });
     rows.push(row);
     change();
+    selectItem(row);
     order();
     expand(row, true);
   }));
@@ -697,6 +771,7 @@
   }));
   function close() {
     if (busy || !discard()) return;
+    if (editorSelection()?.dirty) userSelection.clear();
     dirty = false;
     progress = undefined;
     clearTimeout(timer);
@@ -716,5 +791,10 @@
       el('picker').focus();
     } else close();
   });
-  tablet.sequenceChanged(() => !panel.hidden && action(() => refresh())());
+  tablet.sequenceChanged(change => {
+    if (!panel.hidden) return action(() => refresh())();
+    const target = editorSelection();
+    if (target && target.sequenceId === change?.sequenceId &&
+        (change.removed || target.revision !== change.revision)) userSelection.clear();
+  });
 })();

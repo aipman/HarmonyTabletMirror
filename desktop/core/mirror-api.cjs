@@ -3,6 +3,7 @@
 const path = require('node:path');
 const { createViewService } = require('./views/view-service.cjs');
 const { createSequenceService } = require('./sequences/sequence-service.cjs');
+const { createUserSelection } = require('./user-selection.cjs');
 const { createVideoOutputService } = require('./video-output/video-output-service.cjs');
 const { visionError } = require('../contracts/errors.cjs');
 
@@ -46,6 +47,7 @@ function createMirrorApi({
     currentSession, withInput, views, onChanged: onSequenceChanged,
   });
   const library = require('./library/library-service.cjs').createLibraryService({ views, sequences, file, sequenceFile });
+  const selection = createUserSelection({ view: views.call, sequence: sequences.call });
 
   async function capture(request, signal) {
     signal?.throwIfAborted();
@@ -111,7 +113,7 @@ function createMirrorApi({
     ...(plugins && { listPlugins: plugins.list }),
     listDevices: async () => ({ devices: await listDevices(), activeDeviceId: currentSession()?.id ?? null }),
     capture, captureReference, setKeepAwake, view: views.call, sequence: sequences.call,
-    videoOutput: output.call, library, close,
+    videoOutput: output.call, library, ...selection, close,
   };
 }
 

@@ -72,7 +72,56 @@ test('help gives the normal device workflow and skill is downloadable without em
   assert.equal(downloaded.content.at(-1).uri, 'hmt://artifacts/test');
 });
 
+test('desktop selection is optional and is not inferred from device activity', async () => {
+  const { declarations, invoke } = fixture();
+  const { structuredContent: help } = await invoke('help');
+  assert.equal(declarations.has('get_user_selection'), false);
+  assert.equal('userSelection' in help, false);
+  assert.equal('get_user_selection' in help.examples, false);
+});
+
 for (const locale of ['zh-CN', 'en']) {
+  test(`reads live desktop selections without a device and explains draft handling in ${locale}`, async () => {
+    let selection = null;
+    let reads = 0;
+    const tools = createMcpTools({
+      listPlugins: () => ({ activeDevice: null }),
+      async getUserSelection() { reads++; return { selection }; },
+    }, {}, locale);
+    const byName = new Map(tools.map(tool => [tool.name, tool]));
+    const tool = byName.get('get_user_selection');
+    const { structuredContent: help } = await byName.get('help').handler();
+    assert.equal(reads, 0);
+    assert.ok(help.tools.includes(tool.name));
+    assert.equal(byName.has('set_user_selection'), false);
+    assert.deepEqual(tool.inputSchema.parse(help.examples[tool.name]), {});
+    assert.equal(tool.inputSchema.safeParse({ viewId: 'other' }).success, false);
+    for (const term of ['get_user_selection', 'stepIndex', 'checkNumber', 'dirty', 'get_sequence', 'revision']) {
+      assert.ok(help.userSelection.includes(term), term);
+    }
+    const empty = await tool.handler();
+    assert.equal(empty.structuredContent.ok, true);
+    assert.equal(empty.structuredContent.selection, null);
+    selection = { kind: 'view', viewId: 'home', featureId: 'caption', view: { name: 'Home' } };
+    const view = await tool.handler();
+    assert.deepEqual(view.structuredContent.selection, selection);
+    selection = {
+      kind: 'step', sequenceId: 'all', revision: 2, stepIndex: 0, stepNumber: 1, checkIndex: 1, checkNumber: 2,
+    };
+    const check = { kind: 'text', expected: 'Menu' };
+    selection = { ...selection, step: { type: 'assert_frame', checks: [{ kind: 'text', expected: 'Home' }, check] }, check };
+    const result = await tool.handler();
+    assert.deepEqual(JSON.parse(result.content[0].text).selection, selection);
+    selection = { kind: 'step', sequenceId: 'all', stepIndex: 0, stepNumber: 1, dirty: true };
+    const draft = await tool.handler();
+    assert.deepEqual(draft.structuredContent.selection, selection);
+    assert.match(draft.structuredContent.message, locale === 'zh-CN' ? /保存/ : /save/);
+    for (const text of [tool.description, help.userSelection, empty.structuredContent.message, view.structuredContent.message]) {
+      assert.equal(/\p{Script=Han}/u.test(text), locale === 'zh-CN', text);
+    }
+    assert.equal(reads, 4);
+  });
+
   test(`downloaded ${locale} skill covers published tools and uses valid automation examples`, async () => {
     let guide;
     const tools = createMcpTools({ sequence() {}, videoOutput() {} }, {

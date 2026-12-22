@@ -6,7 +6,8 @@
   const rows = new Map();
   const statuses = { running: '执行中', completed: '已完成', failed: '调用失败', interrupted: '已中断' };
   const operations = {
-    help: '查看帮助', download_skill: '下载技能', list_devices: '查看设备', devices: '查看设备',
+    help: '查看帮助', download_skill: '下载技能', get_user_selection: '读取用户选中项',
+    list_devices: '查看设备', devices: '查看设备',
     connect: '连接投屏', disconnect: '断开投屏', capture_frame: '抓取当前帧', record_video: '录制屏幕',
     tap: '点击', long_press: '长按', swipe: '滑动', touch: '触控', control: '控制设备',
     keyboard: '键盘输入', input_text: '输入文字', system_key: '系统按键', key: '系统按键',

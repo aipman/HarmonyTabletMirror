@@ -29,10 +29,12 @@ function panel(data = [], locale = 'en') {
   const calls = [];
   const screen = { ...node('canvas'), hidden: true };
   const stage = node('section');
-  const document = { createElement: node, getElementById: id => ({ screen, stage })[id] ?? ui[id.slice(9)] };
+  const selection = { 'user-selection': node('div'), 'user-selection-label': node('span'), 'user-selection-clear': node('button') };
+  const document = { createElement: node, getElementById: id => ({ screen, stage, ...selection })[id] ?? ui[id.slice(9)] };
   ui.panel.hidden = true;
   const state = { confirm: true, result: { status: 'passed', steps: [] } };
   const tablet = {
+    async setUserSelection(target) { state.target = structuredClone(target); },
     sequenceChanged(callback) { state.changed = callback; },
     async viewCall(method) {
       if (state.libraryError) throw new Error('broken library');
@@ -55,12 +57,12 @@ function panel(data = [], locale = 'en') {
     },
   };
   const window = { confirm: () => state.confirm, addEventListener(type, fn) { state[type] = fn; } };
-  runInNewContext(read('sequence-preview.js') + '\n' + read('sequence-panel.js'), {
+  runInNewContext(['user-selection.js', 'sequence-preview.js', 'sequence-panel.js'].map(read).join('\n'), {
     ResizeObserver: class { constructor(fn) { state.resize = fn; } observe() {} },
     tablet, window, document, t: translator(locale), message: error => error.message,
     setTimeout(fn) { state.poll = fn; return 1; }, clearTimeout() {},
   });
-  return { ui, calls, state, data, tablet, screen, stage };
+  return { ui, calls, state, data, tablet, screen, stage, selection };
 }
 
 function edit(field, value) {
@@ -374,4 +376,61 @@ test('search selects a saved sequence and failed results locate the original che
   assert.match(ui.expectation.text, /Alpha/);
   ui.close.onclick();
   assert.equal(ui.overlay.hidden, true);
+});
+
+test('desktop selection follows explicit step and check clicks, never preview, refresh or playback', async () => {
+  const { ui, selection, state } = panel([{ sequenceId: 'abc', name: 'Order', revision: 3, steps: [
+    { type: 'wait', durationMs: 10 },
+    { type: 'assert_frame', checks: [
+      { kind: 'text', expected: 'First' }, { kind: 'text', expected: 'Second' },
+    ] },
+  ] }]);
+  await ui.open.onclick();
+  assert.equal(ui.inspector.hidden, false);
+  assert.equal(state.target, undefined);
+  await ui.list.children[0].onclick();
+  assert.equal(state.target.kind, 'sequence');
+  const step = ui.steps.children[1];
+  step.all.find(button => button.className === 'sequence-select').onclick();
+  assert.deepEqual(state.target, { kind: 'step', sequenceId: 'abc', revision: 3, stepIndex: 1, dirty: false });
+  assert.equal(step.dataset.userSelected, 'true');
+  ui.next.onclick();
+  assert.equal(state.target.checkIndex, 1);
+  assert.match(selection['user-selection-label'].text, /Step 2.*Check 2/);
+  const chosen = state.target;
+  await state.changed({ sequenceId: 'elsewhere' });
+  assert.equal(ui.marker.text, '2 · 2');
+  state.result = { status: 'failed', failedIndex: 1, steps: [{ status: 'passed' },
+    { status: 'failed', checks: [{ index: 0, kind: 'text', status: 'failed', expected: 'First' }] }] };
+  await ui.run.onclick();
+  assert.equal(ui.marker.text, '2 · 1');
+  assert.equal(state.target, chosen);
+  ui.close.onclick();
+  assert.equal(state.target, chosen);
+  await ui.open.onclick();
+  assert.equal(ui.marker.text, '2 · 2');
+  selection['user-selection-clear'].onclick();
+  assert.equal(state.target, null);
+  assert.equal(selection['user-selection'].hidden, true);
+  assert.equal(ui.steps.children[1].dataset.userSelected, undefined);
+});
+
+test('draft positions never publish field values, and save rebinds to the new revision', async () => {
+  const { ui, state, data } = panel([{ sequenceId: 'abc', name: 'Update', revision: 1, steps: [
+    { type: 'assert_frame', checks: [{ kind: 'text', expected: 'Start' }] },
+    { type: 'wait', durationMs: 40 },
+  ] }]);
+  await ui.open.onclick();
+  const step = ui.steps.children[0];
+  step.all.find(item => item.className === 'sequence-select').onclick();
+  edit(step.all.find(field => field.name === 'expected'), 'unsaved value');
+  assert.deepEqual(state.target, { kind: 'step', sequenceId: 'abc', revision: 1, dirty: true, stepIndex: 0, checkIndex: 0 });
+  step.all.find(item => item.textContent === '↓').onclick();
+  assert.equal(state.target.stepIndex, 1);
+  assert.equal(state.target.dirty, true);
+  await ui.save.onclick();
+  assert.deepEqual(state.target, { kind: 'step', sequenceId: 'abc', revision: 2, dirty: false, stepIndex: 1 });
+  data[0].revision++;
+  await state.changed({ sequenceId: 'abc', revision: 3 });
+  assert.equal(state.target, null);
 });

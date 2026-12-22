@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "com.harmonytabletmirror.capture",
     "vendor": "local",
-    "versionCode": 24,
-    "versionName": "1.0.23",
+    "versionCode": 25,
+    "versionName": "1.0.24",
     "icon": "$media:app_icon",
     "label": "$string:app_name"
   }

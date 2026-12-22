@@ -36,7 +36,7 @@ function panel(locale) {
 }
 
 test('uses localized labels for each MCP tool and its desktop and CLI aliases', () => {
-  const commands = new Set(createMcpTools({}, {}).map(tool => tool.name));
+  const commands = new Set(createMcpTools({ getUserSelection() {} }, {}).map(tool => tool.name));
   for (const [tool] of sequenceTools) commands.add(tool);
   const aliases = [...viewTools, ...sequenceTools, ...videoOutputTools];
   for (const [tool] of videoOutputTools) commands.add(tool);
