@@ -1,14 +1,16 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { installCapture, installAndLaunchCapture, captureBundle } = require('../../../desktop/plugins/harmony-usb/install.cjs');
+const { windowsSystemTool } = require('../../../desktop/plugins/harmony-usb/host-tools.cjs');
 
 const hap = '/tmp/capture debug.hap';
+const unpacker = process.platform === 'win32' ? windowsSystemTool('tar.exe') : '/usr/bin/unzip';
 
 function fixture({ bundle = captureBundle, result = 'App install path:/tmp/capture debug.hap, queuesize:0, msg:install bundle successfully.\nAppMod finish', usb = true, launch = 'start ability successfully.' } = {}) {
   const commands = [];
   const run = async (file, args) => {
     commands.push([file, ...args]);
-    if (file === '/usr/bin/unzip') {
+    if (file === unpacker) {
       return { stdout: JSON.stringify({ app: { bundleName: bundle }, module: { name: 'entry' } }) };
     }
     return { stdout: args[2] === 'shell' ? launch : result };
@@ -20,6 +22,7 @@ function fixture({ bundle = captureBundle, result = 'App install path:/tmp/captu
 test('installs the selected capture HAP on the exact authorized USB tablet', async () => {
   const dependencies = fixture();
   await installCapture('hdc', 'USB-1', hap, dependencies);
+  assert.deepEqual(dependencies.commands[0], [unpacker, process.platform === 'win32' ? '-xOf' : '-p', hap, 'module.json']);
   assert.deepEqual(dependencies.commands[1], ['hdc', '-t', 'USB-1', 'install', '-r', hap]);
 });
 

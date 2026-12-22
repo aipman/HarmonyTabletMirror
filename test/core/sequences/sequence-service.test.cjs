@@ -29,16 +29,19 @@ function fake(t, overrides = {}) {
 
 test('sequence CRUD needs no views or device and never creates a view database', async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'fp-sequences-'));
-  t.after(() => fs.rm(root, { recursive: true, force: true }));
   const file = path.join(root, 'visual-views.sqlite');
   const changes = [];
   const api = createMirrorApi({ file, onSequenceChanged: change => changes.push(change) });
+  let second;
+  t.after(async () => {
+    await second?.close();
+    await fs.rm(root, { recursive: true, force: true });
+  });
   const saved = await api.sequence('saveSequence', { name: 'daily', steps: [wait, tap] });
   await api.close();
   assert.equal(changes[0].sequenceId, saved.sequenceId);
   assert.deepEqual(await fs.readdir(root), ['step-sequences.sqlite']);
-  const second = createMirrorApi({ file });
-  t.after(() => second.close());
+  second = createMirrorApi({ file });
   assert.equal((await second.sequence('listSequences', {})).sequences[0].stepCount, 2);
   const args = { sequenceId: saved.sequenceId };
   const result = await second.sequence('runSequence', args);

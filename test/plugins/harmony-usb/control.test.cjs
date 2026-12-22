@@ -5,6 +5,7 @@ const path = require('node:path');
 const test = require('node:test');
 
 const { sendControl } = require('../../../desktop/plugins/harmony-usb/control.cjs');
+const { launchWithNode } = require('./node-fixture.cjs');
 
 async function fakeHdc(t, { stdout = '', stderr = '', status = 0 } = {}) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'tablet-control-'));
@@ -18,6 +19,7 @@ async function fakeHdc(t, { stdout = '', stderr = '', status = 0 } = {}) {
     process.stderr.write(${JSON.stringify(stderr)});
     process.exitCode = ${status};
   `, { mode: 0o700 });
+  launchWithNode(t, executable);
   return { executable, receipt };
 }
 

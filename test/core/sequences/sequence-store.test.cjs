@@ -10,8 +10,19 @@ const { openSequenceStore } = require('../../../desktop/core/sequences/sequence-
 
 function temporaryFile(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'framepilot-steps-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  return path.join(root, 'profile', 'sequences.sqlite');
+  const file = path.join(root, 'profile', 'sequences.sqlite');
+  const stores = [];
+  t.after(() => {
+    // Windows requires all handles to be closed before unlinking the file.
+    for (const store of stores) store.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  function open() {
+    const store = openSequenceStore(file);
+    stores.push(store);
+    return store;
+  }
+  return { file, open };
 }
 
 const example = {
@@ -25,8 +36,8 @@ const example = {
 };
 
 test('an ordered sequence survives reopening independently of the view library', t => {
-  const file = temporaryFile(t);
-  const store = openSequenceStore(file);
+  const { file, open } = temporaryFile(t);
+  const store = open();
   const saved = store.save(example);
   store.close();
   assert.match(saved.sequenceId, /^[0-9a-f-]{36}$/);
@@ -36,8 +47,7 @@ test('an ordered sequence survives reopening independently of the view library',
   assert.deepEqual(saved.steps, example.steps);
   assert.deepEqual(fs.readdirSync(path.dirname(file)), ['sequences.sqlite']);
 
-  const reopened = openSequenceStore(file);
-  t.after(() => reopened.close());
+  const reopened = open();
   const { steps, ...summary } = saved;
   assert.deepEqual(reopened.list(), { sequences: [summary] });
   assert.deepEqual(reopened.get(saved), saved);
@@ -65,11 +75,9 @@ test('latest edits sort first even within one millisecond and duplicate names ke
 });
 
 test('stale revisions cannot overwrite or delete edits made through a second handle', t => {
-  const file = temporaryFile(t);
-  const a = openSequenceStore(file);
-  t.after(() => a.close());
-  const b = openSequenceStore(file);
-  t.after(() => b.close());
+  const { open } = temporaryFile(t);
+  const a = open();
+  const b = open();
   const original = a.save(example);
   const current = b.save({ ...original, name: '保留此版本' });
   assert.throws(() => a.save(original), { code: 'SEQUENCE_CONFLICT' });
@@ -84,20 +92,19 @@ test('stale revisions cannot overwrite or delete edits made through a second han
 });
 
 test('an unrelated SQLite file cannot be initialized or modified as a sequence store', t => {
-  const file = temporaryFile(t);
+  const { file, open } = temporaryFile(t);
   fs.mkdirSync(path.dirname(file));
   const db = new DatabaseSync(file);
   db.exec('CREATE TABLE views (id TEXT PRIMARY KEY); PRAGMA user_version = 1');
   db.close();
   const before = fs.readFileSync(file);
-  assert.throws(() => openSequenceStore(file), { code: 'STORE_VERSION' });
+  assert.throws(open, { code: 'STORE_VERSION' });
   assert.deepEqual(fs.readFileSync(file), before);
 });
 
 test('failed writes roll back and the handle closes safely even after an error', t => {
-  const file = temporaryFile(t);
-  const store = openSequenceStore(file);
-  t.after(() => store.close());
+  const { file, open } = temporaryFile(t);
+  const store = open();
   const saved = store.save(example);
   const db = new DatabaseSync(file);
   try {
@@ -115,13 +122,12 @@ test('failed writes roll back and the handle closes safely even after an error',
 });
 
 test('an unreadable database or damaged sequence reports a clear error without losing the rest', t => {
-  const file = temporaryFile(t);
+  const { file, open } = temporaryFile(t);
   fs.mkdirSync(path.dirname(file));
   fs.writeFileSync(file, 'broken'.repeat(100));
-  assert.throws(() => openSequenceStore(file), { code: 'SEQUENCE_STORE_FAILED' });
+  assert.throws(open, { code: 'SEQUENCE_STORE_FAILED' });
   fs.unlinkSync(file);
-  const store = openSequenceStore(file);
-  t.after(() => store.close());
+  const store = open();
   const broken = store.save(example);
   const valid = store.save(example);
   const db = new DatabaseSync(file);
