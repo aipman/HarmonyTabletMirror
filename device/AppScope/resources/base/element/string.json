@@ -1,12 +1,16 @@
 {
   "string": [
     { "name": "app_name", "value": "Harmony USB Mirror" },
-    { "name": "pc_client_version", "value": "Compatible desktop version 0.1.31" },
+    { "name": "pc_client_version", "value": "Compatible desktop version 0.1.32" },
     { "name": "capture_version", "value": "Capture app version %1$s" },
     { "name": "capture_instructions", "value": "Connect to your computer by USB. Click Connect on the computer, then allow screen recording on this device." },
     { "name": "capture_start", "value": "Start mirroring" },
+    { "name": "capture_audio", "value": "Capture device audio" },
+    { "name": "capture_audio_hint", "value": "Send app audio to your computer for OBS and recordings. The microphone stays off. The system or individual apps may restrict audio capture." },
+    { "name": "capture_audio_legacy_hint", "value": "This system cannot repeat still frames. OBS audio may pause when the screen is still." },
     { "name": "capture_continuous", "value": "Keep sending still frames" },
     { "name": "capture_continuous_hint", "value": "Useful for OBS. May increase power use. Start video output separately on the computer." },
+    { "name": "capture_continuous_audio_hint", "value": "Automatically enabled during audio capture to keep OBS audio playing on still screens. May increase power use." },
     { "name": "capture_stop", "value": "Stop mirroring" },
     { "name": "capture_idle", "value": "Ready to start" },
     { "name": "capture_starting", "value": "Starting the USB mirroring listener" },
@@ -34,6 +38,10 @@
     { "name": "capture_encoder_failed", "value": "H.264 encoding failed (error %1$d)" },
     { "name": "capture_system_failed", "value": "System screen recording failed (error %1$d)" },
     { "name": "capture_active", "value": "Mirroring through USB · H.264 hardware encoding" },
+    { "name": "capture_active_audio", "value": "Mirroring through USB · Device audio capture enabled" },
+    { "name": "capture_audio_failed", "value": "Mirroring with audio failed (error %1$d). Turn off Capture device audio and reconnect." },
+    { "name": "capture_audio_disconnected", "value": "The computer disconnected. Check that your desktop version supports audio, or turn off Capture device audio and reconnect." },
+    { "name": "capture_audio_missing", "value": "Video is still streaming, but no device audio has arrived. Check that the app is playing audio and allows capture." },
     { "name": "capture_permission_canceled", "value": "Screen recording permission was canceled" },
     { "name": "capture_system_stopped", "value": "The system stopped screen recording" },
     { "name": "capture_background_failed", "value": "Could not start background screen recording: %1$s" }

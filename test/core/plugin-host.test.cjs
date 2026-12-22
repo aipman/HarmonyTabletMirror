@@ -30,12 +30,13 @@ test('video output independently observes a device plugin without taking over pr
   const { start, write, bundled } = await setup(t);
   await write('demo.video', 'device', `
     exports.createDevice = ({ onEvent }) => {
-      const current = { id: 'id', attempt: 5, screen: { width: 500, height: 360 } };
+      const current = { id: 'id', attempt: 5, screen: { width: 500, height: 360, audio: true } };
       return {
         currentSession: () => current, close() {}, listDevices: () => [],
         actions: { connect() {
           onEvent('geometry', { attempt: 5, screen: current.screen });
           onEvent('video', { attempt: 5, packet: { pts: 0, data: Buffer.from('0000016742001e00000168ce06', 'hex') } });
+          onEvent('audio', { attempt: 5, packet: { pts: 0, data: Buffer.from([1, 0, 2, 0]) } });
         } },
       };
     };`, {}, bundled);
@@ -45,8 +46,10 @@ test('video output independently observes a device plugin without taking over pr
   const api = createMirrorApi({ device });
   t.after(() => api.close());
   await api.connect();
-  assert.deepEqual(preview, ['geometry', 'video']);
+  assert.deepEqual(preview, ['geometry', 'video', 'audio']);
   const status = await api.videoOutput('videoOutputStatus');
+  assert.equal(status.audioReceived, true);
+  assert.equal(status.audio, false);
   assert.equal(status.available, true);
   assert.equal(status.enabled, false);
   assert.equal(status.width, 500);
@@ -54,12 +57,12 @@ test('video output independently observes a device plugin without taking over pr
   const unsubscribe = device.subscribe(name => observed.push(name));
   device.pausePreview(true);
   await api.connect();
-  assert.deepEqual(preview.slice(2), ['geometry']);
-  assert.deepEqual(observed, ['geometry', 'video']);
+  assert.deepEqual(preview.slice(3), ['geometry']);
+  assert.deepEqual(observed, ['geometry', 'video', 'audio']);
   device.pausePreview(false);
   device.replayPreview({ attempt: 5, replay: false });
   assert.equal(preview.at(-1), 'video');
-  assert.deepEqual(observed, ['geometry', 'video']);
+  assert.deepEqual(observed, ['geometry', 'video', 'audio']);
   unsubscribe();
 });
 

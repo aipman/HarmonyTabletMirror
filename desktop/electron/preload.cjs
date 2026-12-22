@@ -50,6 +50,7 @@ contextBridge.exposeInMainWorld('tablet', {
   control: (attempt, action) => ipcRenderer.invoke('control', attempt, action),
   geometry: listener => observe('geometry', listener),
   video: listener => observe('video', listener),
+  audio: listener => observe('audio', listener),
   rgbaFrame: listener => observe('rgba-frame', listener),
   ended: listener => observe('ended', listener),
 });

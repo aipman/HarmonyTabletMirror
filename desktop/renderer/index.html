@@ -8,7 +8,10 @@
   <link rel="stylesheet" href="style.css">
   <script defer src="../shared/i18n.js"></script>
   <script defer src="../shared/avc.js"></script>
+  <script defer src="audio-playback.js"></script>
+  <script defer src="../shared/audio-waveform.js"></script>
   <script defer src="renderer.js"></script>
+  <script defer src="waveform-panel.js"></script>
   <script defer src="../shared/view-viewport.js"></script>
   <script defer src="capture-renderer.js"></script>
   <script defer src="mcp-panel.js"></script>
@@ -88,6 +91,7 @@
       <canvas id="screen" tabindex="0" aria-label="设备画面，点击后可使用键盘，按 Control 加 Escape 退出键盘控制" data-i18n-aria hidden></canvas>
       <div id="recognition-outline" aria-hidden="true" hidden><span></span></div>
     </section>
+    <canvas id="audio-waveform" role="img" aria-label="设备音频波形，左、右声道最近 6 秒，最新声音在右侧" data-i18n-aria hidden></canvas>
     <nav aria-label="设备按键" data-i18n-aria>
       <button type="button" data-key="back" disabled data-i18n>返回</button>
       <button type="button" data-key="home" disabled data-i18n>主页</button>
@@ -96,6 +100,11 @@
       <button type="button" data-key="volumeDown" disabled data-i18n>音量 −</button>
       <button type="button" data-key="volumeUp" disabled data-i18n>音量 +</button>
       <button type="button" data-key="power" disabled data-i18n>电源</button>
+      <div id="video-output-monitor" hidden>
+        <label><span data-i18n>电脑播放音量</span><input id="video-output-volume" type="range" min="0" max="100" value="100" disabled></label>
+        <output id="video-output-level" for="video-output-volume">100%</output>
+        <label><input type="checkbox" id="video-output-muted" disabled><span data-i18n>电脑静音</span></label>
+      </div>
       <div class="display-modes" role="group" aria-label="画面显示方式" data-i18n-aria>
         <button type="button" id="display-original" aria-label="原始大小（1:1）" data-i18n-aria aria-pressed="false">1:1</button>
         <button type="button" id="display-fit" aria-label="等比适应完整画面" data-i18n-aria aria-pressed="true">
@@ -141,17 +150,22 @@
     <div class="view-layout">
       <div class="video-output-summary">
         <strong id="video-output-state" role="status"></strong>
-        <span data-i18n>H.264 · MPEG-TS / TCP · 无音频</span>
+        <span id="video-output-codecs"></span>
       </div>
       <div class="view-row">
         <label><span data-i18n>视频输出端口</span><input id="video-output-port" type="number" min="1024" max="65535" required></label>
         <button type="button" id="video-output-toggle" aria-describedby="video-output-privacy" disabled data-i18n>开启视频输出</button>
         <label class="video-output-mode">
           <input type="checkbox" id="video-output-pure">
-          <span><strong data-i18n>纯净模式</strong><span data-i18n>仅输出视频，暂停本地预览、截图、识别和录像。</span></span>
+          <span><strong data-i18n>纯净模式</strong><span data-i18n>保留输出，暂停本地画面、声音、截图、识别和录像。</span></span>
         </label>
       </div>
-      <p id="video-output-privacy" data-i18n>开启后，本机其他程序可读取设备画面。断开投屏时自动停止输出。</p>
+      <div class="video-output-audio">
+        <label><input type="checkbox" id="video-output-audio" disabled><span data-i18n>向 OBS 输出声音</span></label>
+        <span id="video-output-audio-state"></span>
+        <span data-i18n>电脑播放独立于 OBS，可在投屏画面下方调节音量。</span>
+      </div>
+      <p id="video-output-privacy" data-i18n>开启输出后，本机程序可读取画面及所选音轨。断开投屏时自动停止输出。</p>
       <dl id="video-output-stats" hidden>
         <div><dt data-i18n>分辨率</dt><dd id="video-output-size"></dd></div>
         <div><dt data-i18n>帧率</dt><dd id="video-output-fps"></dd></div>
@@ -200,7 +214,9 @@
         </section>
       </div>
       <details class="video-output-help">
-        <summary data-i18n>OBS 连接失败或画面黑屏？</summary>
+        <summary data-i18n>OBS 连接失败、黑屏或没有声音？</summary>
+        <p data-i18n>先在设备端打开「采集设备内部声音」再投屏。开启输出前勾选「向 OBS 输出声音」。更改音轨需先停止输出。</p>
+        <p data-i18n>电脑音量和静音仅影响本机播放。请在 OBS 混音器调节直播音量。若旧媒体源仍无声，请清空其 FFmpeg 选项并重启该源。</p>
         <p data-i18n>检测失败时，确认 OBS 已启动并应用了服务器设置。WebSocket 端口用于控制 OBS，须与视频输出端口不同。</p>
         <p data-i18n>检查「输入」是否为当前输出地址，「输入格式」是否为 mpegts。让设备画面变化几秒，等待关键帧。</p>
         <p data-i18n>静止画面黑屏时，可在鸿蒙采集端开启「静止画面持续送帧」后重新投屏。</p>

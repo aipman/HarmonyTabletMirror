@@ -21,7 +21,7 @@ async function checkOutput(client, request) {
 
 // Probe and attach use the same checks. No application settings are read from
 // disk. The password is only needed for the lifetime of the local handshake.
-async function setupObs({ obsPort, password, signal, url, attach, beforeAttach, open = openObs }) {
+async function setupObs({ obsPort, password, signal, url, audio = false, attach, beforeAttach, open = openObs }) {
   let client;
   let writing = false;
   const result = { supported: false };
@@ -70,7 +70,8 @@ async function setupObs({ obsPort, password, signal, url, attach, beforeAttach, 
           sceneName, inputName, inputKind: media, sceneItemEnabled: true,
           inputSettings: {
             is_local_file: false, input: url, input_format: 'mpegts', reconnect_delay_sec: 1,
-            ffmpeg_options: 'probesize=32 analyzeduration=1 fpsprobesize=0',
+            // A 32-byte probe can miss the audio stream before its first PES.
+            ...(!audio && { ffmpeg_options: 'probesize=32 analyzeduration=1 fpsprobesize=0' }),
           },
         });
       // Apply bounds only to the new scene item. Preserve existing crops,

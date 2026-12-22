@@ -43,6 +43,8 @@ test('validates capture requests before doing any work in the renderer', async (
   const ipc = new EventEmitter();
   await assert.rejects(requestCapture(target, { kind: 'frame', quality: 'raw' }, { ipc }), /画质/);
   await assert.rejects(requestCapture(target, { kind: 'video', durationSeconds: 61 }, { ipc }), /60/);
+  await assert.rejects(requestCapture(target, { kind: 'video', durationSeconds: 2, includeAudio: 1 }, { ipc }), /includeAudio/);
+  await assert.rejects(requestCapture(target, { kind: 'frame', includeAudio: true }, { ipc }), /includeAudio/);
   await assert.rejects(requestCapture(target, { kind: 'video', durationSeconds: '2' }, { ipc }), /秒/);
   assert.deepEqual(target.messages, []);
 });

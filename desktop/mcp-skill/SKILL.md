@@ -23,6 +23,14 @@ description: Use when an agent needs to operate a USB-connected HarmonyOS device
 
 不超过 8 MiB 的文件可以把 `artifact.uri` 交给支持 MCP 资源的客户端调用 `resources/read`。较大的录像用 `artifact.url` 下载，并附带 MCP 接入时使用的 Bearer 头。需要把录屏或截图作为证据时，先下载并保存。临时文件闲置 30 分钟或服务关闭后失效。`download_skill` 用相同方式提供本文件。
 
+## 本机播放和音量
+
+1. 设备端开启「采集设备内部声音」再投屏，帧控台即可播放，无需打开 OBS 或启动视频输出。麦克风保持关闭。用 `video_output_status` 查看设备是否支持本次内录（`audioAvailable`）、本次会话是否收到音频数据（`audioReceived`）、本机音量和静音（`monitorVolume`、`monitorMuted`）。静音样本也算音频数据，不能据此断言用户已听到声音。
+2. `video_output_set_monitor` `{"volume":60,"muted":false}` 只影响电脑播放，音量为 0 至 100 的整数。参数至少提供一项。调节设备系统音量请用设备按键。纯净模式会暂停本机声音。
+3. 新开启的输出和录像默认无声。仅在用户要求且 `audioAvailable=true` 时，给 `video_output_start`、`video_output_obs_connect` 或 `record_video` 传 `includeAudio:true`。已开启的输出省略此参数将保留现有音轨，`audio` 表示当前输出是否含音轨。更换音轨前须经用户同意停止该输出。带声媒体源使用默认探测设置，FFmpeg 选项留空。
+
+只需判断是否有声音时，调用 `video_output_audio_waveform` `{"columns":60}`，无需截屏或录制。最近 6 秒按从旧到新分列，`left` 和 `right` 分别为左右声道的有符号 16 位最小值、最大值交替数组。静音播放不影响波形，纯净模式暂停波形。缺失数据和静音都显示为零。
+
 ## 向本机 OBS Studio 输出视频
 
 ### 检测与一键接入
@@ -36,7 +44,7 @@ description: Use when an agent needs to operate a USB-connected HarmonyOS device
 
 ### 手动配置和输出控制
 
-1. 用 `video_output_list` 查看支持的输出方式，用 `video_output_status` 检查是否已开启。若 `available=false`，先确认当前投屏已收到 H.264 视频。仅在用户要求共享画面时开启。运行期间，帧控台所在电脑上的应用无需令牌即可读取无声 H.264 视频。
+1. 用 `video_output_list` 查看支持的输出方式，用 `video_output_status` 检查是否已开启。若 `available=false`，先确认当前投屏已收到 H.264 视频。仅在用户要求共享画面时开启。运行期间，帧控台所在电脑上的应用无需令牌即可读取视频和所选音轨。
 2. 调用 `list_devices`，核对 `activeDeviceId` 与用户选定的设备一致。将示例中的 USB-12 替换为这个 ID，再调用 `video_output_start` `{"deviceId":"USB-12","port":38766}`。端口可省略，默认 38766，可选 1024 至 65535。
 3. 手动添加无需 WebSocket。在同一电脑的 OBS 中点「源 → ＋ → 媒体」（媒体源），取消「本地文件」，将返回的 `url` 填入「输入」，「输入格式」填 `mpegts`。两项也可从帧控台「手动添加媒体源」分别复制。地址仅监听 127.0.0.1。不要填写 MCP 地址或令牌。
 4. 查 `video_output_status` 的 `enabled`、`ready` 和 `clients`，分别确认服务开启、视频就绪和接收端数量。刚开启时若 `ready=false`，等待下一关键帧。静止画面可能暂时没有新帧。用 `video_output_clients` 查看连接，`video_output_stats` 检查帧率、码率和丢帧。连接数无法证明 OBS 已解码显示，需在 OBS 预览区核对。

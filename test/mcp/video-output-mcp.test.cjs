@@ -31,13 +31,16 @@ test('HTTP MCP validates video output options before calling the API and reports
   const tools = (await client.listTools()).tools;
   const call = (name, args) => client.callTool({ name, arguments: args });
   for (const args of [{ host: '0.0.0.0' }, { port: 1023 }, { port: 65536 }, { port: 1024.5 },
-    { port: '38766' }, { deviceId: '' }, { dryRun: true }, { pureMode: 'true' }]) {
+    { port: '38766' }, { deviceId: '' }, { dryRun: true }, { pureMode: 'true' }, { includeAudio: 'false' }]) {
     assert.ok((await call('video_output_start', args)).isError);
   }
   for (const args of [{}, { pureMode: 1 }, { pureMode: true, port: 38766 }]) {
     assert.ok((await call('video_output_set_pure_mode', args)).isError);
   }
   assert.ok((await call('video_output_stop', { port: 38766 })).isError);
+  for (const args of [{}, { volume: -1 }, { volume: 101 }, { muted: 'true' }, { volume: 42, port: 4455 }]) {
+    assert.ok((await call('video_output_set_monitor', args)).isError);
+  }
   for (const name of ['video_output_obs_detect', 'video_output_obs_connect']) {
     for (const args of [{ password: 'refused' }, { host: 'example.org' }, { obsPort: 0 }, { obsPort: 65536 }]) {
       assert.ok((await call(name, args)).isError);
@@ -46,10 +49,11 @@ test('HTTP MCP validates video output options before calling the API and reports
   assert.ok((await call('video_output_obs_detect', { pureMode: true })).isError);
   assert.equal(calls.length, 0);
   const options = {
-    video_output_start: { deviceId: 'USB-12', port: 38766, pureMode: true },
+    video_output_start: { deviceId: 'USB-12', port: 38766, pureMode: true, includeAudio: true },
+    video_output_set_monitor: { volume: 60, muted: false },
     video_output_set_pure_mode: { pureMode: false },
     video_output_obs_detect: { obsPort: 4455 },
-    video_output_obs_connect: { obsPort: 4456, deviceId: 'USB-12', port: 38888, pureMode: true },
+    video_output_obs_connect: { obsPort: 4456, deviceId: 'USB-12', port: 38888, pureMode: true, includeAudio: true },
   };
   for (const [name, method] of videoOutputTools) {
     const { description, inputSchema } = tools.find(tool => tool.name === name);

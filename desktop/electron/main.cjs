@@ -312,6 +312,8 @@ app.whenReady().then(async () => {
     sequence: (name, args, context) => activity().run('cli', '', name, () => mirror.sequence(name, args, context)),
     videoOutput: (name, args, context) => activity().run('cli', '', name, () => mirror.videoOutput(name, args, context)),
     capture: signal => activity().run('cli', '', 'capture_view_reference', () => mirror.captureReference(signal)),
+    recordVideo: (options, signal) => activity().run('cli', '', 'record_video', () =>
+      mirror.capture({ ...options, kind: 'video' }, signal)),
   }).catch(error => {
     console.error('View CLI unavailable:', error.code || error.message);
   });

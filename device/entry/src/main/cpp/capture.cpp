@@ -36,6 +36,12 @@ constexpr int32_t FRAME_RATE = 30;
 constexpr std::size_t MAX_PACKET = 8 * 1024 * 1024;
 constexpr std::size_t MAX_QUEUED_PACKETS = 12;
 constexpr std::size_t MAX_QUEUED_BYTES = 12 * 1024 * 1024;
+constexpr std::size_t MAX_AUDIO_PACKETS = 8;
+
+int64_t MonotonicMicros()
+{
+    return std::chrono::duration_cast<std::chrono::microseconds>(Clock::now().time_since_epoch()).count();
+}
 
 class Socket {
 public:
@@ -97,7 +103,7 @@ public:
         }
     }
 
-    bool Start(bool continuousFrames)
+    bool Start(bool continuousFrames, bool captureAudio)
     {
         if (active_) {
             return false;
@@ -105,7 +111,8 @@ public:
         if (worker_.joinable()) {
             worker_.join();
         }
-        continuousFrames_ = continuousFrames;
+        captureAudio_ = captureAudio;
+        continuousFrames_ = continuousFrames || captureAudio;
         stopping_ = false;
         active_ = true;
         SetStatus("capture_starting");
@@ -185,7 +192,7 @@ private:
         if (!StartEncoder(display)) {
             return;
         }
-        const auto hello = hmt::Hello(width_, height_, display.width, display.height);
+        const auto hello = hmt::Hello(width_, height_, display.width, display.height, captureAudio_);
         if (!Send(peer.Get(), hello.data(), hello.size())) {
             Finish("capture_video_disconnected");
             return;
@@ -307,19 +314,31 @@ private:
         OH_AVScreenCaptureConfig config{};
         config.captureMode = OH_CAPTURE_HOME_SCREEN;
         config.dataType = OH_ORIGINAL_STREAM;
+        if (captureAudio_) {
+            config.audioInfo.innerCapInfo = {hmt::AUDIO_SAMPLE_RATE, hmt::AUDIO_CHANNELS, OH_ALL_PLAYBACK};
+            const auto callback = OH_AVScreenCapture_SetDataCallback(capture_, OnCaptureData, this);
+            if (callback != AV_SCREEN_CAPTURE_ERR_OK) {
+                Finish("capture_audio_failed", callback);
+                return false;
+            }
+        }
         config.videoInfo.videoCapInfo.videoFrameWidth = width_;
         config.videoInfo.videoCapInfo.videoFrameHeight = height_;
         config.videoInfo.videoCapInfo.videoSource = OH_VIDEO_SOURCE_SURFACE_RGBA;
         const auto init = OH_AVScreenCapture_Init(capture_, config);
         if (init != AV_SCREEN_CAPTURE_ERR_OK) {
-            Finish("capture_initialization_failed", init);
+            Finish(captureAudio_ ? "capture_audio_failed" : "capture_initialization_failed", init);
             return false;
         }
-        OH_AVScreenCapture_SetMicrophoneEnabled(capture_, false);
+        const auto mic = OH_AVScreenCapture_SetMicrophoneEnabled(capture_, false);
+        if (captureAudio_ && mic != AV_SCREEN_CAPTURE_ERR_OK) {
+            Finish("capture_audio_failed", mic);
+            return false;
+        }
         OH_AVScreenCapture_SetCanvasRotation(capture_, true);
         const auto start = OH_AVScreenCapture_StartScreenCaptureWithSurface(capture_, surface_);
         if (start != AV_SCREEN_CAPTURE_ERR_OK) {
-            Finish("capture_surface_start_failed", start);
+            Finish(captureAudio_ ? "capture_audio_failed" : "capture_surface_start_failed", start);
             return false;
         }
         captureStarted_ = true;
@@ -352,12 +371,18 @@ private:
         auto nextCheck = Clock::now() + 300ms;
         const auto firstFrameDeadline = Clock::now() + 75s;
         bool firstFrameSent = false;
+        auto audioDeadline = Clock::time_point::max();
+        bool missingAudio = false;
         while (!stopping_) {
             if (Clock::now() >= nextCheck) {
                 Display current;
                 if (current.Read() && !display.Matches(current)) {
                     Finish("capture_orientation_changed");
                     return;
+                }
+                if (captureAudio_ && !missingAudio && Clock::now() >= audioDeadline) {
+                    SetStatus("capture_audio_missing");
+                    missingAudio = true;
                 }
                 nextCheck = Clock::now() + 300ms;
             }
@@ -373,24 +398,70 @@ private:
                     packet = std::move(queue_.front());
                     queue_.pop_front();
                     queueBytes_ -= packet.data.size();
+                } else if (firstFrameSent && !audioQueue_.empty()) {
+                    packet = std::move(audioQueue_.front());
+                    audioQueue_.pop_front();
                 }
             }
             if (!packet.data.empty()) {
                 const auto header = hmt::FrameHeader(static_cast<uint32_t>(packet.data.size()), packet.flags, packet.pts);
                 if (!Send(fd, header.data(), header.size()) || !Send(fd, packet.data.data(), packet.data.size())) {
-                    Finish("capture_usb_too_slow");
+                    Finish(captureAudio_ && !firstFrameSent ? "capture_audio_disconnected" : "capture_usb_too_slow");
                     return;
                 }
-                firstFrameSent = firstFrameSent || (packet.flags & hmt::KEY);
+                if (!firstFrameSent && (packet.flags & hmt::KEY)) {
+                    firstFrameSent = true;
+                    if (captureAudio_) {
+                        audioDeadline = Clock::now() + 3s;
+                        std::lock_guard lock(mutex_);
+                        while (!audioQueue_.empty() && audioQueue_.front().pts < packet.pts) {
+                            audioQueue_.pop_front();
+                        }
+                    }
+                } else if (packet.flags == hmt::AUDIO) {
+                    audioDeadline = Clock::now() + 3s;
+                    if (missingAudio) {
+                        SetStatus("capture_active_audio");
+                        missingAudio = false;
+                    }
+                }
                 continue;
             }
 
             pollfd event{fd, POLLIN, 0};
             if (poll(&event, 1, 8) > 0 && event.revents != 0) {
-                Finish("capture_client_disconnected");
+                Finish(captureAudio_ && !firstFrameSent ? "capture_audio_disconnected" : "capture_client_disconnected");
                 return;
             }
         }
+    }
+
+    void PushAudio(OH_AVBuffer *buffer, int64_t timestampNs)
+    {
+        OH_AVCodecBufferAttr attr{};
+        if (stopping_ || !captureAudio_ || !buffer || OH_AVBuffer_GetBufferAttr(buffer, &attr) != AV_ERR_OK ||
+            !hmt::ValidAudioBuffer(attr.offset, attr.size, OH_AVBuffer_GetCapacity(buffer)) ||
+            (attr.flags & AVCODEC_BUFFER_FLAGS_DISCARD)) {
+            return;
+        }
+        const auto *data = OH_AVBuffer_GetAddr(buffer);
+        if (!data) {
+            return;
+        }
+        // AVScreenCapture owns this buffer only for the callback. Copy the
+        // valid samples now and leave release to the callback implementation.
+        Packet packet;
+        packet.flags = hmt::AUDIO;
+        packet.data.assign(data + attr.offset, data + attr.offset + attr.size);
+        std::lock_guard lock(mutex_);
+        if (stopping_) {
+            return;
+        }
+        packet.pts = audioClock_.FromNanoseconds(timestampNs, MonotonicMicros());
+        if (audioQueue_.size() >= MAX_AUDIO_PACKETS) {
+            audioQueue_.pop_front();
+        }
+        audioQueue_.push_back(std::move(packet));
     }
 
     void PushOutput(OH_AVCodec *encoder, uint32_t index, OH_AVBuffer *buffer)
@@ -410,7 +481,9 @@ private:
             } else {
                 packet.flags = ((attr.flags & AVCODEC_BUFFER_FLAGS_SYNC_FRAME) ? hmt::KEY : 0) |
                     ((attr.flags & AVCODEC_BUFFER_FLAGS_CODEC_DATA) ? hmt::CONFIG : 0);
-                packet.pts = static_cast<uint64_t>(std::max<int64_t>(0, attr.pts));
+                if (!captureAudio_) {
+                    packet.pts = static_cast<uint64_t>(std::max<int64_t>(0, attr.pts));
+                }
                 packet.data.assign(data + attr.offset, data + attr.offset + attr.size);
             }
         }
@@ -428,6 +501,11 @@ private:
             std::lock_guard lock(mutex_);
             overflow = queue_.size() >= MAX_QUEUED_PACKETS || queueBytes_ + packet.data.size() > MAX_QUEUED_BYTES;
             if (!stopping_ && !overflow) {
+                // Config-only packets have no presentation time. A combined
+                // key/config packet does carry a picture and advances the clock.
+                if (captureAudio_ && packet.flags != hmt::CONFIG) {
+                    packet.pts = videoClock_.FromMicroseconds(attr.pts, MonotonicMicros());
+                }
                 queueBytes_ += packet.data.size();
                 queue_.push_back(std::move(packet));
             }
@@ -467,6 +545,9 @@ private:
         std::lock_guard lock(mutex_);
         queue_.clear();
         queueBytes_ = 0;
+        audioQueue_.clear();
+        audioClock_ = {};
+        videoClock_ = {};
     }
 
     static void OnEncoderError(OH_AVCodec *, int32_t error, void *context)
@@ -484,7 +565,16 @@ private:
 
     static void OnCaptureError(OH_AVScreenCapture *, int32_t error, void *context)
     {
-        static_cast<Capture *>(context)->Finish("capture_system_failed", error);
+        auto *session = static_cast<Capture *>(context);
+        session->Finish(session->captureAudio_ ? "capture_audio_failed" : "capture_system_failed", error);
+    }
+
+    static void OnCaptureData(OH_AVScreenCapture *, OH_AVBuffer *buffer, OH_AVScreenCaptureBufferType type,
+        int64_t timestampNs, void *context)
+    {
+        if (type == OH_SCREEN_CAPTURE_BUFFERTYPE_AUDIO_INNER) {
+            static_cast<Capture *>(context)->PushAudio(buffer, timestampNs);
+        }
     }
 
     static void OnCaptureState(OH_AVScreenCapture *, OH_AVScreenCaptureStateCode state, void *context)
@@ -492,7 +582,7 @@ private:
         auto *session = static_cast<Capture *>(context);
         switch (state) {
             case OH_SCREEN_CAPTURE_STATE_STARTED:
-                session->SetStatus("capture_active");
+                session->SetStatus(session->captureAudio_ ? "capture_active_audio" : "capture_active");
                 break;
             case OH_SCREEN_CAPTURE_STATE_CANCELED:
                 session->Finish("capture_permission_canceled");
@@ -515,6 +605,9 @@ private:
     CaptureStatus status_{"capture_idle", std::nullopt};
     std::deque<Packet> queue_;
     std::size_t queueBytes_ = 0;
+    std::deque<Packet> audioQueue_;
+    hmt::MediaClock videoClock_;
+    hmt::MediaClock audioClock_;
     int32_t width_ = 0;
     int32_t height_ = 0;
     OH_AVCodec *encoder_ = nullptr;
@@ -523,6 +616,7 @@ private:
     bool encoderStarted_ = false;
     bool captureStarted_ = false;
     bool continuousFrames_ = false;
+    bool captureAudio_ = false;
 };
 
 Capture capture;
@@ -530,13 +624,19 @@ Capture capture;
 napi_value Start(napi_env env, napi_callback_info info)
 {
     bool continuousFrames = false;
-    size_t argc = 1;
-    napi_value arg = nullptr;
-    if (napi_get_cb_info(env, info, &argc, &arg, nullptr, nullptr) == napi_ok && argc == 1) {
-        napi_get_value_bool(env, arg, &continuousFrames);
+    bool captureAudio = false;
+    size_t argc = 2;
+    napi_value args[2]{};
+    if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) == napi_ok) {
+        if (argc >= 1) {
+            napi_get_value_bool(env, args[0], &continuousFrames);
+        }
+        if (argc >= 2) {
+            napi_get_value_bool(env, args[1], &captureAudio);
+        }
     }
     napi_value result = nullptr;
-    napi_get_boolean(env, capture.Start(continuousFrames), &result);
+    napi_get_boolean(env, capture.Start(continuousFrames, captureAudio), &result);
     return result;
 }
 

@@ -38,6 +38,17 @@ let activeDevice = 'harmony.usb';
 const isHarmonyUsb = () => activeDevice === 'harmony.usb';
 let pointer = null;
 let recognizedBounds;
+let monitorLevel = 1;
+
+function setMonitorAudio(volume = 100, muted = false) {
+  monitorLevel = muted ? 0 : Math.max(0, Math.min(100, volume)) / 100;
+  session?.playback?.setVolume(monitorLevel);
+}
+
+function closePlayback(current) {
+  current.playback?.close();
+  current.playback = null;
+}
 
 function message(error) {
   const detail = (error?.message || String(error)).replace(/^Error invoking remote method '[^']+': Error: /, '');
@@ -279,6 +290,7 @@ tablet.activityChanged(entry => {
 });
 
 function closeDecoder(current) {
+  current.playback?.cancelFrames();
   clearTimeout(current.replayTimeout);
   current.flushing = false;
   if (current.decoder && current.decoder.state !== 'closed') current.decoder.close();
@@ -289,8 +301,10 @@ function setPreviewPaused(paused) {
   const current = session;
   if (!current?.screen || current.stopping || !!current.previewPaused === paused) return;
   current.previewPaused = paused;
+  current.audioFailed = false;
   if (paused) {
     clearTimeout(current.firstFrameTimeout);
+    closePlayback(current);
     closeDecoder(current);
     releaseTouch();
     current.firstFrame = false;
@@ -318,6 +332,7 @@ function setPreviewPaused(paused) {
 
 function clear(current, text) {
   if (session !== current) return;
+  closePlayback(current);
   closeDecoder(current);
   clearTimeout(current.firstFrameTimeout);
   session = null;
@@ -341,6 +356,7 @@ async function stop(text = t('已断开')) {
   if (!current || current.stopping) return;
   current.stopping = true;
   buttons();
+  closePlayback(current);
   closeDecoder(current);
   clearTimeout(current.firstFrameTimeout);
   try {
@@ -381,6 +397,7 @@ tablet.mcpSession(({ deviceId, attempt }) => {
 });
 
 function connectedStatus(current) {
+  if (current.audioFailed) return t('无法播放设备音频，请检查本机音频输出');
   if (current.touchError) return t('兼容点击 · 实时触控未就绪 · {error}', { error: current.touchError });
   if (current.touchReady) return t(isHarmonyUsb() ? '投屏中 · USB · 实时触控' : '投屏中 · 实时触控');
   if (!isHarmonyUsb() && !current.touchReconnecting) return t('投屏中');
@@ -424,6 +441,8 @@ tablet.geometry(({ attempt, screen }) => {
   if (session?.id !== attempt || session.stopping) return;
   const current = session;
   clearRecognition();
+  closePlayback(current);
+  current.audioFailed = false;
   current.screen = screen;
   buttons();
   if (current.firstFrame || current.previewPaused) return;
@@ -435,6 +454,28 @@ tablet.geometry(({ attempt, screen }) => {
       void stop(t(harmony ? '未收到 H.264 首帧，请检查设备的录屏状态' : '未收到首帧，请检查设备连接'));
     }
   }, 75_000);
+});
+
+function playbackFailed(current) {
+  if (session !== current || current.previewPaused || current.stopping) return;
+  current.audioFailed = true;
+  closePlayback(current);
+  status.textContent = t('无法播放设备音频，请检查本机音频输出');
+}
+
+tablet.audio?.(({ attempt, packet }) => {
+  const current = session;
+  if (current?.id !== attempt || !current?.screen?.audio || !packet ||
+      current.stopping || current.previewPaused || current.audioFailed) return;
+  try {
+    current.playback ??= createAudioPlayback({
+      level: monitorLevel, draw: frame => draw(current, frame), failed: () => playbackFailed(current),
+    });
+    current.playback.push(packet);
+  } catch {
+    // A missing sound device must never disconnect a working video stream.
+    playbackFailed(current);
+  }
 });
 
 tablet.rgbaFrame?.(({ attempt, data }) => {
@@ -476,6 +517,7 @@ tablet.video(({ attempt, packet, replay }) => {
       const decoder = new VideoDecoder({
         output(frame) {
           if (current.decoder !== decoder || frame.timestamp < 0) frame.close();
+          else if (current.playback) current.playback.present(frame);
           else draw(current, frame);
         },
         error(error) {

@@ -10,6 +10,9 @@ function captureOptions(options) {
   if (!['frame', 'video', 'pixels'].includes(kind)) throw new Error('采集类型必须是单帧或视频');
   if (quality !== 'original' && quality !== 'compressed') throw new Error('请选择原画质或压缩画质');
   if (typeof grayscale !== 'boolean') throw new Error('灰度参数必须是布尔值');
+  if (options.includeAudio !== undefined && (kind !== 'video' || typeof options.includeAudio !== 'boolean')) {
+    throw new Error('仅录像支持布尔参数 includeAudio');
+  }
   if (afterFrameNumber !== undefined) {
     if (kind !== 'pixels' || !Number.isSafeInteger(afterFrameNumber) || afterFrameNumber < 1) {
       throw new Error('仅像素采集支持指定正整数帧号');
@@ -20,7 +23,7 @@ function captureOptions(options) {
   if (!Number.isFinite(durationSeconds) || durationSeconds < 1 || durationSeconds > 60) {
     throw new Error('录像长度必须在 1 至 60 秒之间');
   }
-  return { kind, quality, grayscale, durationSeconds };
+  return { kind, quality, grayscale, durationSeconds, ...(options.includeAudio && { includeAudio: true }) };
 }
 
 function captureResult(result, options) {

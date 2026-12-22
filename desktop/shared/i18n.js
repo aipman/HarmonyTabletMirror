@@ -63,8 +63,8 @@
       'Video output continues. Resuming preview keeps clients connected.',
     '正在等待新的关键帧。画面静止时，请让设备画面动起来。':
       'Waiting for a keyframe. If the screen is still, try changing the picture on the device.',
-    '仅输出视频，暂停本地预览、截图、识别和录像。':
-      'Keep video output on and pause local preview, screenshots, recognition and recording.',
+    '保留输出，暂停本地画面、声音、截图、识别和录像。':
+      'Keep output on. Pause local video, audio, screenshots, recognition and recording.',
     '纯净模式已暂停预览，请先恢复预览再采集画面':
       'Output-only mode has paused the preview. Resume it before capturing the screen.',
     '在输出期间切换纯净模式。开启后暂停本地预览、截图、识别和录像':
@@ -72,8 +72,34 @@
     '已更新纯净模式。': 'Output-only mode updated.',
     ' · {clients} 个连接': ' · {clients} connected',
     'H.264 · MPEG-TS / TCP · 无音频': 'H.264 · MPEG-TS / TCP · No audio',
-    '开启后，本机其他程序可读取设备画面。断开投屏时自动停止输出。':
-      'While output is on, other apps on this computer can read the device screen. Output stops when mirroring ends.',
+    'H.264 · MPEG-TS / TCP · 48 kHz 立体声': 'H.264 · MPEG-TS / TCP · 48 kHz stereo',
+    '向 OBS 输出声音': 'Send audio to OBS',
+    '电脑播放音量': 'Playback volume',
+    '电脑静音': 'Mute locally',
+    '设备音频波形，左、右声道最近 6 秒，最新声音在右侧': 'Device audio waveform. Last six seconds of left and right channels, newest on the right.',
+    '电脑播放独立于 OBS，可在投屏画面下方调节音量。': 'Local playback works independently of OBS. Adjust the volume below the mirrored screen.',
+    '在设备上开启「采集设备内部声音」后重新投屏': 'Enable “Capture device audio” on the device and reconnect',
+    '纯净模式已暂停电脑播放': 'Local playback paused in output-only mode',
+    '已收到设备音频': 'Device audio received',
+    '等待设备音频': 'Waiting for device audio',
+    '开启输出后，本机程序可读取画面及所选音轨。断开投屏时自动停止输出。':
+      'While output is on, local apps can read the video and any selected audio track. Output stops when mirroring ends.',
+    '请先在设备上开启「采集设备内部声音」并重新投屏': 'Enable “Capture device audio” on the device and reconnect first.',
+    '请先停止视频输出再更改音轨': 'Stop video output before changing the audio track.',
+    '无法播放设备音频，请检查本机音频输出': 'Cannot play device audio. Check your computer’s sound output.',
+    '请先在设备上打开『采集设备内部声音』并等待音频数据': 'Enable “Capture device audio” on the device and wait for audio data.',
+    '当前系统无法录制带音频的 WebM 视频': 'This system cannot record WebM with audio.',
+    '设备音频在录像期间中断': 'Device audio stopped during recording.',
+    '设备返回了无效的音频帧长度。': 'The device sent an invalid audio frame length.',
+    '仅录像支持布尔参数 includeAudio': 'Only video recordings accept the boolean includeAudio option.',
+    '仅在用户要求时录入设备内部声音，默认关闭': 'Include device audio only on request. Off by default.',
+    '设置电脑播放音量或静音，保留设备、OBS 和录像的音量':
+      'Set local playback volume or mute, preserving levels on the device, in OBS and in recordings',
+    '已更新电脑播放音量。': 'Local playback settings updated.',
+    '调整电脑播放音量': 'Adjust local playback volume',
+    '读取设备音频波形': 'Read device audio waveform',
+    '读取最近 6 秒的左右声道波形。每列为一对有符号 16 位最小值和最大值，按时间从左到右排列':
+      'Read six seconds of stereo peaks. Each column is a pair of signed 16-bit minimum and maximum values, oldest first.',
     '视频输出端口': 'Video output port',
     '输入': 'Input',
     '输入格式': 'Input Format',
@@ -144,7 +170,11 @@
       'Uncheck Local File. Paste the URL below into Input and enter lowercase mpegts in Input Format. Both fields are required.',
     '保留默认网络缓冲，点「确定」，在 OBS 预览中检查画面。':
       'Keep the default Network Buffering setting, click OK and check the OBS preview.',
-    'OBS 连接失败或画面黑屏？': 'Unable to connect to OBS or seeing a black screen?',
+    'OBS 连接失败、黑屏或没有声音？': 'OBS connection issues, black screen or no sound?',
+    '先在设备端打开「采集设备内部声音」再投屏。开启输出前勾选「向 OBS 输出声音」。更改音轨需先停止输出。':
+      'Enable “Capture device audio” before mirroring and select “Send audio to OBS” before starting output. Stop output to change tracks.',
+    '电脑音量和静音仅影响本机播放。请在 OBS 混音器调节直播音量。若旧媒体源仍无声，请清空其 FFmpeg 选项并重启该源。':
+      'Volume and mute affect local playback only. Use the OBS Audio Mixer for the broadcast. If an existing source stays silent, clear its FFmpeg Options and restart the source.',
     '检测失败时，确认 OBS 已启动并应用了服务器设置。WebSocket 端口用于控制 OBS，须与视频输出端口不同。':
       'If the check fails, start OBS and apply the server settings. Use separate ports for WebSocket control and video output.',
     '检查「输入」是否为当前输出地址，「输入格式」是否为 mpegts。让设备画面变化几秒，等待关键帧。':
@@ -171,8 +201,8 @@
     '正在启动视频输出': 'Starting video output',
     '视频输出已停止': 'Video output is off',
     '列出支持的视频输出方式': 'List supported video outputs',
-    '为当前投屏开启本机 MPEG-TS 视频流，供 OBS 等本机应用读取，无音频':
-      'Start a local MPEG-TS stream of the current mirrored screen for OBS and other local apps. Video only.',
+    '为当前投屏开启本机 MPEG-TS 视频流，供 OBS 等本机应用读取。默认无声，仅在用户要求时附带设备内部声音':
+      'Start a local MPEG-TS stream for OBS and other local apps. Video only by default. Include device audio only on request.',
     '停止本机视频输出并断开所有接收端，保留投屏':
       'Stop local video output and disconnect all receiving clients while keeping mirroring active',
     '查询视频输出地址、就绪状态和接收端数量': 'Get the stream URL, readiness and client count',

@@ -23,22 +23,28 @@
 ## 快速开始
 
 1. 解压并打开适用于本机的帧控台。使用核心版时，先安装设备插件。使用完整版时，可直接将启用 USB 调试的鸿蒙设备接入电脑。
-2. 在帧控台选中设备。首次使用时安装「鸿蒙USB投屏」采集应用，在设备上点「开启投屏」并授权，再在桌面端点「连接」。
-3. 需要 Agent 操作时，在帧控台启用 MCP 服务，复制接入配置到自己的客户端。Bearer 令牌允许读取画面和控制设备，请勿分享或写进仓库。
+2. 在帧控台选中设备。首次使用时安装「鸿蒙USB投屏」采集应用。如需声音，先打开「采集设备内部声音」。在设备上点「开启投屏」，在桌面端点「连接」，按设备提示授权录屏。
+3. 需要 Agent 操作时，在帧控台启用 MCP 服务，复制接入配置到自己的客户端。Bearer 令牌允许读取画面、录制已开启的设备声音和控制设备，请勿分享或写进仓库。
 4. 让 Agent 先调用 `help` 和 `list_plugins`。鸿蒙模式还可调用 `download_skill`。通过 `list_devices` 确认用户明确选定的设备，按需调用 `connect`，再用 `capture_frame` 检查画面。
 
 首次安装、签名依赖和平台环境见 [使用说明](使用说明.md) 或 [English user guide](USAGE.en.md)。旧版指南中的桌面应用名称对应现在的帧控台。
 
+## 在电脑上播放设备声音
+
+帧控台 0.1.32 搭配「鸿蒙USB投屏」1.0.22 支持采集应用播放的声音。采集默认关闭，麦克风始终关闭，系统或应用可能限制内录。开启后重新投屏，帧控台会自动播放声音，按设备时间戳同步画面，无需启动 OBS。
+
+投屏画面下方的 L、R 波形显示最近 6 秒的双声道采样，新声音从右侧向左滚动。「电脑播放音量」和「电脑静音」只影响本机播放。「音量 −」和「音量 +」调节设备音量。OBS 输出和 WebM 录像可分别选择是否带声音。见[声音与录像设置](使用说明.md#在电脑上播放设备声音)。
+
 ## 接入 OBS Studio
 
-连接投屏后，打开帧控台底部的「视频输出」，选择一种接入方式。
+连接投屏后，打开帧控台底部的「视频输出」。新输出默认无声。需要声音时，先勾选「向 OBS 输出声音」，再选择以下一种接入方式。切换音轨前请先停止输出。
 
 - **手动添加媒体源**无需 WebSocket。开启视频输出，在本机 OBS 的「源」中添加「媒体」，取消勾选「本地文件」。用「复制地址」填写「输入」，用「复制格式」填写「输入格式」`mpegts`。
 - **一键接入 OBS**会自动填写这两项。在 OBS「工具 → WebSocket 服务器设置」开启服务和身份认证，点「应用」。从「显示连接信息」复制服务器密码，在帧控台填入 WebSocket 端口（默认 `4455`）和密码。点「检测 OBS」核对场景，再点「一键接入」。帧控台会开启输出，在当前节目场景添加或复用媒体源。密码仅在桌面窗口输入，不写入配置。
 
-输出仅包含设备视频，未采集声音。默认关闭，开启后本机程序无需令牌即可读取。用完可单独关闭输出。
+保留默认「网络缓冲」。带声音时将媒体源的「FFmpeg 选项」留空，在 OBS 混音器调节节目音量。输出默认关闭，开启后本机程序无需令牌即可读取视频及所选音轨。
 
-打开「纯净模式」可以暂停帧控台本地预览和解码，保留 OBS 视频流。点击「恢复预览」或停止输出即可恢复。CLI 与 MCP 共用 `video_output_obs_detect`、`video_output_obs_connect`、`video_output_list`、`video_output_start`、`video_output_set_pure_mode`、`video_output_status`、`video_output_clients`、`video_output_stats` 和 `video_output_stop`。见[操作步骤与静止画面设置](使用说明.md#把设备画面送到-obs-studio)。
+「纯净模式」暂停帧控台本地预览、解码和声音播放，OBS 仍会收到画面和所选音轨。点击「恢复预览」或停止输出可恢复本地播放。桌面端、CLI 和 MCP 共用同一套输出服务。见[操作步骤与静止画面设置](使用说明.md#把设备画面送到-obs-studio)和[CLI 与 MCP 命令](使用说明.md#通过-cli-和-mcp-控制声音与输出)。
 
 ## 软件架构
 
@@ -52,7 +58,8 @@ flowchart TB
   API --> Host["插件管理 · 安装、选择、依赖"]
   API --> Device["设备插件 · 会话、采集、输入"]
   API --> Output["本机视频输出"]
-  Device -->|"H.264 Annex B"| Output
+  Device -->|"H.264 Annex B · 可选 PCM"| Output
+  Device -->|"设备时间戳"| Preview["本地预览 · 声音播放 · WebM 录像"]
   Output -->|"MPEG-TS / TCP"| OBS["OBS 媒体源"]
   API --> Views["视图服务 · 识别、定位、测试"]
   Host -.-> Device
@@ -110,7 +117,7 @@ flowchart TB
 
 ## 鸿蒙完整版功能
 
-- **USB 投屏**。设备端使用 AVScreenCapture 采集画面，硬件编码为 H.264。视频经 USB 传输，桌面端使用 WebCodecs 解码，目标为 30 FPS。
+- **USB 投屏**。设备端使用 AVScreenCapture 采集画面及可选的内部声音，通过 USB 传输硬件编码的 H.264 视频与 PCM 音频。桌面端用 WebCodecs 解码，目标为 30 FPS。
 - **设备控制**。支持点击、长按、连续拖动、键盘输入和系统按键。客户端内置 HDC、USB 库和 UiTest 连续触控组件。
 - **采集应用安装**。可安装已签名的 HAP，或通过内置 DevEco CLI 授权华为账号，再由 DevEco 签名运行时签名并安装。
 - **MCP 接入**。支持查看设备、截图、录屏、输入文字与操作设备。客户端提供 Streamable HTTP 接入信息及工具使用指南。
@@ -158,8 +165,8 @@ flowchart TB
 | 模块 | 技术 | 主要 API 或命令 |
 | --- | --- | --- |
 | 桌面客户端 | Electron、Node.js、JavaScript、HTML、CSS | `BrowserWindow`、`contextBridge`、`ipcMain`、`ipcRenderer` |
-| 桌面视频 | Chromium WebCodecs、Canvas 2D、MediaRecorder | `VideoDecoder` 解码 H.264，`CanvasRenderingContext2D` 绘制和截图，`HTMLCanvasElement.captureStream` 和 `MediaRecorder` 录制 WebM |
-| 本机视频输出 | H.264 Annex B、MPEG-TS、Node.js TCP | [视频输出模块](desktop/core/video-output/) 复用设备码流，通过 `net.createServer` 监听本机回环。OBS 可直接使用媒体源接收，无需另装插件 |
+| 桌面音画与录像 | Chromium WebCodecs、Canvas 2D、Web Audio、MediaRecorder | `VideoDecoder` 解码 H.264，`CanvasRenderingContext2D` 绘制和截图。`AudioContext` 按设备时间戳安排播放，`GainNode` 独立控制电脑音量。`HTMLCanvasElement.captureStream` 和 `MediaRecorder` 录制 WebM，可通过 `createMediaStreamDestination()` 加入 Opus 音轨 |
+| 本机视频输出 | H.264 Annex B、SMPTE ST 302M、MPEG-TS、Node.js TCP | [视频输出模块](desktop/core/video-output/) 直接封装 H.264 码流，可附加 48 kHz 双声道 `s302m` 音轨。`net.createServer` 仅监听本机回环，OBS 媒体源可直接接收 |
 | 视图与按钮识别 | Node.js Worker Threads、Tesseract.js、PNG/JPEG 解码 | `recognize_view`、`locate_view_target`、`probe_view_features`。OCR 模型随包安装，识别在本地进行 |
 | 视图库 | SQLite、Node.js `node:sqlite` | `DatabaseSync` 保存视图、按钮位置和跳转关系，`list_view_library`、`get_view_details` 读取共享数据 |
 | 鸿蒙应用和资源 | ArkTS、ArkUI、AbilityKit、ResourceManager、Node-API、C++17、CMake | `UIAbility.onWindowStageCreate` 加载界面，`bundleManager.getBundleInfoForSelfSync` 读取采集端版本，`resourceManager.getStringByNameSync` 获取本地化文字，Node-API 连接 ArkTS 和 C++ |
@@ -167,8 +174,8 @@ flowchart TB
 | 鸿蒙屏幕采集 | HarmonyOS NDK、AVScreenCapture、NativeWindow | `OH_AVScreenCapture_Create` 和 `OH_AVScreenCapture_Init` 配置采集。`OH_AVScreenCapture_SetStateCallback` 和 `OH_AVScreenCapture_SetErrorCallback` 处理录屏状态及错误。`OH_AVScreenCapture_StartScreenCaptureWithSurface` 把画面送入编码器的输入 Surface，结束时调用 `OH_AVScreenCapture_StopScreenCapture` 和 `OH_AVScreenCapture_Release` |
 | 鸿蒙硬件编码 | AVCodec、AVFormat、AVBuffer | `OH_AVCodec_GetCapabilityByCategory` 选择 H.264 硬件编码器，`OH_VideoEncoder_Configure` 配置编码参数，`OH_VideoEncoder_GetSurface` 获取输入 Surface。编码输出通过 `OH_VideoEncoder_RegisterCallback` 注册的回调送入传输队列 |
 | 鸿蒙显示参数 | Native Display Manager | `OH_NativeDisplayManager_GetDefaultDisplayWidth`、`OH_NativeDisplayManager_GetDefaultDisplayHeight` 和 `OH_NativeDisplayManager_GetDefaultDisplayRotation` 读取设备屏幕尺寸和方向 |
-| 鸿蒙音频设置 | AVScreenCapture 麦克风开关 | `OH_AVScreenCapture_SetMicrophoneEnabled(capture, false)` 关闭麦克风。当前 USB 投屏和 WebM 录制只包含视频画面 |
-| USB 视频传输 | HDC、TCP、HMT1 帧协议 | `hdc fport` 将电脑临时回环端口转发到所选设备的 `127.0.0.1:28711`。Node.js `net.createConnection` 读取带帧长度、标志和时间戳的 H.264 数据 |
+| 鸿蒙内部声音 | AVScreenCapture、AVBuffer | `OH_AVScreenCapture_SetMicrophoneEnabled(capture, false)` 关闭麦克风。启用内录后，`OH_ALL_PLAYBACK` 配合 `OH_AVScreenCapture_SetDataCallback` 只读取 `OH_SCREEN_CAPTURE_BUFFERTYPE_AUDIO_INNER`，格式为 48 kHz 双声道 16 位小端交错 PCM |
+| USB 音画传输 | HDC、TCP、HMT1 / HMT2 | `hdc fport` 将电脑临时回环端口转发到所选设备的 `127.0.0.1:28711`。`net.createConnection` 读取带长度、标志和时间戳的数据包。HMT1 只传 H.264，HMT2 交错传输 H.264 与 PCM，时间戳统一为设备单调时钟微秒 |
 | 设备安装与输入 | HDC、HarmonyOS UiTest | `hdc install` 安装 HAP，`hdc shell uitest uiInput` 发送输入，连续触控使用设备上的 UiTest RPC |
 | MCP | `@modelcontextprotocol/sdk`、Zod、Streamable HTTP | `McpServer`、`StreamableHTTPServerTransport`；工具支持画面采集、控制和安装已签名 HAP |
 | 构建和签名 | npm、Electron Packager、DevEco Studio、Hvigor | `assembleHap` 构建采集 HAP，DevEco CLI 执行账号授权和调试签名材料生成 |
@@ -189,7 +196,7 @@ flowchart TB
 | [`desktop/mcp/`](desktop/mcp/) · [`desktop/cli/`](desktop/cli/) | Streamable HTTP 服务、MCP 工具和本地命令行入口 |
 | [`desktop/shared/`](desktop/shared/) | 多个入口共用的语言资源、配置目录选择和画面范围计算 |
 | [`examples/plugins/`](examples/plugins/) | 可安装的 TypeScript 示例 |
-| [`device/`](device/) | HarmonyOS 采集应用、H.264 编码与传输协议 |
+| [`device/`](device/) | HarmonyOS 采集应用、H.264 编码、内部声音采集与传输协议 |
 | [`scripts/`](scripts/) | 桌面发布包和签名素材的构建脚本 |
 | [`test/`](test/) | 按桌面模块归类的测试，以及检查依赖方向和启动入口的[模块测试](test/desktop-modules.test.cjs) |
 

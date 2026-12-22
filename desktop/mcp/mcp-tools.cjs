@@ -203,8 +203,11 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
           ? 'Use video_output_obs_detect to check local OBS without changing scenes. obsPort is the WebSocket port (default 4455). Only when ready and explicitly authorized may you call video_output_obs_connect for the selected device. It starts output as needed and adds or reuses a Media Source in the current program scene. In OBS, enable the server and authentication under Tools → WebSocket Server Settings. Enter passwords only in the FramePilot desktop app. For busy or unsupported OBS, use manual setup. Check the scene before retrying an interrupted request.'
           : '先用 video_output_obs_detect 只读检测本机 OBS。obsPort 为 WebSocket 端口，默认 4455。仅在 ready 且用户明确授权后，才可对选定设备调用 video_output_obs_connect。它会按需启动输出，在当前节目场景添加或复用媒体源。在 OBS「工具 → WebSocket 服务器设置」开启服务和身份认证，密码仅在帧控台桌面端输入。OBS 忙碌或不支持时改为手动配置。请求中断后先核对场景再重试。',
         videoOutput: locale === 'en'
-          ? 'Check video_output_status first. Share only on request with video_output_start using the selected activeDeviceId as deviceId. Local apps can read H.264 video without audio or a token. Manual OBS setup needs no WebSocket. In Media Source, clear Local File, paste url into Input and set Input Format to mpegts. Check ready and clients. Only set pureMode=true on request. This pauses local preview, screenshots, recognition and recording. Omission preserves the mode and defaults to false on new streams. Restore preview with video_output_set_pure_mode and pureMode=false or stop your stream with video_output_stop.'
-          : '先查 video_output_status。用户要求共享时，将选定的 activeDeviceId 作为 deviceId 传给 video_output_start。本机应用无需令牌即可读取无声 H.264 视频。手动接入 OBS 无需 WebSocket。在媒体源取消「本地文件」，将 url 填入「输入」，「输入格式」填 mpegts。查看 ready 和 clients。仅在用户要求纯净模式时设 pureMode=true，会暂停本地预览、截图、识别和录像。省略时沿用当前模式，新输出默认关闭纯净模式。输出期间调用 video_output_set_pure_mode 传 pureMode=false 可恢复预览，停止本次输出用 video_output_stop 也会恢复预览。',
+          ? 'Check video_output_status first. Share only on request with video_output_start using the selected activeDeviceId as deviceId. Local apps can read shared tracks without a token. Manual OBS setup needs no WebSocket. In Media Source, clear Local File, paste url into Input and set Input Format to mpegts. Check ready and clients. Only set pureMode=true on request. This pauses local preview, screenshots, recognition and recording. Omission preserves the mode and defaults to false on new streams. Restore preview with video_output_set_pure_mode and pureMode=false or stop your stream with video_output_stop.'
+          : '先查 video_output_status。用户要求共享时，将选定的 activeDeviceId 作为 deviceId 传给 video_output_start。本机应用无需令牌即可读取所选音视频轨。手动接入 OBS 无需 WebSocket。在媒体源取消「本地文件」，将 url 填入「输入」，「输入格式」填 mpegts。查看 ready 和 clients。仅在用户要求纯净模式时设 pureMode=true，会暂停本地预览、截图、识别和录像。省略时沿用当前模式，新输出默认关闭纯净模式。输出期间调用 video_output_set_pure_mode 传 pureMode=false 可恢复预览，停止本次输出用 video_output_stop 也会恢复预览。',
+        audio: locale === 'en'
+          ? 'Enable Capture device audio on the device before mirroring for local playback without OBS. Check audioAvailable and audioReceived via video_output_status. video_output_set_monitor controls local volume (0–100) and mute only. Output-only mode pauses local playback. New streams and recordings are silent unless requested. Only when authorized and available, pass includeAudio=true to video_output_start, video_output_obs_connect or record_video.'
+          : '设备上开启「采集设备内部声音」后重新投屏，电脑即可直接播放，无需 OBS。查 video_output_status 的 audioAvailable 和 audioReceived。video_output_set_monitor 仅调电脑音量（0 至 100）或静音。纯净模式暂停电脑播放。新输出与录像默认无声，仅在用户要求且有音频时向 video_output_start、video_output_obs_connect 或 record_video 传 includeAudio=true。',
       }),
       ...(hasLibraryDialog && {
         libraryUsage: locale === 'en'
@@ -235,6 +238,7 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
           video_output_obs_connect: { deviceId: 'USB-12', obsPort: defaultObsPort },
           video_output_start: { deviceId: 'USB-12', port: defaultVideoOutputPort },
           video_output_set_pure_mode: { pureMode: true },
+          video_output_set_monitor: { volume: 60, muted: false },
         }),
         ...(hasLibraryDialog && {
           export_library: { scope: 'all' },
@@ -305,6 +309,7 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
   add('record_video', '按时长记录当前投屏画面并返回 WebM 文件，支持原始投屏尺寸、压缩和灰度', {
     ...quality,
     durationSeconds: z.number().min(1).max(60).describe(t('录像时长，单位为秒')),
+    includeAudio: z.boolean().optional().describe(t('仅在用户要求时录入设备内部声音，默认关闭')),
   }, (args, signal) => capture('video', args, signal));
 
   if (hasVideoOutput) {
@@ -319,6 +324,7 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
         }
         const message = method === 'videoOutputStart' ? '已开启本机视频输出。'
           : method === 'videoOutputSetPureMode' ? '已更新纯净模式。'
+          : method === 'videoOutputSetMonitor' ? '已更新电脑播放音量。'
           : method === 'videoOutputStop' ? '已停止本机视频输出。' : '已查询视频输出。';
         return reply(message, result);
       });

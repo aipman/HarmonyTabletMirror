@@ -77,7 +77,7 @@ function createDeviceService({
           void startTouch(current);
         },
         onPacket(packet) {
-          if (active === current && !current.closing) event('video', { attempt, packet });
+          if (active === current && !current.closing) event(packet.audio ? 'audio' : 'video', { attempt, packet });
         },
         onEnd(error) {
           if (active !== current) return;

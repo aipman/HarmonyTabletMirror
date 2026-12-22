@@ -8,6 +8,9 @@ const DEVICE_ENDPOINT = 'tcp:28711';
 const HEADER_BYTES = 20;
 const PACKET_HEADER_BYTES = 16;
 const MAX_PACKET_BYTES = 16 * 1024 * 1024;
+// HMT2 keeps HMT1 video records and interleaves 48 kHz stereo s16le PCM.
+const AUDIO_FLAG = 4;
+const MAX_AUDIO_BYTES = 65536;
 const MAX_DIMENSION = 16384;
 const HANDSHAKE_TIMEOUT_MS = 30_000;
 
@@ -54,6 +57,7 @@ async function reserveLocalPort() {
 }
 
 class FrameReader {
+  #audio = false;
   #kind = 'stream';
   #buffer = Buffer.allocUnsafe(HEADER_BYTES);
   #filled = 0;
@@ -94,7 +98,9 @@ class FrameReader {
     const data = this.#buffer;
     switch (this.#kind) {
       case 'stream': {
-        if (data.toString('ascii', 0, 4) !== 'HMT1') {
+        const protocol = data.toString('latin1', 0, 4);
+        this.#audio = protocol === 'HMT2';
+        if (!this.#audio && protocol !== 'HMT1') {
           throw new Error('设备返回了无法识别的投屏协议。');
         }
         const [width, height, physicalWidth, physicalHeight] =
@@ -103,7 +109,7 @@ class FrameReader {
           throw new Error('设备返回了无效的屏幕尺寸。');
         }
         this.#next('packetHeader', PACKET_HEADER_BYTES);
-        this.onHeader({ width, height, physicalWidth, physicalHeight });
+        this.onHeader({ width, height, physicalWidth, physicalHeight, ...(this.#audio && { audio: true }) });
         break;
       }
       case 'packetHeader': {
@@ -111,10 +117,13 @@ class FrameReader {
         const flags = data.readUInt32BE(4);
         const pts = data.readBigUInt64BE(8);
         if (length === 0 || length > MAX_PACKET_BYTES) throw new Error('设备返回了无效的视频帧长度。');
-        if (flags > 3 || pts > BigInt(Number.MAX_SAFE_INTEGER)) {
+        const audio = this.#audio && flags === AUDIO_FLAG;
+        if ((!audio && flags > 3) || pts > BigInt(Number.MAX_SAFE_INTEGER)) {
           throw new Error('设备返回了无效的视频帧标记或时间戳。');
         }
-        this.#packet = { key: Boolean(flags & 1), config: Boolean(flags & 2), pts: Number(pts) };
+        if (audio && (length > MAX_AUDIO_BYTES || length % 4)) throw new Error('设备返回了无效的音频帧长度。');
+        this.#packet = audio ? { audio: true, pts: Number(pts) }
+          : { key: Boolean(flags & 1), config: Boolean(flags & 2), pts: Number(pts) };
         this.#next('packetData', length);
         break;
       }

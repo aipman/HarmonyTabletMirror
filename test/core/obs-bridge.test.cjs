@@ -85,6 +85,16 @@ test('detection is read-only and one-click setup only fits a new media source', 
   assert.equal(writes[3][1].sceneItemId, 42);
 });
 
+test('one-click audio uses the default media probe and requires device audio before editing OBS', async t => {
+  const { session, attach, writes, status } = await fixture(t);
+  await assert.rejects(attach({ includeAudio: true }), { code: 'UNSUPPORTED_DEVICE' });
+  assert.equal(writes.length, 0);
+  session.screen.audio = true;
+  assert.equal((await attach({ includeAudio: true })).state, 'connected');
+  assert.equal(writes[0][1].inputSettings.ffmpeg_options, undefined);
+  assert.equal((await status()).audio, true);
+});
+
 test('unsafe or unsupported OBS state leaves the scene untouched and output off', async t => {
   const { replies, port, inputs, attach, status, writes } = await fixture(t);
   replies.GetStreamStatus.outputActive = true;

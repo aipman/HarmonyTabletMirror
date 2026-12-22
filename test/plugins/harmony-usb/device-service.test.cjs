@@ -43,6 +43,17 @@ function fixture(t, overrides = {}) {
   return { device, api: device.actions, events, video, touches, controls, restored };
 }
 
+test('audio has a separate event channel and stale packets end with the device session', async t => {
+  const { api, video, events } = fixture(t);
+  await api.connect('tablet', undefined, 7);
+  const packet = { audio: true, data: Buffer.alloc(4), pts: 50 };
+  video[0].onPacket(packet);
+  assert.deepEqual(events.at(-1), ['audio', { attempt: 7, packet }]);
+  await api.disconnect(7);
+  video[0].onPacket(packet);
+  assert.equal(events.filter(([type]) => type === 'audio').length, 1);
+});
+
 test('switching devices shares the session and ignores stale UI events and late cancellation', async t => {
   const { device, api, events, touches, video, restored } = fixture(t);
   await api.connect('tablet', undefined, 7);

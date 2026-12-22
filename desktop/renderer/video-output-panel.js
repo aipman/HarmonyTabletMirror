@@ -7,6 +7,10 @@
   const port = element('port');
   const toggle = element('toggle');
   const pure = element('pure');
+  const audio = element('audio');
+  const volume = element('volume');
+  const muted = element('muted');
+  const level = element('level');
   const resume = element('resume');
   const resumeStatus = element('resume-status');
   const detect = element('obs-detect');
@@ -25,6 +29,23 @@
   let busy = false;
   let revision = 0;
   let timer;
+  let adjustingVolume = false;
+
+  function renderAudio() {
+    element('monitor').hidden = !current.audioAvailable || current.pureMode === true;
+    if (!adjustingVolume) {
+      volume.value = current.monitorVolume ?? 100;
+      muted.checked = !!current.monitorMuted;
+      level.textContent = volume.value + '%';
+      setMonitorAudio(volume.valueAsNumber, muted.checked);
+    }
+    element('codecs').textContent = t(audio.checked
+      ? 'H.264 · MPEG-TS / TCP · 48 kHz 立体声' : 'H.264 · MPEG-TS / TCP · 无音频');
+    element('audio-state').textContent = t(!current.audioAvailable
+      ? '在设备上开启「采集设备内部声音」后重新投屏'
+      : current.pureMode ? '纯净模式已暂停电脑播放'
+      : current.audioReceived ? '已收到设备音频' : '等待设备音频');
+  }
 
   function notice(text = '', error = false) {
     status.textContent = text;
@@ -35,6 +56,8 @@
     port.disabled = busy || current?.enabled;
     toggle.disabled = busy || !(current?.enabled || current?.available);
     pure.disabled = busy;
+    audio.disabled = busy || !!current?.enabled || !current?.audioAvailable;
+    volume.disabled = muted.disabled = busy || !current?.audioAvailable || !!current?.pureMode;
     resume.disabled = busy || !current?.pureMode;
     obsPort.disabled = password.disabled = detect.disabled = busy;
     connect.disabled = toggle.disabled;
@@ -53,7 +76,10 @@
       port.value = state.port;
       pure.checked = !!state.pureMode;
     }
+    if (!state.audioAvailable || state.pureMode) adjustingVolume = false;
+    if (!state.audioAvailable || enabled || current?.enabled) audio.checked = !!state.audio;
     current = state;
+    renderAudio();
     setPreviewPaused(enabled && !!state.pureMode);
     open.dataset.enabled = panel.dataset.enabled = String(enabled);
     element('count').textContent = enabled ? t(' · {clients} 个连接', { clients }) : '';
@@ -114,6 +140,7 @@
       if (request === revision) render(state);
     } catch (error) {
       if (current.enabled) pure.checked = !!current.pureMode;
+      renderAudio();
       if (!panel.open) resumeStatus.textContent = message(error);
       notice(message(error), true);
     } finally {
@@ -124,8 +151,20 @@
   toggle.addEventListener('click', () => {
     if (toggle.disabled || (!current.enabled && !port.reportValidity())) return;
     if (current.enabled) return change('videoOutputStop');
-    return change('videoOutputStart', { port: port.valueAsNumber, ...(pure.checked && { pureMode: true }) });
+    return change('videoOutputStart', { port: port.valueAsNumber, ...(pure.checked && { pureMode: true }),
+      ...(audio.checked && { includeAudio: true }) });
   });
+  audio.addEventListener('change', renderAudio);
+  volume.addEventListener('input', () => {
+    adjustingVolume = true;
+    level.textContent = volume.value + '%';
+    setMonitorAudio(volume.valueAsNumber, muted.checked);
+  });
+  volume.addEventListener('change', () => {
+    adjustingVolume = false;
+    return change('videoOutputSetMonitor', { volume: volume.valueAsNumber });
+  });
+  muted.addEventListener('change', () => change('videoOutputSetMonitor', { muted: muted.checked }));
   pure.addEventListener('change', () => {
     if (current?.enabled) return change('videoOutputSetPureMode', { pureMode: pure.checked });
   });
@@ -150,6 +189,7 @@
     if (addSource && !current.enabled) {
       args.port = port.valueAsNumber;
       args.pureMode = pure.checked;
+      if (audio.checked) args.includeAudio = true;
     }
     busy = true;
     controls();

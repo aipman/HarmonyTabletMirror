@@ -96,7 +96,7 @@ export interface ViewPlugin {
   recognize(input: ViewInput): Awaitable<{ matches: Match[]; data?: Json }>;
 }
 
-export interface DeviceScreen { width: number; height: number; physicalWidth: number; physicalHeight: number }
+export interface DeviceScreen { width: number; height: number; physicalWidth: number; physicalHeight: number; audio?: boolean }
 export interface DeviceSession {
   id: string;
   attempt: number;
@@ -111,6 +111,8 @@ export interface DeviceEvents {
   'rgba-frame': { data: Uint8Array; attempt: number };
   /** H.264 Annex B, one access unit or codec configuration per event. PTS in microseconds, no B frames. */
   video: { packet: { data: Uint8Array; pts: number }; attempt: number };
+  /** When screen.audio is true, interleaved stereo s16le at 48 kHz (max 65536 bytes), same microsecond clock as video. */
+  audio: { packet: { data: Uint8Array; pts: number }; attempt: number };
   ended: { message: string; attempt: number };
 }
 export interface DeviceOptions {
@@ -120,7 +122,7 @@ export interface DeviceOptions {
 export type CaptureRequest = { quality?: 'original' | 'compressed'; grayscale?: boolean } & (
   | { kind: 'pixels'; afterFrameNumber?: number }
   | { kind: 'frame' }
-  | { kind: 'video'; durationSeconds: number }
+  | { kind: 'video'; durationSeconds: number; includeAudio?: boolean }
 );
 /** Use the current session attempt and a frameId of the form attempt:positiveFrameNumber. */
 export type CaptureResult = { attempt: number; frameId: string; capturedAt: number } & (

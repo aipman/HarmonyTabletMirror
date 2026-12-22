@@ -29,22 +29,37 @@
   }
 
   function captureVideo({ surface, draw }, request, signal) {
-    const supported = ['video/webm;codecs=vp8', 'video/webm;codecs=vp9', 'video/webm']
-      .find(type => MediaRecorder.isTypeSupported(type));
-    if (!supported) throw new Error(t('当前系统无法录制 WebM 视频'));
+    const includeAudio = request.includeAudio === true;
+    const formats = includeAudio ? ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus']
+      : ['video/webm;codecs=vp8', 'video/webm;codecs=vp9', 'video/webm'];
+    const supported = formats.find(type => MediaRecorder.isTypeSupported(type));
+    if (!supported) throw new Error(t(includeAudio ? '当前系统无法录制带音频的 WebM 视频' : '当前系统无法录制 WebM 视频'));
+    const current = session;
     const sourceWidth = source.width;
     const sourceHeight = source.height;
     const low = request.quality === 'compressed';
     const fps = low ? 15 : 30;
     const stream = surface.captureStream(fps);
     let recorder;
+    let audio;
+    const release = () => {
+      audio?.close();
+      for (const track of stream.getTracks()) if (track !== audio?.track) track.stop();
+    };
+    const lostAudio = () => audio && audio.track.readyState !== 'live';
     try {
+      if (includeAudio) {
+        audio = current.playback?.record();
+        if (!audio) throw new Error(t('请先在设备上打开『采集设备内部声音』并等待音频数据'));
+        stream.addTrack(audio.track);
+      }
       recorder = new MediaRecorder(stream, {
         mimeType: supported,
         videoBitsPerSecond: low ? 1_200_000 : 6_000_000,
+        ...(includeAudio ? { audioBitsPerSecond: 128_000 } : {}),
       });
     } catch (error) {
-      for (const track of stream.getTracks()) track.stop();
+      release();
       throw error;
     }
 
@@ -60,7 +75,7 @@
         clearInterval(interval);
         clearTimeout(timeout);
         signal.removeEventListener('abort', onAbort);
-        for (const track of stream.getTracks()) track.stop();
+        release();
         if (error) reject(error);
         else resolve(blob);
       };
@@ -83,7 +98,8 @@
       });
       recorder.addEventListener('error', () => abort(new Error(t('录像编码失败'))));
       recorder.addEventListener('stop', () => {
-        if (!bytes) complete(new Error(t('没有录制到投屏画面')));
+        if (lostAudio()) complete(new Error(t('设备音频在录像期间中断')));
+        else if (!bytes) complete(new Error(t('没有录制到投屏画面')));
         else complete(null, new Blob(chunks, { type: 'video/webm' }));
       });
       signal.addEventListener('abort', onAbort, { once: true });
@@ -92,7 +108,9 @@
         recorder.start(500);
         draw();
         interval = setInterval(() => {
-          if (!isAvailable() || source.width !== sourceWidth || source.height !== sourceHeight) {
+          if (lostAudio()) {
+            abort(new Error(t('设备音频在录像期间中断')));
+          } else if (current !== session || !isAvailable() || source.width !== sourceWidth || source.height !== sourceHeight) {
             abort(new Error(t('投屏连接或画面尺寸在录像期间发生变化')));
           } else {
             draw();

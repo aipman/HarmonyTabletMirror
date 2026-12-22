@@ -3,16 +3,20 @@
 const { videoOutputSchemas, defaultVideoOutputPort, defaultObsPort } = require('../../contracts/video-output-contract.cjs');
 const { visionError } = require('../../contracts/errors.cjs');
 const { inspectAnnexB } = require('../../shared/avc.js');
+const { createAudioWaveform } = require('../../shared/audio-waveform.js');
 const { createTcpOutput, host, maxClients } = require('./tcp-output.cjs');
 const { setupObs } = require('./obs-bridge.cjs');
 
 const format = { transport: 'tcp', host, format: 'mpegts', codec: 'h264', audio: false };
+const audioFormat = { ...format, audio: true, audioCodec: 's302m', sampleRate: 48000, channels: 2 };
 
 function createVideoOutputService({ currentSession = () => null, onChanged, replayPreview, openObs }) {
   let source;
   let output;
   let closed = false;
   let pureMode = false;
+  let monitorVolume = 100;
+  let monitorMuted = false;
   let resumeTimer;
   let linking;
   const shutdown = new AbortController();
@@ -28,7 +32,9 @@ function createVideoOutputService({ currentSession = () => null, onChanged, repl
     const enabled = !!output?.enabled;
     const screen = source?.session.screen;
     return {
-      ...format, enabled, pureMode, port, url: enabled ? output.url : null, clients: output?.count ?? 0,
+      ...(enabled && output.audio ? audioFormat : format), enabled, pureMode, port,
+      url: enabled ? output.url : null, clients: output?.count ?? 0,
+      audioAvailable: screen?.audio === true, audioReceived: !!source?.audioReceived, monitorVolume, monitorMuted,
       available: !!(source?.sps && source.pps), ready: !!output?.ready,
       width: screen?.width ?? 0, height: screen?.height ?? 0,
       stats: output?.stats() ?? { fps: 0, bitrateBps: 0, frames: 0, droppedFrames: 0 },
@@ -57,6 +63,7 @@ function createVideoOutputService({ currentSession = () => null, onChanged, repl
   function updateMode(next) {
     const resume = pureMode && !next;
     pureMode = next;
+    if (pureMode && source) source.waveform = undefined;
     clearTimeout(resumeTimer);
     changed();
     if (resume && !closed && valid() && replayPreview) {
@@ -71,6 +78,13 @@ function createVideoOutputService({ currentSession = () => null, onChanged, repl
   function setPureMode(next) {
     if (!output?.enabled) throw visionError('NOT_RUNNING', '视频输出尚未开启');
     if (next !== pureMode) updateMode(next);
+    return status();
+  }
+
+  function setMonitor({ volume, muted }) {
+    monitorVolume = volume ?? monitorVolume;
+    monitorMuted = muted ?? monitorMuted;
+    changed();
     return status();
   }
 
@@ -123,6 +137,21 @@ function createVideoOutputService({ currentSession = () => null, onChanged, repl
     if (output?.enabled) output.push(frame);
   }
 
+  function receiveAudio(session, packet) {
+    if (!source || source.session !== session || session.screen?.audio !== true ||
+        !(packet?.data instanceof Uint8Array) || !packet.data.length || packet.data.length > 65536 ||
+        packet.data.length % 4 || !Number.isSafeInteger(packet.pts) || packet.pts < 0) return;
+    if (!source.audioReceived) {
+      source.audioReceived = true;
+      changed();
+    }
+    if (!pureMode) {
+      source.waveform ??= createAudioWaveform();
+      source.waveform.push(packet);
+    }
+    if (output?.enabled && output.audio) output.pushAudio(packet);
+  }
+
   function onDeviceEvent(name, payload) {
     if (closed) return;
     // No failure in a secondary sink may propagate into the device reader.
@@ -132,10 +161,20 @@ function createVideoOutputService({ currentSession = () => null, onChanged, repl
       const session = currentSession();
       if (!session || session.attempt !== payload?.attempt) return;
       if (name === 'video') receive(session, payload.packet);
+      else if (name === 'audio') receiveAudio(session, payload.packet);
       else if (name === 'geometry' || name === 'rgba-frame') disconnect(payload.attempt);
     } catch (error) {
       console.error('Video output stopped:', error.message);
       disconnect();
+    }
+  }
+
+  function checkAudio(requested) {
+    if (requested && source?.session.screen?.audio !== true) {
+      throw visionError('UNSUPPORTED_DEVICE', '请先在设备上开启「采集设备内部声音」并重新投屏');
+    }
+    if (output && requested !== undefined && requested !== output.audio) {
+      throw visionError('BUSY', '请先停止视频输出再更改音轨');
     }
   }
 
@@ -146,6 +185,7 @@ function createVideoOutputService({ currentSession = () => null, onChanged, repl
       throw visionError('SESSION_CHANGED', '投屏设备已变化，请重新确认');
     }
     if (!source?.sps || !source.pps) throw visionError('UNSUPPORTED_DEVICE', '当前会话尚未收到 H.264 视频');
+    checkAudio(args.includeAudio);
     if (output) {
       if (!output.enabled) throw visionError('BUSY', '正在启动视频输出');
       if (args.port !== undefined && args.port !== output.port) {
@@ -155,6 +195,7 @@ function createVideoOutputService({ currentSession = () => null, onChanged, repl
     }
     const candidate = createTcpOutput({
       port: args.port ?? defaultVideoOutputPort,
+      audio: args.includeAudio === true,
       isCurrent: () => output === candidate && valid(),
       onChanged: changed,
       onFailure() { if (output === candidate) stop(); },
@@ -185,6 +226,7 @@ function createVideoOutputService({ currentSession = () => null, onChanged, repl
 
     if (linking || (output && !output.enabled)) throw visionError('BUSY', '正在启动视频输出');
     if (!valid()) throw visionError('NO_ACTIVE_SESSION', '请先连接投屏');
+    checkAudio(args.includeAudio);
     const original = output;
     const selected = source;
     linking = new AbortController();
@@ -194,13 +236,13 @@ function createVideoOutputService({ currentSession = () => null, onChanged, repl
     let success = false;
     try {
       const result = await setupObs({
-        obsPort, password, url, attach, open: openObs, signal: pending,
+        obsPort, password, url, audio: args.includeAudio ?? output?.audio, attach, open: openObs, signal: pending,
         async beforeAttach() {
           pending.throwIfAborted();
           if (source !== selected || !valid() || output !== original) {
             throw visionError('SESSION_CHANGED', '投屏设备已变化，请重新确认');
           }
-          await start({ port: targetPort, deviceId: args.deviceId }, pending);
+          await start({ port: targetPort, deviceId: args.deviceId, includeAudio: args.includeAudio }, pending);
           if (!original) started = output;
         },
       });
@@ -223,17 +265,23 @@ function createVideoOutputService({ currentSession = () => null, onChanged, repl
     }
     if (source && !valid()) disconnect();
     switch (name) {
-      case 'videoOutputList': return { outputs: [{ ...format, defaultPort: defaultVideoOutputPort, maxClients }] };
+      case 'videoOutputList': return { outputs: [format, audioFormat].map(item => ({ ...item, defaultPort: defaultVideoOutputPort, maxClients })) };
       case 'videoOutputStart':
         if (linking) throw visionError('BUSY', '正在启动视频输出');
         return start(args, signal);
       case 'videoOutputObsDetect': return obs(false, args, obsPassword, signal);
       case 'videoOutputObsConnect': return obs(true, args, obsPassword, signal);
       case 'videoOutputSetPureMode': return setPureMode(args.pureMode);
+      case 'videoOutputSetMonitor': return setMonitor(args);
       case 'videoOutputStop':
         if (output || linking) stop();
         return status();
       case 'videoOutputStatus': return status();
+      case 'videoOutputAudioWaveform': {
+        if (pureMode) throw visionError('PREVIEW_PAUSED', '纯净模式已暂停预览，请先恢复预览再采集画面');
+        if (!source?.waveform) throw visionError('AUDIO_UNAVAILABLE', '请先在设备上打开『采集设备内部声音』并等待音频数据');
+        return source.waveform.read(args.columns);
+      }
       case 'videoOutputClients': return { clients: output?.clients() ?? [] };
       case 'videoOutputStats': return status().stats;
     }

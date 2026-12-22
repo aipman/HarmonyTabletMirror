@@ -4,6 +4,7 @@ const { createServer } = require('node:http');
 const { randomBytes, randomUUID, timingSafeEqual } = require('node:crypto');
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { z } = require('zod');
 const { localViewTools: viewTools } = require('../contracts/view-contract.cjs');
 const { sequenceTools } = require('../contracts/sequence-contract.cjs');
 const { videoOutputTools } = require('../contracts/video-output-contract.cjs');
@@ -11,6 +12,20 @@ const { visionError } = require('../contracts/errors.cjs');
 
 const portFile = 'view-cli.json';
 const maxRequest = 1024 * 1024;
+const maxVideoBytes = 64 * 1024 * 1024;
+const recordingSchema = z.strictObject({
+  durationSeconds: z.number().min(1).max(60),
+  quality: z.enum(['original', 'compressed']).default('compressed'),
+  grayscale: z.boolean().default(false),
+  includeAudio: z.boolean().default(false),
+});
+
+function recordingOptions(args) {
+  const parsed = recordingSchema.safeParse(args);
+  if (!parsed.success) throw visionError('INVALID_ARGUMENT', '录像需要 1 至 60 秒的 durationSeconds 和有效的录像选项');
+  return parsed.data;
+}
+
 const methods = new Map(viewTools.map(([name, method]) => [name, method]));
 const sequences = new Map(sequenceTools.map(([name, method]) => [name, method]));
 const outputs = new Map(videoOutputTools.map(([name, method]) => [name, method]));
@@ -37,7 +52,7 @@ function reply(response, status, value) {
   response.end(JSON.stringify(value));
 }
 
-async function startViewCli({ directory, call, capture, sequence, videoOutput }) {
+async function startViewCli({ directory, call, capture, sequence, videoOutput, recordVideo }) {
   const token = randomBytes(32).toString('base64url');
   const authorized = Buffer.from('Bearer ' + token);
   let inFlight = 0;
@@ -55,6 +70,15 @@ async function startViewCli({ directory, call, capture, sequence, videoOutput })
     response.once('close', () => controller.abort());
     try {
       const { command, args } = await readRequest(request) ?? {};
+      if (recordVideo && command === 'record_video') {
+        const { data, mime } = await recordVideo(recordingOptions(args), controller.signal);
+        if (mime !== 'video/webm' || !Buffer.isBuffer(data) || !data.length || data.length > maxVideoBytes) {
+          throw visionError('INVALID_CAPTURE', '桌面客户端返回了无效或过大的 WebM 录像');
+        }
+        if (response.destroyed) return;
+        response.writeHead(200, { 'Content-Type': mime, 'Content-Length': data.length, 'Cache-Control': 'no-store' });
+        return response.end(data);
+      }
       const method = methods.get(command);
       let result;
       if (method) result = await call(method, args, { signal: controller.signal });
@@ -109,4 +133,4 @@ async function startViewCli({ directory, call, capture, sequence, videoOutput })
   });
 }
 
-module.exports = { startViewCli, portFile, maxRequest };
+module.exports = { startViewCli, portFile, maxRequest, maxVideoBytes, recordingOptions };

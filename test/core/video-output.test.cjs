@@ -73,6 +73,52 @@ test('local output validates device, port and H.264 availability and recovers af
   assert.equal((await start()).enabled, true);
 });
 
+test('local audio, shared audio and video output have independent lifecycles', async t => {
+  const { call, onDeviceEvent, status, video, start, active, port } = await fixture(t);
+  video(config);
+  const options = { port, includeAudio: true };
+  await assert.rejects(call('videoOutputStart', options), { code: 'UNSUPPORTED_DEVICE' });
+  assert.equal((await status()).enabled, false);
+  active.screen.audio = true;
+  const pcm = { data: Buffer.alloc(3840), pts: 20000 };
+  onDeviceEvent('audio', { attempt: 2, packet: pcm });
+  onDeviceEvent('audio', { attempt: 1, packet: { ...pcm, data: Buffer.alloc(3) } });
+  assert.equal((await status()).audioReceived, false);
+  await assert.rejects(call('videoOutputAudioWaveform'), { code: 'AUDIO_UNAVAILABLE' });
+  onDeviceEvent('audio', { attempt: 1, packet: pcm });
+  assert.equal((await status()).audioReceived, true);
+  assert.equal((await call('videoOutputAudioWaveform')).left.length, 120);
+  for (const args of [{}, { volume: -1 }, { volume: 11.5 }, { volume: 101 }, { muted: 1 }]) {
+    await assert.rejects(call('videoOutputSetMonitor', args), { code: 'INVALID_ARGUMENT' });
+  }
+  await call('videoOutputSetMonitor', { volume: 25 });
+  const state = await call('videoOutputSetMonitor', { muted: true });
+  assert.equal(state.monitorVolume, 25);
+  assert.equal(state.monitorMuted, true);
+  assert.equal(state.enabled, false);
+  assert.equal((await start()).audio, false);
+  await assert.rejects(call('videoOutputStart', options), { code: 'BUSY' });
+  await call('videoOutputStop');
+  const shared = await call('videoOutputStart', options);
+  assert.equal(shared.audio, true);
+  assert.equal(shared.sampleRate, 48000);
+  assert.equal(shared.channels, 2);
+  assert.equal((await start()).audio, true);
+  await assert.rejects(call('videoOutputStart', { includeAudio: false }), { code: 'BUSY' });
+  video(key, 100);
+  onDeviceEvent('audio', { attempt: 1, packet: pcm });
+  assert.equal((await call('videoOutputSetPureMode', { pureMode: true })).audio, true);
+  await assert.rejects(call('videoOutputAudioWaveform'), { code: 'PREVIEW_PAUSED' });
+  const stopped = await call('videoOutputStop');
+  assert.equal(stopped.audio, false);
+  assert.equal(stopped.audioAvailable, true);
+  assert.equal(stopped.monitorMuted, true);
+  await assert.rejects(call('videoOutputAudioWaveform'), { code: 'AUDIO_UNAVAILABLE' });
+  onDeviceEvent('ended', { attempt: 1 });
+  assert.equal((await status()).audioReceived, false);
+  assert.equal((await status()).audioAvailable, false);
+});
+
 test('only post-start IDRs are shared, with saved parameter sets and no custom USB headers', { timeout: 5000 }, async t => {
   const { video, start, status, connect, call, changes } = await fixture(t);
   video(config);

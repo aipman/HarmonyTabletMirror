@@ -208,9 +208,9 @@ async function createPluginHost({ root, bundled = path.join(__dirname, '../plugi
         const provider = require(device.entry).createDevice({
           ...options,
           onEvent(name, payload) {
-            // Gate encoded video before Electron IPC. Session events and the
+            // Gate both tracks before Electron IPC. Session events and the
             // output service continue even when no local decoder is running.
-            if (name !== 'video' || !previewPaused) options?.onEvent?.(name, payload);
+            if (!previewPaused || (name !== 'video' && name !== 'audio')) options?.onEvent?.(name, payload);
             for (const listener of listeners) listener(name, payload);
           },
         });

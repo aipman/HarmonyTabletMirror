@@ -162,6 +162,9 @@ test('large screenshots and recordings use resources without embedding binary pa
   assert.ok(files[0].name.endsWith('.webm'));
   assert.ok(video.content.some(content => content.type === 'resource_link'));
   assert.ok(video.content.every(content => content.type !== 'image'));
+  await invoke('record_video', { includeAudio: true, durationSeconds: 1 });
+  assert.equal(calls.at(-1)[1].includeAudio, true);
+  assert.throws(() => invoke('record_video', { durationSeconds: 1, includeAudio: 'true' }));
 });
 
 test('set_keep_awake controls only the active session and reports unavailable devices', async () => {

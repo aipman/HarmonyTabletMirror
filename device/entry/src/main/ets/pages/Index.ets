@@ -11,6 +11,7 @@ struct Index {
   @State private active: boolean = false;
   @State private busy: boolean = false;
   @State private continuousFrames: boolean = false;
+  @State private captureAudio: boolean = false;
   private timer: number = -1;
   private visible: boolean = false;
   private captureAttempted: boolean = false;
@@ -78,7 +79,7 @@ struct Index {
         return;
       }
       this.captureAttempted = true;
-      this.active = capture.start(this.continuousFrames);
+      this.active = capture.start(this.continuousFrames, this.captureAudio);
       this.updateStatus();
     } catch (error) {
       const failure = error as Error;
@@ -112,19 +113,45 @@ struct Index {
         }
         Text($r('app.string.capture_instructions'))
           .fontSize(16).fontColor('#43576E').textAlign(TextAlign.Center)
+        Column({ space: 4 }) {
+          Row({ space: 12 }) {
+            Text($r('app.string.capture_audio'))
+              .fontSize(16).fontColor('#142235').layoutWeight(1)
+            Toggle({ type: ToggleType.Switch, isOn: this.captureAudio })
+              .enabled(!this.active && !this.busy)
+              .accessibilityText($r('app.string.capture_audio'))
+              .onChange((enabled: boolean) => {
+                this.captureAudio = enabled;
+              })
+          }
+          Text($r('app.string.capture_audio_hint'))
+            .fontSize(13).fontColor('#43576E').width('100%')
+          if (this.captureAudio && deviceInfo.sdkApiVersion < 18) {
+            Text($r('app.string.capture_audio_legacy_hint'))
+              .fontSize(13).fontColor('#8A4B08').width('100%')
+          }
+        }
+        .width('100%')
+        .padding(14)
+        .backgroundColor('#FFFFFF')
+        .borderRadius(12)
         if (deviceInfo.sdkApiVersion >= 18) {
           Column({ space: 4 }) {
             Row({ space: 12 }) {
               Text($r('app.string.capture_continuous'))
                 .fontSize(16).fontColor('#142235').layoutWeight(1)
-              Toggle({ type: ToggleType.Switch, isOn: this.continuousFrames })
-                .enabled(!this.active && !this.busy)
+              Toggle({ type: ToggleType.Switch, isOn: this.continuousFrames || this.captureAudio })
+                .enabled(!this.active && !this.busy && !this.captureAudio)
                 .accessibilityText($r('app.string.capture_continuous'))
                 .onChange((enabled: boolean) => {
-                  this.continuousFrames = enabled;
+                  if (!this.captureAudio) {
+                    this.continuousFrames = enabled;
+                  }
                 })
             }
-            Text($r('app.string.capture_continuous_hint'))
+            Text(this.captureAudio
+              ? $r('app.string.capture_continuous_audio_hint')
+              : $r('app.string.capture_continuous_hint'))
               .fontSize(13).fontColor('#43576E').width('100%')
           }
           .width('100%')

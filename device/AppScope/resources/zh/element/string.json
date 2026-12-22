@@ -1,12 +1,16 @@
 {
   "string": [
     { "name": "app_name", "value": "鸿蒙USB投屏" },
-    { "name": "pc_client_version", "value": "对应 PC 端版本 0.1.31" },
+    { "name": "pc_client_version", "value": "对应 PC 端版本 0.1.32" },
     { "name": "capture_version", "value": "采集端版本 %1$s" },
     { "name": "capture_instructions", "value": "通过 USB 连接电脑。在电脑上点击「连接」后，请在鸿蒙设备上允许录屏。" },
     { "name": "capture_start", "value": "开启投屏" },
+    { "name": "capture_audio", "value": "采集设备内部声音" },
+    { "name": "capture_audio_hint", "value": "开启后，应用播放的声音会传到电脑，可用于 OBS 和录像。麦克风始终关闭。系统或部分应用可能限制声音采集。" },
+    { "name": "capture_audio_legacy_hint", "value": "当前系统不支持持续送帧。画面静止时，OBS 声音可能中断。" },
     { "name": "capture_continuous", "value": "静止画面持续送帧" },
     { "name": "capture_continuous_hint", "value": "适合 OBS 直播，可能增加耗电。仍需在电脑端开启视频输出。" },
+    { "name": "capture_continuous_audio_hint", "value": "采集声音时自动开启，避免画面静止时 OBS 声音中断，可能增加耗电。" },
     { "name": "capture_stop", "value": "停止投屏" },
     { "name": "capture_idle", "value": "等待开始" },
     { "name": "capture_starting", "value": "正在启动 USB 投屏监听" },
@@ -34,6 +38,10 @@
     { "name": "capture_encoder_failed", "value": "H.264 编码失败，错误码 %1$d" },
     { "name": "capture_system_failed", "value": "系统录屏失败，错误码 %1$d" },
     { "name": "capture_active", "value": "USB 投屏运行中 · H.264 硬件编码" },
+    { "name": "capture_active_audio", "value": "USB 投屏运行中 · 已开启内部声音采集" },
+    { "name": "capture_audio_failed", "value": "带声音的投屏失败，错误码 %1$d。请关闭「采集设备内部声音」后重新连接。" },
+    { "name": "capture_audio_disconnected", "value": "电脑已断开连接。请确认电脑端版本支持声音，或关闭「采集设备内部声音」后重连。" },
+    { "name": "capture_audio_missing", "value": "画面仍在传输，未收到内部声音。请确认应用正在播放声音且允许录制。" },
     { "name": "capture_permission_canceled", "value": "录屏授权已取消" },
     { "name": "capture_system_stopped", "value": "系统已停止录屏" },
     { "name": "capture_background_failed", "value": "无法启动后台录屏任务 %1$s" }

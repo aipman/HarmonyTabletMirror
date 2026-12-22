@@ -84,3 +84,32 @@ test('an existing AUD goes before cached SPS/PPS and is never duplicated', () =>
     }
   }
 });
+
+test('BSSD registration and stereo ST 302M payload match an independently encoded 48 kHz FFmpeg fixture', () => {
+  const { mux, muxAudio } = createMpegTsMuxer({ audio: true });
+  const ts = mux({ data: idr, key: true, pts: 0 });
+  const pmt = '0002b01d0001c10000e100f0001be100f00006e101f006050442535344b54a2baa';
+  assert.equal(ts.subarray(192, 192 + pmt.length / 2).toString('hex'), pmt);
+  const data = Buffer.from('010002003412cdabffff00000080ff7f00000000', 'hex');
+  const packet = muxAudio({ data, pts: 10_000 });
+  assert.equal(packet.length, 188);
+  assert.equal(packet.readUInt16BE(1), 0x4101);
+  const pes = packet.subarray(5 + packet[4]);
+  assert.equal(pes.readUInt32BE(0), 0x000001bd);
+  assert.equal(pes.readUInt16BE(4), pes.length - 6);
+  assert.equal(pes.subarray(14).toString('hex'), '0019000080001400002c480b3d50ffff00000000010fffe00000000000');
+  assert.throws(() => muxAudio({ data: Buffer.alloc(65536), pts: 0 }), RangeError);
+  assert.throws(() => muxAudio({ data: Buffer.alloc(3), pts: 0 }), RangeError);
+});
+
+test('AES3 framing spans PES boundaries and a late listener probe never changes the live audio stream', () => {
+  const { muxAudio } = createMpegTsMuxer({ audio: true });
+  const first = muxAudio({ data: Buffer.alloc(191 * 4), pts: 0 });
+  const probe = muxAudio({ data: Buffer.alloc(960 * 4), pts: 0, preroll: true });
+  const next = muxAudio({ data: Buffer.alloc(2 * 4), pts: 3980 });
+  for (const before of [first, probe]) {
+    assert.equal((before.at(-185) + 1) & 15, next[3] & 15);
+  }
+  assert.equal(next.at(-8), 0);
+  assert.equal(next.at(-3), 0x10);
+});

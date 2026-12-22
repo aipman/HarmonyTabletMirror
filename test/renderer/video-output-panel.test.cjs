@@ -33,6 +33,7 @@ async function setup(locale = 'en') {
   runInNewContext(script('video-output-panel.js'), {
     tablet, document: { getElementById: id => ui[id.slice('video-output-'.length)] },
     setPreviewPaused(paused) { ui.paused = paused; },
+    setMonitorAudio(volume, muted) { ui.playback = { volume, muted }; },
     t: translator(locale), message: error => localizeDiagnostic(locale, error.message),
     setInterval(fn) { ui.poll = fn; return fn; },
     clearInterval(fn) { assert.equal(ui.poll, fn); delete ui.poll; },
@@ -110,6 +111,46 @@ test('both OBS guides are visible and localized, including authentication and th
   assert.match(english, /WebSocket Server Settings.*Enable Authentication.*4455.*Show Connect Info.*Server Password/);
   assert.match(panel, /id="video-output-format" readonly/);
   assert.match(panel, /id="video-output-obs-password" type="password" autocomplete="off"/);
+});
+
+test('desktop playback is independent of OBS, output mode and device volume keys', async () => {
+  const { ui, tablet, calls } = await setup();
+  assert.equal(ui.monitor.hidden, true);
+  assert.equal(ui.audio.disabled, true);
+  const source = { ...stopped, audioAvailable: true, audioReceived: true, monitorVolume: 80, monitorMuted: false };
+  ui.change(source);
+  assert.equal(ui.monitor.hidden, false);
+  assert.equal(ui.playback.volume, 80);
+  assert.equal(ui.audio.checked, false);
+  assert.equal(ui.audio.disabled, false);
+  assert.match(ui['audio-state'].textContent, /received/);
+  tablet.videoOutputCall = async (method, args) => {
+    calls.push([method, { ...args }]);
+    if (method === 'videoOutputSetMonitor') {
+      if (args.volume !== undefined) source.monitorVolume = args.volume;
+      if (args.muted !== undefined) source.monitorMuted = args.muted;
+    }
+    return method === 'videoOutputStart' ? { ...source, ...active, audio: args.includeAudio } : { ...source };
+  };
+  ui.volume.value = '35';
+  ui.volume.input();
+  assert.equal(ui.playback.volume, 35);
+  await ui.volume.change();
+  assert.deepEqual(calls.at(-1), ['videoOutputSetMonitor', { volume: 35 }]);
+  ui.muted.checked = true;
+  await ui.muted.change();
+  assert.deepEqual(calls.at(-1), ['videoOutputSetMonitor', { muted: true }]);
+  assert.deepEqual(ui.playback, { volume: 35, muted: true });
+  ui.audio.checked = true;
+  ui.audio.change();
+  await ui.toggle.click();
+  assert.deepEqual(calls.at(-1), ['videoOutputStart', { port: 38766, includeAudio: true }]);
+  assert.equal(ui.audio.disabled, true);
+  assert.match(ui.codecs.textContent, /48 kHz/);
+  ui.change({ ...source, ...active, audio: true, pureMode: true });
+  assert.equal(ui.monitor.hidden, true);
+  ui.change(stopped);
+  assert.equal(ui.audio.checked, false);
 });
 
 test('output-only mode is opt-in, follows external changes and resumes without stopping output', async () => {
