@@ -10,13 +10,12 @@ const read = name => readFileSync(require.resolve('../../desktop/renderer/' + na
 
 function node(tagName) {
   return {
-    tagName, dataset: {}, children: [], value: '', textContent: '',
+    tagName, dataset: {}, style: {}, children: [], value: '', textContent: '',
     setAttribute(key, value) { this[key] = value; },
     append(...items) { this.children.push(...items); },
     replaceChildren(...items) { this.children = items; },
-    showModal() { this.open = true; }, close() { this.open = false; },
     addEventListener(type, handler) { this['on' + type] = handler; },
-    scrollIntoView() {}, focus() {}, checkValidity() { return true; },
+    scrollIntoView() { this.scrolled = true; }, focus() {}, checkValidity() { return true; },
     get all() { return [this, ...this.children.flatMap(item => item.all)]; },
     get text() { return this.all.map(item => item.textContent).join(' '); },
   };
@@ -28,7 +27,10 @@ function panel(data = [], locale = 'en') {
   const ui = Object.fromEntries([...html.matchAll(/<(\w+)[^>]* id="sequence-([\w-]+)"/g)]
     .map(([, tag, id]) => [id, node(tag)]));
   const calls = [];
-  const document = { createElement: node, getElementById: id => ui[id.slice(9)] };
+  const screen = { ...node('canvas'), hidden: true };
+  const stage = node('section');
+  const document = { createElement: node, getElementById: id => ({ screen, stage })[id] ?? ui[id.slice(9)] };
+  ui.panel.hidden = true;
   const state = { confirm: true, result: { status: 'passed', steps: [] } };
   const tablet = {
     sequenceChanged(callback) { state.changed = callback; },
@@ -52,12 +54,13 @@ function panel(data = [], locale = 'en') {
       if (method === 'runSequence') return state.result;
     },
   };
-  const window = { confirm: () => state.confirm };
-  runInNewContext(read('sequence-panel.js'), {
+  const window = { confirm: () => state.confirm, addEventListener(type, fn) { state[type] = fn; } };
+  runInNewContext(read('sequence-preview.js') + '\n' + read('sequence-panel.js'), {
+    ResizeObserver: class { constructor(fn) { state.resize = fn; } observe() {} },
     tablet, window, document, t: translator(locale), message: error => error.message,
     setTimeout(fn) { state.poll = fn; return 1; }, clearTimeout() {},
   });
-  return { ui, calls, state, data, tablet };
+  return { ui, calls, state, data, tablet, screen, stage };
 }
 
 function edit(field, value) {
@@ -248,4 +251,127 @@ test('a broken view library cannot block standalone steps or change their refere
   assert.equal(data[0].steps[1].viewId, 'home');
   assert.equal(data[0].steps[1].plugins.length, 0);
   assert.equal(data[0].steps[2].linkId, 'link');
+});
+
+test('the dock follows an individual check and the mirrored viewport without changing the saved data', async () => {
+  const { ui, calls, screen, stage, state } = panel([{ name: 'Case 12', sequenceId: 'a', revision: 2, steps: [
+    { type: 'assert_frame', checks: [
+      { kind: 'text', expected: 'Home' },
+      { kind: 'color', expected: '#00AA60', minRatio: 0.035, tolerance: 52,
+        region: { x: 0.05, y: 0.88, width: 0.085, height: 0.042 } },
+    ] },
+  ] }]);
+  assert.equal(ui.panel.tagName, 'aside');
+  await ui.open.onclick();
+  assert.equal(ui.open['aria-expanded'], 'true');
+  assert.equal(ui.overlay.hidden, true);
+  assert.match(ui['region-info'].text, /Full frame/);
+  Object.assign(screen, { hidden: false, offsetWidth: 300, offsetHeight: 600, offsetLeft: 55, offsetTop: 0 });
+  state['preview-changed']();
+  assert.equal(ui.overlay.hidden, false);
+  assert.equal(ui.overlay.style.left, '55px');
+  assert.equal(ui.outline.style.width, '100%');
+  ui.next.onclick();
+  assert.equal(ui.marker.text, '1 · 2');
+  assert.equal(ui.outline.style.left, '5%');
+  assert.equal(ui.outline.style.top, '88%');
+  assert.equal(ui.swatch.style.backgroundColor, '#00AA60');
+  assert.match(ui.expectation.text, /3.5%.*52/);
+  stage.dataset.display = 'original';
+  Object.assign(stage, { scrollTop: 200, scrollLeft: 200, clientWidth: 320, clientHeight: 600 });
+  Object.assign(screen, { offsetWidth: 866, offsetHeight: 1920, offsetLeft: 0 });
+  state.resize();
+  assert.equal(ui.overlay.style.width, '866px');
+  assert.equal(ui.overlay.style.left, '0px');
+  assert.ok(stage.scrollTop > 1000);
+  stage.scrollTop = 41;
+  state.resize();
+  assert.equal(stage.scrollTop, 41, 'resizing must not undo manual scrolling');
+  screen.hidden = true;
+  state['preview-changed']();
+  assert.equal(ui.overlay.hidden, true);
+  assert.match(ui['region-info'].text, /Region preview/);
+  screen.hidden = false;
+  state['preview-changed']();
+  assert.equal(ui.overlay.hidden, false);
+  ui.prev.onclick();
+  assert.equal(ui.swatch.hidden, true);
+  ui.clear.onclick();
+  assert.equal(ui.overlay.hidden, true);
+  assert.equal(ui.inspector.hidden, true);
+  await ui.open.onclick();
+  assert.equal(ui.panel.hidden, true);
+  assert.equal(ui.splitter.hidden, true);
+  assert.ok(!calls.some(call => ['saveSequence', 'runSequence', 'runSteps'].includes(call.method)));
+});
+
+test('editing and removing checks never leaves a stale or invalid region on the screen', async () => {
+  const { ui, screen, state } = panel();
+  Object.assign(screen, { hidden: false, offsetWidth: 300, offsetHeight: 600, offsetLeft: 0, offsetTop: 0 });
+  await ui.open.onclick();
+  ui.type.value = 'assert_frame';
+  await ui.add.onclick();
+  const field = name => ui.steps.all.find(item => item.name === name);
+  const button = title => ui.steps.all.find(item => item.tagName === 'button' && item.textContent === title);
+  edit(field('region'), '0.1, 0.2, 0.4, 0.25');
+  assert.equal(ui.outline.style.height, '25%');
+  edit(field('region'), '0.1, 0.2, 0.4, 0.9');
+  assert.equal(ui.overlay.hidden, true);
+  assert.equal(ui['map-region'].hidden, true);
+  edit(field('region'), '');
+  assert.equal(ui.outline.style.width, '100%');
+  edit(field('kind'), 'color');
+  assert.equal(ui.overlay.hidden, true, 'a color check cannot default to the full screen');
+  edit(field('region'), '0.5，0，0.5，1');
+  assert.equal(ui.outline.style.left, '50%');
+  button('Add check').onclick();
+  assert.equal(ui.outline.style.left, '0%');
+  button('Remove check').onclick();
+  assert.equal(ui.marker.text, '1 · 1');
+  state.confirm = false;
+  ui.close.onclick();
+  assert.equal(ui.panel.hidden, false);
+  button('Delete').onclick();
+  assert.equal(ui.overlay.hidden, true);
+  assert.equal(ui.inspector.hidden, true);
+});
+
+test('search selects a saved sequence and failed results locate the original check index', async () => {
+  const region = { x: 0.2, y: 0.4, width: 0.2, height: 0.05 };
+  const { ui, state, screen } = panel([
+    { name: 'Other', sequenceId: 'a', revision: 1, steps: [{ type: 'wait', durationMs: 100 }] },
+    { name: 'C345 Report', sequenceId: 'b', revision: 2, steps: [
+      { type: 'wait', durationMs: 50 },
+      { type: 'assert_frame', checks: [
+        { kind: 'text', expected: 'Alpha', region }, { kind: 'text', expected: 'Beta', region },
+      ] },
+    ] },
+  ]);
+  Object.assign(screen, { hidden: false, offsetWidth: 300, offsetHeight: 600, offsetLeft: 0, offsetTop: 0 });
+  await ui.open.onclick();
+  assert.equal(ui.inspector.hidden, true);
+  ui.picker.onclick();
+  edit(ui.search, 'c345');
+  assert.equal(ui.list.children.length, 1);
+  await ui.list.children[0].onclick();
+  assert.equal(ui.catalog.hidden, true);
+  assert.match(ui.expectation.text, /Alpha/);
+  state.result = { status: 'failed', failedIndex: 1, steps: [
+    { status: 'passed' },
+    { status: 'failed', checks: [
+      { index: 0, kind: 'text', status: 'passed', expected: 'Alpha', actual: 'Alpha' },
+      { index: 1, kind: 'text', status: 'failed', expected: 'Beta', actual: 'Alpha' },
+    ] },
+  ] };
+  await ui.run.onclick();
+  assert.equal(ui.marker.text, '2 · 2');
+  assert.match(ui.expectation.text, /Beta/);
+  assert.equal(ui.outline.style.top, '40%');
+  ui.locate.onclick();
+  const checks = ui.steps.all.filter(item => item.className === 'sequence-check');
+  assert.equal(checks[1].scrolled, true);
+  checks[0].onfocusin();
+  assert.match(ui.expectation.text, /Alpha/);
+  ui.close.onclick();
+  assert.equal(ui.overlay.hidden, true);
 });

@@ -149,48 +149,49 @@ async function scan() {
 }
 
 const layout = stage.parentElement;
-const library = document.querySelector('#view-library');
-const splitter = document.querySelector('#view-splitter');
 const layoutStyle = getComputedStyle(layout);
-const libraryMin = parseFloat(layoutStyle.getPropertyValue('--library-min'));
-const stageMin = parseFloat(layoutStyle.getPropertyValue('--stage-min'));
-splitter.title = t('左右拖动调整宽度，双击恢复默认');
-splitter.setAttribute('aria-valuemin', libraryMin);
-
-function libraryMax() {
-  return Math.max(libraryMin, library.offsetWidth + stage.offsetWidth - stageMin);
+function panelSplitter(panelId, handleId, property, direction) {
+  const panel = document.querySelector('#' + panelId);
+  const handle = document.querySelector('#' + handleId);
+  const widthKey = '--' + property + '-width';
+  const min = () => parseFloat(layoutStyle.getPropertyValue('--' + property + '-min'));
+  const max = () => Math.max(min(), panel.offsetWidth + stage.offsetWidth - parseFloat(layoutStyle.getPropertyValue('--stage-min')));
+  const reset = () => layout.style.removeProperty(widthKey);
+  const set = value => layout.style.setProperty(widthKey, Math.max(min(), Math.min(max(), Math.round(value))) + 'px');
+  handle.title = t('左右拖动调整宽度，双击恢复默认');
+  let dragOffset;
+  handle.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || !event.isPrimary) return;
+    dragOffset = direction * event.clientX - panel.offsetWidth;
+    handle.setPointerCapture(event.pointerId);
+  });
+  handle.addEventListener('pointermove', event => {
+    if (handle.hasPointerCapture(event.pointerId)) set(direction * event.clientX - dragOffset);
+  });
+  handle.addEventListener('dblclick', reset);
+  handle.addEventListener('keydown', event => {
+    switch (event.key) {
+      case 'ArrowLeft': set(panel.offsetWidth - direction * 10); break;
+      case 'ArrowRight': set(panel.offsetWidth + direction * 10); break;
+      case 'Home': set(min()); break;
+      case 'End': set(max()); break;
+      case 'Enter': reset(); break;
+      default: return;
+    }
+    event.preventDefault();
+  });
+  const observer = new ResizeObserver(() => {
+    handle.setAttribute('aria-valuemin', min());
+    handle.setAttribute('aria-valuemax', max());
+    handle.setAttribute('aria-valuenow', panel.offsetWidth);
+    handle.setAttribute('aria-valuetext', t('{width} 像素', { width: panel.offsetWidth }));
+  });
+  observer.observe(panel);
+  observer.observe(stage);
 }
 
-function setLibraryWidth(width) {
-  const bounded = Math.max(libraryMin, Math.min(libraryMax(), Math.round(width)));
-  layout.style.setProperty('--library-width', bounded + 'px');
-}
-
-function resetLibraryWidth() {
-  layout.style.removeProperty('--library-width');
-}
-
-let dragOffset;
-splitter.addEventListener('pointerdown', event => {
-  if (event.button !== 0 || !event.isPrimary) return;
-  dragOffset = event.clientX - library.offsetWidth;
-  splitter.setPointerCapture(event.pointerId);
-});
-splitter.addEventListener('pointermove', event => {
-  if (splitter.hasPointerCapture(event.pointerId)) setLibraryWidth(event.clientX - dragOffset);
-});
-splitter.addEventListener('dblclick', resetLibraryWidth);
-splitter.addEventListener('keydown', event => {
-  switch (event.key) {
-    case 'ArrowLeft': setLibraryWidth(library.offsetWidth - 10); break;
-    case 'ArrowRight': setLibraryWidth(library.offsetWidth + 10); break;
-    case 'Home': setLibraryWidth(libraryMin); break;
-    case 'End': setLibraryWidth(libraryMax()); break;
-    case 'Enter': resetLibraryWidth(); break;
-    default: return;
-  }
-  event.preventDefault();
-});
+panelSplitter('view-library', 'view-splitter', 'library', 1);
+panelSplitter('sequence-panel', 'sequence-splitter', 'sequence', -1);
 
 const displayOriginal = document.querySelector('#display-original');
 const displayFit = document.querySelector('#display-fit');
@@ -228,13 +229,7 @@ function resize() {
   }
   drawRecognition();
 }
-const layoutObserver = new ResizeObserver(() => {
-  splitter.setAttribute('aria-valuemax', libraryMax());
-  splitter.setAttribute('aria-valuenow', library.offsetWidth);
-  splitter.setAttribute('aria-valuetext', t('{width} 像素', { width: library.offsetWidth }));
-  resize();
-});
-layoutObserver.observe(library);
+const layoutObserver = new ResizeObserver(resize);
 layoutObserver.observe(stage);
 
 function drawRecognition() {

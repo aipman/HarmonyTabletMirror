@@ -17,6 +17,7 @@
   <script defer src="mcp-panel.js"></script>
   <script defer src="video-output-panel.js"></script>
   <script defer src="plugin-panel.js"></script>
+  <script defer src="sequence-preview.js"></script>
   <script defer src="sequence-panel.js"></script>
   <script defer src="view-browser.js"></script>
   <script defer src="view-sample-panel.js"></script>
@@ -89,6 +90,9 @@
         <p id="video-output-resume-status" role="status"></p>
       </div>
       <canvas id="screen" tabindex="0" aria-label="设备画面，点击后可使用键盘，按 Control 加 Escape 退出键盘控制" data-i18n-aria hidden></canvas>
+      <div id="sequence-overlay" aria-hidden="true" hidden>
+        <div id="sequence-outline"><span id="sequence-marker"></span></div>
+      </div>
       <div id="recognition-outline" aria-hidden="true" hidden><span></span></div>
     </section>
     <canvas id="audio-waveform" role="img" aria-label="设备音频波形，左、右声道最近 6 秒，最新声音在右侧" data-i18n-aria hidden></canvas>
@@ -116,6 +120,62 @@
         </button>
       </div>
     </nav>
+    <div id="sequence-splitter" role="separator" tabindex="0" aria-orientation="vertical" hidden
+      aria-controls="sequence-panel" aria-label="调整步骤栏宽度" data-i18n-aria></div>
+    <aside id="sequence-panel" hidden aria-labelledby="sequence-heading">
+      <div class="view-heading">
+        <h2 id="sequence-heading" data-i18n>步骤序列</h2>
+        <div class="view-row">
+          <button type="button" id="sequence-import" data-i18n>导入步骤</button>
+          <button type="button" id="sequence-export" data-i18n>导出步骤</button>
+          <button type="button" id="sequence-refresh" data-i18n>刷新</button>
+          <button type="button" id="sequence-close" data-i18n>关闭</button>
+        </div>
+      </div>
+      <div class="sequence-layout">
+        <fieldset id="sequence-sidebar">
+          <button type="button" id="sequence-picker" aria-expanded="false" aria-controls="sequence-catalog"></button>
+          <button type="button" id="sequence-new" data-i18n>新建序列</button>
+          <div id="sequence-catalog" hidden>
+            <input id="sequence-search" type="search" aria-label="搜索序列" data-i18n-aria>
+            <div id="sequence-list"></div>
+          </div>
+        </fieldset>
+        <div id="sequence-inspector" hidden>
+          <div id="sequence-map" aria-hidden="true"><span id="sequence-map-region"></span></div>
+          <button type="button" id="sequence-locate">
+            <strong id="sequence-check-title"></strong>
+            <span><span id="sequence-swatch" aria-hidden="true" hidden></span><span id="sequence-expectation"></span></span>
+            <small id="sequence-region-info"></small>
+          </button>
+          <button type="button" id="sequence-prev" aria-label="上一个检查项" data-i18n-aria>‹</button>
+          <button type="button" id="sequence-next" aria-label="下一个检查项" data-i18n-aria>›</button>
+          <button type="button" id="sequence-clear" aria-label="隐藏断言区域" data-i18n-aria>×</button>
+        </div>
+        <fieldset id="sequence-editor">
+          <div class="sequence-fields">
+            <label><span data-i18n>序列名称</span><input id="sequence-name" maxlength="80" required></label>
+            <label><span data-i18n>说明（选填）</span><textarea id="sequence-description" rows="1" maxlength="1000"></textarea></label>
+          </div>
+          <div class="sequence-actions">
+            <strong id="sequence-count"></strong>
+            <select id="sequence-type" aria-label="操作类型" data-i18n-aria></select>
+            <button type="button" id="sequence-add" data-i18n>添加步骤</button>
+          </div>
+          <ol id="sequence-steps"></ol>
+          <p id="sequence-empty" data-i18n>选择一种操作，添加第一步。</p>
+        </fieldset>
+      </div>
+      <div class="sequence-bottom">
+        <div id="sequence-status" role="status" aria-live="polite"></div>
+        <div class="view-row">
+          <button type="button" id="sequence-remove" class="view-remove" data-i18n>删除序列</button>
+          <button type="button" id="sequence-save" data-i18n>保存</button>
+          <button type="button" id="sequence-run" data-i18n>执行</button>
+          <button type="button" id="sequence-stop" data-i18n>停止</button>
+        </div>
+      </div>
+    </aside>
   </main>
   <footer>
     <span id="status" role="status" aria-live="polite" data-i18n>正在查找设备…</span>
@@ -138,7 +198,7 @@
       <button type="button" id="video-output-open" aria-haspopup="dialog">
         <span data-i18n>视频输出</span><span id="video-output-count"></span>
       </button>
-      <button type="button" id="sequence-open" aria-haspopup="dialog" data-i18n>步骤</button>
+      <button type="button" id="sequence-open" aria-controls="sequence-panel" aria-expanded="false" data-i18n>步骤</button>
       <button type="button" id="plugin-open" aria-haspopup="dialog" data-i18n>管理插件</button>
     </div>
   </footer>
@@ -223,45 +283,6 @@
       </details>
     </div>
     <p id="video-output-status" role="status"></p>
-  </dialog>
-  <dialog id="sequence-panel" aria-labelledby="sequence-heading">
-    <div class="view-heading">
-      <h2 id="sequence-heading" data-i18n>步骤序列</h2>
-      <div class="view-row">
-        <button type="button" id="sequence-import" data-i18n>导入步骤</button>
-        <button type="button" id="sequence-export" data-i18n>导出步骤</button>
-        <button type="button" id="sequence-refresh" data-i18n>刷新</button>
-        <button type="button" id="sequence-close" data-i18n>关闭</button>
-      </div>
-    </div>
-    <div class="sequence-layout">
-      <fieldset id="sequence-sidebar">
-        <button type="button" id="sequence-new" data-i18n>新建序列</button>
-        <div id="sequence-list"></div>
-      </fieldset>
-      <fieldset id="sequence-editor">
-        <div class="sequence-fields">
-          <label><span data-i18n>序列名称</span><input id="sequence-name" maxlength="80" required></label>
-          <label><span data-i18n>说明（选填）</span><textarea id="sequence-description" rows="1" maxlength="1000"></textarea></label>
-        </div>
-        <div class="sequence-actions">
-          <strong id="sequence-count"></strong>
-          <select id="sequence-type" aria-label="操作类型" data-i18n-aria></select>
-          <button type="button" id="sequence-add" data-i18n>添加步骤</button>
-        </div>
-        <ol id="sequence-steps"></ol>
-        <p id="sequence-empty" data-i18n>选择一种操作，添加第一步。</p>
-      </fieldset>
-    </div>
-    <div class="sequence-bottom">
-      <div id="sequence-status" role="status" aria-live="polite"></div>
-      <div class="view-row">
-        <button type="button" id="sequence-remove" class="view-remove" data-i18n>删除序列</button>
-        <button type="button" id="sequence-save" data-i18n>保存</button>
-        <button type="button" id="sequence-run" data-i18n>执行</button>
-        <button type="button" id="sequence-stop" data-i18n>停止</button>
-      </div>
-    </div>
   </dialog>
   <dialog id="plugin-panel" aria-labelledby="plugin-heading">
     <div class="view-heading">

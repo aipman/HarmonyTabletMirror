@@ -4,6 +4,7 @@
   const el = name => document.getElementById('sequence-' + name);
   const call = (name, args = {}) => tablet.sequenceCall(name, args);
   const panel = el('panel');
+  const preview = createSequencePreview(el, readRegion, expand);
   const types = {
     recognize_view: '识别视图', assert_frame: '画面断言', tap: '点击', swipe: '持续移动', long_press: '长按',
     wait: '等待', execute_step: '验证点击', system_key: '系统按键', hdc: 'HDC 操作',
@@ -63,6 +64,7 @@
     el('remove').disabled = locked || !selected;
     el('stop').disabled = !progress?.runId;
     el('close').disabled = busy;
+    el('open').disabled = busy;
     el('add').disabled = rows.length >= 128;
   }
 
@@ -105,13 +107,17 @@
     }));
     el('empty').hidden = !!rows.length;
     el('count').textContent = t('{count} 步', { count: rows.length });
+    preview.refresh();
     controls();
   }
 
-  function expand(row, open) {
+  function expand(row, open, checkIndex = 0) {
     row.fields.hidden = !open;
     row.heading.setAttribute('aria-expanded', String(open));
-    if (open) row.item.scrollIntoView({ block: 'nearest' });
+    if (open) {
+      preview.show(row, checkIndex, true);
+      row.item.scrollIntoView({ block: 'nearest' });
+    } else if (preview.active(row)) preview.clear();
   }
 
   function trajectory(value) {
@@ -182,10 +188,11 @@
     item.append(bar);
     const { inputs, field, read } = formFields(item, () => { display(); edit(); });
     const kind = field('kind', '检查类型', check.kind ?? 'text', {}, translated({ text: '文字识别', color: '颜色' }));
-    field('op', '文字匹配方式', check.op ?? 'contains', {}, translated(textOps));
+    const op = field('op', '文字匹配方式', check.op ?? 'contains', {}, translated(textOps));
     const expected = field('expected', '预期值', check.expected, { rows: 1, maxLength: 160 });
     const r = check.region;
     const region = field('region', '区域 x, y, 宽, 高（0–1）', r && [r.x, r.y, r.width, r.height].join(', '));
+    inputs.get('region').label.className = 'sequence-wide';
     field('caseId', '用例 ID（选填）', check.caseId, { required: false, maxLength: 120 });
     const more = node('details');
     more.className = 'sequence-wide';
@@ -213,7 +220,17 @@
       for (const key of ['tolerance', 'minRatio']) extra.inputs.get(key).label.hidden = !color;
     }
     display();
-    return { item, number, drop, expected, read() {
+    return { item, number, drop, expected, region, kind, describe() {
+      const option = (name, fallback) => extra.inputs.get(name).input.value || fallback;
+      if (kind.value === 'color') {
+        return t('{color} · 占比 ≥ {ratio}% · 容差 ±{tolerance}', {
+          color: expected.value.trim(), ratio: Number((option('minRatio', 0.05) * 100).toFixed(6)),
+          tolerance: option('tolerance', 30),
+        });
+      }
+      return t(textOps[op.value]) + ' “' + expected.value + '” · ' +
+        t('置信度 ≥ {value}', { value: option('minConfidence', 0.55) });
+    }, read() {
       const result = read();
       if (result.region) result.region = readRegion(result.region);
       if (result.kind === 'color' && !/^#[0-9a-f]{6}$/i.test(result.expected)) {
@@ -230,8 +247,9 @@
     } };
   }
 
-  function frameChecks(fields, initial, edit) {
+  function frameChecks(step, initial, edit) {
     const checks = [];
+    step.checks = checks;
     const list = node('div');
     list.className = 'sequence-checks sequence-wide';
     const add = button(t('添加检查项'), () => {
@@ -239,15 +257,26 @@
         append({});
         update();
         edit();
+        preview.show(step, checks.length - 1);
         checks.at(-1).expected.focus();
       }
     });
     function append(check) {
-      const row = makeCheck(check, edit, () => {
+      const locate = () => preview.show(step, checks.indexOf(row), true);
+      const row = makeCheck(check, () => {
+        edit();
+        preview.show(step, checks.indexOf(row));
+      }, () => {
         if (checks.length < 2) return;
-        checks.splice(checks.indexOf(row), 1);
+        const index = checks.indexOf(row);
+        checks.splice(index, 1);
         update();
         edit();
+        preview.show(step, Math.min(index, checks.length - 1));
+      });
+      row.item.addEventListener('focusin', locate);
+      row.item.addEventListener('click', () => {
+        if (checks.includes(row)) locate();
       });
       checks.push(row);
     }
@@ -261,7 +290,7 @@
     }
     (initial ?? [{}]).forEach(append);
     update();
-    fields.append(list, add);
+    step.fields.append(list, add);
     return {
       describe: () => [t('{count} 项断言', { count: checks.length }), checks[0].expected.value].filter(Boolean).join(' · '),
       read: () => checks.map(row => {
@@ -304,6 +333,7 @@
     row.up.title = t('上移');
     row.down.title = t('下移');
     const remove = button(t('删除'), () => {
+      if (preview.active(row)) preview.clear();
       rows.splice(rows.indexOf(row), 1);
       change();
       order();
@@ -328,7 +358,7 @@
         field('viewId', '预期视图', step.viewId, { required: false }, [['', t('任意唯一命中的视图')], ...views]);
       }
       field('timeoutMs', '等待上限（毫秒，0 表示单次）', step.timeoutMs ?? 0, { type: 'number', min: 0, max: 30000 });
-      if (type === 'assert_frame') checks = frameChecks(fields, step.checks, edit);
+      if (type === 'assert_frame') checks = frameChecks(row, step.checks, edit);
       else field('plugins', '插件 ID（逗号分隔，[] 仅视觉）', step.plugins?.length ? step.plugins.join(', ') : (step.plugins ? '[]' : ''),
         { required: false, placeholder: t('默认使用已启用的插件') });
     } else if (type === 'execute_step') {
@@ -389,8 +419,22 @@
     links = choices;
   }
 
+  function picker(open) {
+    el('catalog').hidden = !open;
+    el('picker').setAttribute('aria-expanded', String(open));
+    el('editor').inert = el('inspector').inert = open;
+    if (open) {
+      el('search').value = '';
+      showList();
+      el('search').focus();
+    }
+  }
+
   function showList() {
-    const entries = catalog.map(entry => {
+    const query = el('search').value.trim().toLowerCase();
+    el('picker').textContent = selected?.name || t('选择序列');
+    el('picker').title = el('picker').textContent;
+    const entries = catalog.filter(entry => entry.name.toLowerCase().includes(query)).map(entry => {
       const item = button(entry.name, action(async () => {
         if (discard()) await select(entry.sequenceId);
       }));
@@ -398,12 +442,14 @@
       item.setAttribute('aria-current', String(entry.sequenceId === selected?.sequenceId));
       return item;
     });
-    el('list').replaceChildren(...(entries.length ? entries : [node('p', t('暂无序列'))]));
+    el('list').replaceChildren(...(entries.length ? entries : [node('p', query ? t('没有匹配的序列') : t('暂无序列'))]));
   }
 
   async function select(sequenceId) {
     const data = sequenceId ? await call('getSequence', { sequenceId }) : undefined;
     if (data?.steps.some(step => step.type === 'execute_step')) await loadLinks();
+    preview.clear();
+    picker(false);
     rows = (data?.steps ?? []).map(makeRow);
     selected = data;
     dirty = false;
@@ -412,6 +458,7 @@
     el('editor').scrollTop = 0;
     showList();
     order();
+    preview.show(rows.find(row => row.checks), 0, true);
     status(libraryUnavailable ? t('视图库读取失败，仍可编辑步骤。已有视图和跳转标识将保留。') : '', libraryUnavailable);
   }
 
@@ -518,7 +565,14 @@
       const checks = [...(step?.checks ?? [])].sort((a, b) => Number(a.status === 'passed') - Number(b.status === 'passed'));
       row.outcome.textContent = [summary, ...checks.map(checkResult)].filter(Boolean).join('\n');
     });
-    if (failure) rows[failedIndex]?.item.scrollIntoView({ block: 'nearest' });
+    if (panel.hidden) return;
+    if (failure) {
+      const failed = result.steps?.[failedIndex]?.checks?.find(check => check.status === 'failed');
+      preview.show(rows[failedIndex], failed?.index ?? 0, true);
+      rows[failedIndex]?.item.scrollIntoView({ block: 'nearest' });
+    } else {
+      preview.show(rows[result.steps?.length - 1]);
+    }
   }
 
   async function monitor() {
@@ -526,10 +580,11 @@
     const token = ++generation;
     try {
       const state = await call('sequenceStatus');
-      if (!panel.open || token !== generation) return;
+      if (panel.hidden || token !== generation) return;
       const previous = progress;
       progress = state.running ? state : undefined;
       if (progress) {
+        if (!el('catalog').hidden) picker(false);
         const name = state.sequenceId ? catalog.find(item => item.sequenceId === state.sequenceId)?.name : t('临时步骤');
         status([name, t('执行中'), (state.index + 1) + ' / ' + state.stepCount].filter(Boolean).join(' · '));
         if (selected && selected.sequenceId === state.sequenceId && !dirty &&
@@ -538,7 +593,10 @@
           rows.forEach((row, index) => {
             row.item.dataset.state = index === state.index ? 'running' : index < state.index ? 'passed' : '';
           });
+          preview.show(rows[state.index], 0, true);
           rows[state.index]?.item.scrollIntoView({ block: 'nearest' });
+        } else if (state.sequenceId !== selected?.sequenceId || dirty) {
+          preview.clear();
         }
       } else if (previous && !executing) {
         if (!dirty && selected && state.lastRun?.sequenceId === selected.sequenceId && state.lastRun.runId === previous.runId) {
@@ -546,9 +604,9 @@
         } else status('');
       }
     } catch (error) {
-      if (panel.open && token === generation) status(message(error), true);
+      if (!panel.hidden && token === generation) status(message(error), true);
     } finally {
-      if (panel.open && token === generation) {
+      if (!panel.hidden && token === generation) {
         controls();
         timer = setTimeout(monitor, executing || progress ? 350 : 1500);
       }
@@ -560,6 +618,8 @@
     executing = true;
     controls();
     status(t('执行中'));
+    picker(false);
+    preview.clear();
     clearResults();
     try {
       const result = call('runSequence', revision());
@@ -571,12 +631,17 @@
       executing = false;
       progress = undefined;
       controls();
-      if (panel.open) void monitor();
+      if (!panel.hidden) void monitor();
     }
   }
 
+  el('search').placeholder = t('搜索序列');
+  el('search').addEventListener('input', showList);
+  el('picker').addEventListener('click', () => picker(el('catalog').hidden));
   el('open').addEventListener('click', async () => {
-    panel.showModal();
+    if (!panel.hidden) return close();
+    panel.hidden = el('splitter').hidden = false;
+    el('open').setAttribute('aria-expanded', 'true');
     await action(load)();
     await monitor();
   });
@@ -636,9 +701,20 @@
     progress = undefined;
     clearTimeout(timer);
     generation++;
-    panel.close();
+    picker(false);
+    preview.clear();
+    panel.hidden = el('splitter').hidden = true;
+    el('open').setAttribute('aria-expanded', 'false');
+    el('open').focus();
   }
   el('close').addEventListener('click', close);
-  panel.addEventListener('cancel', event => { event.preventDefault(); close(); });
-  tablet.sequenceChanged(() => panel.open && action(() => refresh())());
+  panel.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    if (!el('catalog').hidden) {
+      picker(false);
+      el('picker').focus();
+    } else close();
+  });
+  tablet.sequenceChanged(() => !panel.hidden && action(() => refresh())());
 })();
