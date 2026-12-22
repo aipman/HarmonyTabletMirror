@@ -17,6 +17,7 @@
     video_output_list: '查看视频输出方式', video_output_start: '开启视频输出', video_output_stop: '停止视频输出',
     video_output_status: '查看视频输出状态', video_output_clients: '查看视频接收端',
     video_output_stats: '查看视频输出统计', video_output_copy: '复制视频输出地址',
+    video_output_copy_format: '复制输入格式',
     video_output_set_pure_mode: '切换纯净模式',
     video_output_obs_detect: '检测 OBS', video_output_obs_connect: '接入 OBS Studio',
     view_capture: '抓取参考帧', capture_view_reference: '抓取参考帧',

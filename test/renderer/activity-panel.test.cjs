@@ -41,7 +41,8 @@ test('uses localized labels for each MCP tool and its desktop and CLI aliases', 
   const aliases = [...viewTools, ...sequenceTools, ...videoOutputTools];
   for (const [tool] of videoOutputTools) commands.add(tool);
   const desktop = ['devices', 'install', 'install-signed', 'huawei-login', 'touch', 'key', 'longPress',
-    'view-capture', 'capture_view_reference', 'mcp-change', 'mcp-copy', 'video-output-copy', 'set-keep-awake', 'keep-awake'];
+    'view-capture', 'capture_view_reference', 'mcp-change', 'mcp-copy', 'video-output-copy', 'video-output-copy-format',
+    'set-keep-awake', 'keep-awake'];
   for (const locale of ['zh-CN', 'en']) {
     const { show, stream } = panel(locale);
     const titles = new Map();

@@ -182,6 +182,10 @@ handle('video-output-copy', async () => {
   if (!enabled) throw visionError('NOT_RUNNING', '视频输出尚未开启');
   clipboard.writeText(url);
 });
+handle('video-output-copy-format', async () => {
+  const { format } = await mirror.videoOutput('videoOutputStatus');
+  clipboard.writeText(format);
+});
 let libraryDialogOpen = false;
 async function libraryDialog(method, scope, signal) {
   if (!window || window.isDestroyed() || quitting) return null;

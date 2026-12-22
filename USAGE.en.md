@@ -21,17 +21,36 @@ The device needs USB HDC debugging, AVScreenCapture Surface recording, and hardw
 
 ## Send video to OBS Studio
 
-**One-click setup**. Enable the WebSocket server under Tools in OBS and keep authentication enabled. In FramePilot, open **Video output**, enter the WebSocket port (default 4455) and password, and check OBS support. Once mirroring is active, connect to OBS to start output and add or reuse a `FramePilot (port)` media source in the current program scene. New sources fit inside the canvas. Existing sources keep their placement. Closing the panel clears the password.
+Open OBS and FramePilot on the same computer. Start mirroring and open **Video output** at the bottom of FramePilot. Choose one method below. Video uses port `38766` by default. Automatic setup also uses the OBS WebSocket control port, which defaults to `4455`.
 
-Detection leaves scenes untouched. Use manual setup if a source conflicts or streaming, recording, virtual camera or replay buffer is active. Stopping output retains the source. CLI and MCP expose `video_output_obs_detect` and `video_output_obs_connect`. For password-protected connections, use the desktop panel. Keep the password out of agent messages.
+### Add a Media Source manually
 
-**Manual setup**
+Manual setup works without WebSocket or a password.
 
-1. Connect a mirrored device. For mostly static screens, enable **Keep sending still frames** before starting mirroring in Harmony USB Mirror 1.0.19. This optional switch appears on API 18 or later and may increase power use. Existing capture apps can stream moving video.
-2. Open **Video output** at the bottom of FramePilot. Start the output and copy the URL. The default is `tcp://127.0.0.1:38766`. If the port is in use, choose another port from 1024 to 65535.
-3. On the same computer, add a **Media Source** in OBS. Clear **Local File**, paste the URL into **Input** and enter `mpegts` in **Input Format**. Keep the default network buffer. To shorten initial probing, try `probesize=32 analyzeduration=1 fpsprobesize=0` under **FFmpeg Options**. Clear these options if playback fails.
-4. Verify playback in the OBS preview. A connected client only indicates a TCP connection. If the device is idle, change the screen for a few seconds to supply fresh keyframes. Frame rate and bitrate cover one second of muxed video. Drops are counted across slow receivers. OBS decoding and buffering can add delay, so use the local preview for interactive control.
-5. **Stop video output** leaves mirroring active. Disconnecting, switching devices or restarting a session after rotation stops sharing. Start the output again after reconnecting.
+1. In FramePilot, click **Start video output**. If the port is in use, choose a free port from 1024 to 65535.
+2. In OBS, select a scene. Under **Sources**, click **+** → **Media** (**Media Source** in some versions). Select **Create New** and click **OK**.
+3. Clear **Local File** in the properties window to reveal **Input** and **Input Format**. Under **Add a Media Source manually** in FramePilot, copy and paste one field at a time, then click **OK** in OBS.
+
+| OBS field | FramePilot button | Value |
+| --- | --- | --- |
+| Input | Copy URL | The full video URL, defaulting to `tcp://127.0.0.1:38766` |
+| Input Format | Copy format | Always use lowercase `mpegts` for the stream container |
+
+Keep the default **Network Buffering**. To shorten initial probing, try `probesize=32 analyzeduration=1 fpsprobesize=0` under **FFmpeg Options**. Clear these options if playback fails.
+
+### Connect to OBS
+
+1. Select the program scene in OBS and open **Tools → WebSocket Server Settings**. Select **Enable WebSocket server**, keep **Enable Authentication** checked, note the **Server Port** and click **Apply**.
+2. Click **Show Connect Info**. In **WebSocket Connect Info**, click **Copy** next to **Server Password**. Under **Connect to OBS** in FramePilot, paste it into **OBS password (never saved)** and set **WebSocket port** to the server port from step 1.
+3. Click **Check OBS** to verify the scene name without modifying it. When ready, click **Connect**. FramePilot starts video output if needed, fills in **Input** and **Input Format**, and adds or reuses `FramePilot (video port)` in the current program scene. New sources fit inside the canvas. Existing sources keep their placement.
+
+FramePilot clears the password after connecting or closing the panel. Keep it out of agent messages. CLI and MCP expose `video_output_obs_detect` and `video_output_obs_connect`. For password-protected connections, use the desktop panel. Use manual setup for source conflicts or if streaming, recording, the virtual camera or the replay buffer is active.
+
+### Verify playback and stop sharing
+
+Check the OBS preview. A connected client only indicates a TCP connection. If a static screen stays black, change the device screen for a few seconds, or enable **Keep sending still frames** in Harmony USB Mirror 1.0.19 or later and restart mirroring. This option appears on API 18 or later, defaults to off and may increase power use.
+
+Frame rate and bitrate cover one second of muxed video. Drops are counted across slow receivers. OBS decoding and buffering can add delay, so use the local preview for interactive control. **Stop video output** keeps mirroring active and preserves the OBS source. Disconnecting, switching devices or restarting a session after rotation stops sharing. Start the output again after reconnecting.
 
 The stream contains H.264 video only. Desktop controls and recognition outlines are excluded. Up to four clients on this computer can read the loopback stream without authentication while it is on. Keep MCP addresses and tokens out of OBS. Starting output does not start recording or broadcasting.
 

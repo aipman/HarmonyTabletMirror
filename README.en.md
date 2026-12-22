@@ -23,9 +23,12 @@ See the [user guide](USAGE.en.md) for first-time signing, MCP setup, and packagi
 
 ## Use OBS Studio
 
-In OBS, enable the WebSocket server under Tools and keep authentication on. Use **Detect OBS** in the FramePilot video output panel to verify local support. **Connect to OBS** starts the stream and adds or reuses a media source in the current program scene. Enter the password only in the desktop panel. It is not saved.
+Start mirroring, open **Video output** at the bottom of FramePilot and choose one method.
 
-Open **Video output** in FramePilot after connecting a device. Start the output and copy its URL. In OBS, add a Media Source, uncheck Local File, paste the URL into Input and set Input Format to `mpegts`. Video sharing is off by default. While enabled, applications on this computer can read the video without a token. Audio is not included.
+- **Add a Media Source manually** without WebSocket. Start video output, add **Media** under **Sources** in OBS and clear **Local File**. Use **Copy URL** to fill in **Input** and **Copy format** to paste `mpegts` into **Input Format**.
+- **Connect to OBS** fills in both fields automatically. In OBS, open **Tools → WebSocket Server Settings**, enable the server and authentication, then click **Apply**. Copy the server password from **Show Connect Info**. Enter the WebSocket port (default `4455`) and password in FramePilot. Click **Check OBS** to verify the scene, then **Connect** to start video output and add or reuse a media source in the current program scene. FramePilot does not save the password.
+
+Video sharing is off by default. While enabled, applications on this computer can read the video without a token. Audio is not included.
 
 Enable **Output-only mode** to suspend the local preview and decoder while keeping OBS connected. Resume the preview or stop output to restore it. The desktop, CLI and MCP share one output service. See the [setup guide](USAGE.en.md#send-video-to-obs-studio) for commands, still screens and playback settings.
 

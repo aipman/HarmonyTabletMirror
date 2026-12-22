@@ -8,7 +8,7 @@ const { translator, localizeDiagnostic } = require('../../desktop/shared/i18n.js
 
 const script = file => readFileSync(require.resolve('../../desktop/renderer/' + file), 'utf8');
 const html = script('index.html');
-const stopped = { enabled: false, available: true, port: 38766 };
+const stopped = { enabled: false, available: true, port: 38766, format: 'mpegts' };
 const active = { ...stopped, enabled: true, ready: true, clients: 1, width: 1920, height: 1080,
   url: 'tcp://127.0.0.1:38766', stats: { fps: 30, bitrateBps: 5000000, droppedFrames: 0 } };
 
@@ -28,6 +28,7 @@ async function setup(locale = 'en') {
       return method === 'videoOutputStart' ? { ...active, port: args.port, url: 'tcp://127.0.0.1:' + args.port } : stopped;
     },
     async videoOutputCopy() { calls.push(['copy']); },
+    async videoOutputCopyFormat() { calls.push(['copy-format']); },
   };
   runInNewContext(script('video-output-panel.js'), {
     tablet, document: { getElementById: id => ui[id.slice('video-output-'.length)] },
@@ -78,6 +79,37 @@ test('video output controls keep edited ports, use the shared API and stop polli
   assert.equal(ui.stats.hidden, true);
   ui.panel.close();
   assert.equal(ui.poll, undefined);
+});
+
+test('manual OBS setup shows both fields and can copy the format independently of the live URL', async () => {
+  const { ui, calls, tablet } = await setup();
+  await ui.open.click();
+  assert.equal(ui.format.value, 'mpegts');
+  assert.equal(ui['copy-format'].disabled, false);
+  assert.equal(ui.copy.disabled, true);
+  await ui['copy-format'].click();
+  assert.deepEqual(calls.at(-1), ['copy-format']);
+  assert.match(ui.status.textContent, /copied.*mpegts/i);
+  ui.change(active);
+  assert.equal(ui.url.value, active.url);
+  assert.equal(ui.format.value, active.format);
+  tablet.videoOutputCopyFormat = async () => { throw new Error('clipboard unavailable'); };
+  await ui['copy-format'].click();
+  assert.equal(ui.status.dataset.error, 'true');
+  ui.change(stopped);
+  assert.equal(ui.format.value, 'mpegts');
+  assert.equal(ui.url.value, '');
+});
+
+test('both OBS guides are visible and localized, including authentication and the two manual fields', () => {
+  const panel = html.match(/<dialog id="video-output-panel"[\s\S]*?<\/dialog>/)[0];
+  const labels = [...panel.matchAll(/data-i18n>([^<]+)</g)].map(([, key]) => key);
+  const english = labels.map(key => translator('en')(key)).join(' ');
+  assert.doesNotMatch(english, /\p{Script=Han}/u);
+  assert.match(english, /Local File.*Input.*Input Format.*mpegts/);
+  assert.match(english, /WebSocket Server Settings.*Enable Authentication.*4455.*Show Connect Info.*Server Password/);
+  assert.match(panel, /id="video-output-format" readonly/);
+  assert.match(panel, /id="video-output-obs-password" type="password" autocomplete="off"/);
 });
 
 test('output-only mode is opt-in, follows external changes and resumes without stopping output', async () => {
@@ -231,4 +263,5 @@ test('preload delegates commands, clipboard writes and state changes to host IPC
   assert.equal(received, active);
   assert.deepEqual(bridge.videoOutputCall('videoOutputStart', { port: 38766 }), ['video-output-call', 'videoOutputStart', { port: 38766 }]);
   assert.deepEqual(bridge.videoOutputCopy(), ['video-output-copy']);
+  assert.deepEqual(bridge.videoOutputCopyFormat(), ['video-output-copy-format']);
 });

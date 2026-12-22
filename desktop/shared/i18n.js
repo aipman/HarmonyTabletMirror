@@ -74,9 +74,14 @@
     'H.264 · MPEG-TS / TCP · 无音频': 'H.264 · MPEG-TS / TCP · No audio',
     '开启后，本机其他程序可读取设备画面。断开投屏时自动停止输出。':
       'While output is on, other apps on this computer can read the device screen. Output stops when mirroring ends.',
-    '输出地址': 'Stream URL',
+    '视频输出端口': 'Video output port',
+    '输入': 'Input',
+    '输入格式': 'Input Format',
     '开启后生成本机地址': 'Start output to get the local URL',
     '复制地址': 'Copy URL',
+    '复制格式': 'Copy format',
+    '复制输入格式': 'Copy input format',
+    '已复制输入格式 {format}': 'Copied input format {format}',
     '已复制视频输出地址': 'Stream URL copied',
     '分辨率': 'Resolution',
     '帧率': 'Frame rate',
@@ -89,13 +94,21 @@
       'Start local video output and add or reuse a Media Source in the current OBS program scene. Use only with explicit permission.',
     '已检测本机 OBS。': 'Local OBS check complete.',
     '已接入 OBS。': 'Connected to OBS.',
-    '检测 OBS': 'Detect OBS',
-    '一键接入': 'Connect to OBS',
-    '在 OBS「工具 → WebSocket 服务器设置」中启用服务。一键接入会在当前节目场景添加或复用媒体源，保留其他来源。':
-      'In OBS, enable the server under Tools → WebSocket Server Settings. Connecting adds or reuses a Media Source in the current program scene and preserves other sources.',
+    '检测 OBS': 'Check OBS',
+    '一键接入': 'Connect',
+    '一键接入 OBS': 'Connect to OBS',
+    '自动填写地址和输入格式，在当前节目场景添加或复用媒体源。两种方式任选一种。':
+      'Automatically fill in both fields and add or reuse a media source in the current program scene. Choose just one setup method.',
+    '在本机 OBS 打开「工具 → WebSocket 服务器设置」，勾选「开启 WebSocket 服务器」，保留「开启身份认证」。':
+      'In OBS on this computer, open Tools → WebSocket Server Settings. Select “Enable WebSocket server” and keep “Enable Authentication” checked.',
+    '记下「服务器端口」（默认 4455），点「应用」。在「显示连接信息」中复制「服务器密码」。':
+      'Note the Server Port (default 4455) and click Apply. Open Show Connect Info and copy the Server Password.',
+    '在下方填入相同的端口和密码，点「检测 OBS」。确认场景正确且投屏已连接，再点「一键接入」。':
+      'Enter that port and password below, then click Check OBS. Verify the scene and make sure mirroring is active before clicking Connect.',
     'WebSocket 端口': 'WebSocket port',
     'OBS 密码（不保存）': 'OBS password (never saved)',
-    '手动设置媒体源': 'Set up a Media Source manually',
+    '手动添加媒体源': 'Add a Media Source manually',
+    '无需 WebSocket。先在上方开启视频输出。': 'Start video output above. This method works without WebSocket.',
     '正在检测 OBS…': 'Checking OBS…',
     '正在接入 OBS…': 'Connecting to OBS…',
     '无法连接本机 OBS。请启动 OBS，检查 WebSocket 服务和端口。':
@@ -125,10 +138,17 @@
       'There is an OBS source conflict. Inspect and resolve it manually in OBS.',
     'OBS 请求未完成，请先核对场景中的来源再重试。':
       'The OBS request did not complete. Check the sources in the scene before retrying.',
-    '在来源中添加「媒体」（媒体源），取消勾选「本地文件」。':
-      'In Sources, add a Media Source and uncheck “Local File”.',
-    '将输出地址粘贴到「输入」，把「输入格式」设为 mpegts。':
-      'Paste the stream URL into “Input” and set “Input Format” to mpegts.',
+    '在本机 OBS 的「源」中点「＋ → 媒体」（媒体源），选择「新建」并点「确定」。':
+      'In OBS on this computer, go to Sources → + → Media (Media Source). Select Create New and click OK.',
+    '取消勾选「本地文件」，分别填写「输入」和「输入格式」。两项都要填，格式用小写 mpegts。':
+      'Uncheck Local File. Paste the URL below into Input and enter lowercase mpegts in Input Format. Both fields are required.',
+    '保留默认网络缓冲，点「确定」，在 OBS 预览中检查画面。':
+      'Keep the default Network Buffering setting, click OK and check the OBS preview.',
+    'OBS 连接失败或画面黑屏？': 'Unable to connect to OBS or seeing a black screen?',
+    '检测失败时，确认 OBS 已启动并应用了服务器设置。WebSocket 端口用于控制 OBS，须与视频输出端口不同。':
+      'If the check fails, start OBS and apply the server settings. Use separate ports for WebSocket control and video output.',
+    '检查「输入」是否为当前输出地址，「输入格式」是否为 mpegts。让设备画面变化几秒，等待关键帧。':
+      'Verify that Input matches the current stream URL and Input Format is mpegts. Change the device screen for a few seconds to send a keyframe.',
     '静止画面黑屏时，可在鸿蒙采集端开启「静止画面持续送帧」后重新投屏。':
       'If a still screen stays black, enable “Keep sending still frames” in the HarmonyOS capture app and restart mirroring.',
     '请先连接 H.264 投屏': 'Start mirroring an H.264 source first',

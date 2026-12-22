@@ -15,6 +15,8 @@
   const password = element('obs-password');
   const obsStatus = element('obs-status');
   const copy = element('copy');
+  const copyFormat = element('copy-format');
+  const format = element('format');
   const summary = element('state');
   const status = element('status');
   const url = element('url');
@@ -37,6 +39,7 @@
     obsPort.disabled = password.disabled = detect.disabled = busy;
     connect.disabled = toggle.disabled;
     copy.disabled = busy || !current?.enabled;
+    copyFormat.disabled = busy || !current?.format;
   }
 
   function render(state) {
@@ -62,6 +65,7 @@
     if (summary.textContent !== text) summary.textContent = text;
     const address = enabled ? state.url : '';
     if (url.value !== address) url.value = address;
+    if (format.value !== state.format) format.value = state.format;
     controls();
     element('stats').hidden = !enabled;
     if (!enabled) return;
@@ -184,6 +188,14 @@
     try {
       await tablet.videoOutputCopy();
       if (url.value === address) notice(t('已复制视频输出地址'));
+    } catch (error) {
+      notice(message(error), true);
+    }
+  });
+  copyFormat.addEventListener('click', async () => {
+    try {
+      await tablet.videoOutputCopyFormat();
+      notice(t('已复制输入格式 {format}', { format: format.value }));
     } catch (error) {
       notice(message(error), true);
     }

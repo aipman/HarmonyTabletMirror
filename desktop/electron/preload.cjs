@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('tablet', {
   mcpSession: listener => observe('mcp-session', listener),
   videoOutputCall: (name, args = {}) => ipcRenderer.invoke('video-output-call', name, args),
   videoOutputCopy: () => ipcRenderer.invoke('video-output-copy'),
+  videoOutputCopyFormat: () => ipcRenderer.invoke('video-output-copy-format'),
   videoOutputChanged: listener => observe('video-output-changed', listener),
   activityList: () => ipcRenderer.invoke('activity-list'),
   activityChanged: listener => observe('activity-changed', listener),

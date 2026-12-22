@@ -144,48 +144,66 @@
         <span data-i18n>H.264 · MPEG-TS / TCP · 无音频</span>
       </div>
       <div class="view-row">
-        <label><span data-i18n>端口</span><input id="video-output-port" type="number" min="1024" max="65535" required></label>
+        <label><span data-i18n>视频输出端口</span><input id="video-output-port" type="number" min="1024" max="65535" required></label>
         <button type="button" id="video-output-toggle" aria-describedby="video-output-privacy" disabled data-i18n>开启视频输出</button>
+        <label class="video-output-mode">
+          <input type="checkbox" id="video-output-pure">
+          <span><strong data-i18n>纯净模式</strong><span data-i18n>仅输出视频，暂停本地预览、截图、识别和录像。</span></span>
+        </label>
       </div>
       <p id="video-output-privacy" data-i18n>开启后，本机其他程序可读取设备画面。断开投屏时自动停止输出。</p>
-      <label class="video-output-mode">
-        <input type="checkbox" id="video-output-pure">
-        <span><strong data-i18n>纯净模式</strong><span data-i18n>仅输出视频，暂停本地预览、截图、识别和录像。</span></span>
-      </label>
-      <div class="view-row">
-        <label class="view-grow"><span data-i18n>输出地址</span><input id="video-output-url" readonly></label>
-        <button type="button" id="video-output-copy" disabled data-i18n>复制地址</button>
-      </div>
       <dl id="video-output-stats" hidden>
         <div><dt data-i18n>分辨率</dt><dd id="video-output-size"></dd></div>
         <div><dt data-i18n>帧率</dt><dd id="video-output-fps"></dd></div>
         <div><dt data-i18n>码率</dt><dd id="video-output-bitrate"></dd></div>
         <div><dt data-i18n>丢帧</dt><dd id="video-output-dropped"></dd></div>
       </dl>
-      <section class="video-output-obs">
-        <h3 data-i18n>接入 OBS Studio</h3>
-        <p id="video-output-obs-help" data-i18n>在 OBS「工具 → WebSocket 服务器设置」中启用服务。一键接入会在当前节目场景添加或复用媒体源，保留其他来源。</p>
-        <div class="view-row">
-          <label><span data-i18n>WebSocket 端口</span>
-            <input id="video-output-obs-port" type="number" value="4455" min="1024" max="65535" required>
-          </label>
-          <label class="view-grow"><span data-i18n>OBS 密码（不保存）</span>
-            <input id="video-output-obs-password" type="password" autocomplete="off" spellcheck="false">
-          </label>
-        </div>
-        <div class="view-row">
-          <button type="button" id="video-output-obs-detect" data-i18n>检测 OBS</button>
-          <button type="button" id="video-output-obs-connect" aria-describedby="video-output-obs-help" disabled data-i18n>一键接入</button>
-        </div>
-        <p id="video-output-obs-status" role="status"></p>
-      </section>
+      <div class="video-output-guides">
+        <section class="video-output-obs">
+          <h3 data-i18n>手动添加媒体源</h3>
+          <p data-i18n>无需 WebSocket。先在上方开启视频输出。</p>
+          <ol>
+            <li data-i18n>在本机 OBS 的「源」中点「＋ → 媒体」（媒体源），选择「新建」并点「确定」。</li>
+            <li data-i18n>取消勾选「本地文件」，分别填写「输入」和「输入格式」。两项都要填，格式用小写 mpegts。</li>
+            <li data-i18n>保留默认网络缓冲，点「确定」，在 OBS 预览中检查画面。</li>
+          </ol>
+          <div class="view-row">
+            <label class="view-grow"><span data-i18n>输入</span><input id="video-output-url" readonly></label>
+            <button type="button" id="video-output-copy" disabled data-i18n>复制地址</button>
+          </div>
+          <div class="view-row">
+            <label class="view-grow"><span data-i18n>输入格式</span><input id="video-output-format" readonly></label>
+            <button type="button" id="video-output-copy-format" disabled data-i18n>复制格式</button>
+          </div>
+        </section>
+        <section class="video-output-obs">
+          <h3 data-i18n>一键接入 OBS</h3>
+          <p id="video-output-obs-help" data-i18n>自动填写地址和输入格式，在当前节目场景添加或复用媒体源。两种方式任选一种。</p>
+          <ol>
+            <li data-i18n>在本机 OBS 打开「工具 → WebSocket 服务器设置」，勾选「开启 WebSocket 服务器」，保留「开启身份认证」。</li>
+            <li data-i18n>记下「服务器端口」（默认 4455），点「应用」。在「显示连接信息」中复制「服务器密码」。</li>
+            <li data-i18n>在下方填入相同的端口和密码，点「检测 OBS」。确认场景正确且投屏已连接，再点「一键接入」。</li>
+          </ol>
+          <div class="view-row">
+            <label><span data-i18n>WebSocket 端口</span>
+              <input id="video-output-obs-port" type="number" value="4455" min="1024" max="65535" required>
+            </label>
+            <label class="view-grow"><span data-i18n>OBS 密码（不保存）</span>
+              <input id="video-output-obs-password" type="password" autocomplete="off" spellcheck="false">
+            </label>
+          </div>
+          <div class="view-row">
+            <button type="button" id="video-output-obs-detect" data-i18n>检测 OBS</button>
+            <button type="button" id="video-output-obs-connect" aria-describedby="video-output-obs-help" disabled data-i18n>一键接入</button>
+          </div>
+          <p id="video-output-obs-status" role="status"></p>
+        </section>
+      </div>
       <details class="video-output-help">
-        <summary data-i18n>手动设置媒体源</summary>
-        <ol>
-          <li data-i18n>在来源中添加「媒体」（媒体源），取消勾选「本地文件」。</li>
-          <li data-i18n>将输出地址粘贴到「输入」，把「输入格式」设为 mpegts。</li>
-          <li data-i18n>静止画面黑屏时，可在鸿蒙采集端开启「静止画面持续送帧」后重新投屏。</li>
-        </ol>
+        <summary data-i18n>OBS 连接失败或画面黑屏？</summary>
+        <p data-i18n>检测失败时，确认 OBS 已启动并应用了服务器设置。WebSocket 端口用于控制 OBS，须与视频输出端口不同。</p>
+        <p data-i18n>检查「输入」是否为当前输出地址，「输入格式」是否为 mpegts。让设备画面变化几秒，等待关键帧。</p>
+        <p data-i18n>静止画面黑屏时，可在鸿蒙采集端开启「静止画面持续送帧」后重新投屏。</p>
       </details>
     </div>
     <p id="video-output-status" role="status"></p>

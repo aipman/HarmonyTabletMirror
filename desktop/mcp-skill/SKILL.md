@@ -27,6 +27,8 @@ description: Use when an agent needs to operate a USB-connected HarmonyOS device
 
 ### 检测与一键接入
 
+一键接入会自动填写媒体源的「输入」和「输入格式」。若检测返回 `unreachable`，请用户在本机 OBS「工具 → WebSocket 服务器设置」开启服务和身份认证，点「应用」并核对服务器端口。「显示连接信息」里的服务器密码仅由用户填入帧控台「视频输出 → 一键接入 OBS」。
+
 1. 调用 `video_output_obs_detect` `{"obsPort":4455}`，只读检测帧控台所在电脑的 OBS，不会启动输出或修改场景。`obsPort` 是 127.0.0.1 上的 WebSocket 端口，默认 4455。`port` 是视频流端口，默认 38766。
 2. 仅在 `state=ready` 且用户明确允许共享设备画面并修改当前节目场景时，才可调用 `video_output_obs_connect` `{"deviceId":"USB-12","obsPort":4455}`。先用 `list_devices` 确认选定的 `activeDeviceId` 并替换 USB-12。接入会按需启动视频输出，在当前节目场景添加或复用媒体源。可选 `port` 和 `pureMode`，默认保留已有模式。
 3. `state=connected` 时查看 `sceneName`、`inputName` 和 `created`，再核对 OBS 预览。若为 `failed`，先检查场景中的来源再重试，避免重复创建。
@@ -36,7 +38,7 @@ description: Use when an agent needs to operate a USB-connected HarmonyOS device
 
 1. 用 `video_output_list` 查看支持的输出方式，用 `video_output_status` 检查是否已开启。若 `available=false`，先确认当前投屏已收到 H.264 视频。仅在用户要求共享画面时开启。运行期间，帧控台所在电脑上的应用无需令牌即可读取无声 H.264 视频。
 2. 调用 `list_devices`，核对 `activeDeviceId` 与用户选定的设备一致。将示例中的 USB-12 替换为这个 ID，再调用 `video_output_start` `{"deviceId":"USB-12","port":38766}`。端口可省略，默认 38766，可选 1024 至 65535。
-3. 在同一电脑的 OBS 中添加「媒体」（媒体源），取消「本地文件」，将返回的 `url` 填入「输入」，「输入格式」填 `mpegts`。地址仅监听 127.0.0.1。不要填写 MCP 地址或令牌。
+3. 手动添加无需 WebSocket。在同一电脑的 OBS 中点「源 → ＋ → 媒体」（媒体源），取消「本地文件」，将返回的 `url` 填入「输入」，「输入格式」填 `mpegts`。两项也可从帧控台「手动添加媒体源」分别复制。地址仅监听 127.0.0.1。不要填写 MCP 地址或令牌。
 4. 查 `video_output_status` 的 `enabled`、`ready` 和 `clients`，分别确认服务开启、视频就绪和接收端数量。刚开启时若 `ready=false`，等待下一关键帧。静止画面可能暂时没有新帧。用 `video_output_clients` 查看连接，`video_output_stats` 检查帧率、码率和丢帧。连接数无法证明 OBS 已解码显示，需在 OBS 预览区核对。
 5. 仅在用户要求纯净模式时，给 `video_output_start` 增加 `"pureMode":true`，或在输出期间调用 `video_output_set_pure_mode` `{"pureMode":true}`。省略 `pureMode` 时，新输出默认保留预览，重复启动沿用当前模式。
 6. `video_output_status` 返回 `pureMode=true` 时，OBS 继续接收视频，帧控台暂停本地解码和预览，截图、识别和录像暂不可用。遇到 `PREVIEW_PAUSED` 时不要反复重试。需要这些功能时，先在授权范围内调用 `video_output_set_pure_mode` `{"pureMode":false}`，等预览恢复后再操作。
