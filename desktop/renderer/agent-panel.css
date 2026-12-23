@@ -1,0 +1,129 @@
+#agent-open, #agent-back {
+  display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+}
+#agent-open {
+  flex: none; padding: 4px 9px; font-size: 13px; min-height: 30px;
+  color: #a1efd7; border-color: #396457; background: #192f2c;
+}
+#agent-open:is(:hover, [aria-expanded="true"]), #agent-settings[aria-expanded="true"] {
+  background: #25433e; border-color: #78c9b2;
+}
+#agent-badge { font-size: 11px; color: #ffd799; }
+#agent-badge:empty { display: none; }
+
+/* Keep the library in place so the existing splitter works for both panels. */
+main:has(#agent-panel:not([hidden])) { --library-min: 226px; }
+#view-library:has(#agent-panel:not([hidden])) > :not(#agent-panel) { display: none; }
+#agent-panel {
+  display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0;
+  border: 1px solid #2b363e; background: #151b20; border-radius: 10px;
+  overflow: auto; font-size: 13px; line-height: 1.55; overflow-wrap: anywhere;
+}
+#agent-panel button { min-height: 28px; padding: 4px 9px; font-size: 12px; }
+#agent-panel p { margin: 0; }
+.agent-bar, .agent-actions, .agent-heading {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+}
+.agent-bar { padding: 9px 10px 0; }
+#agent-back { margin-right: auto; }
+#agent-settings { display: grid; place-items: center; padding-inline: 6px; }
+.agent-heading { justify-content: space-between; padding: 10px 13px; border-bottom: 1px solid #2b363e; }
+#agent-state {
+  display: flex; align-items: center; gap: 6px; color: #a8b2ba; font-size: 12px;
+}
+#agent-state::before { content: ''; width: 6px; height: 6px; background: currentColor; border-radius: 50%; }
+#agent-state:is([data-state="ready"], [data-state="running"]) { color: #a1efd7; }
+#agent-panel #agent-error {
+  flex: none; margin: 8px 10px 0; padding: 6px 9px; white-space: pre-wrap; color: #ffc2af;
+  background: #3d2728; border-radius: 6px; max-height: 120px; overflow: auto;
+}
+#agent-setup { display: grid; gap: 14px; padding: 14px; color: #b8c4cc; }
+.agent-providers { display: grid; gap: 8px; }
+#agent-panel .agent-providers button {
+  display: flex; align-items: center; justify-content: space-between; gap: 3px 8px; flex-wrap: wrap;
+  padding: 12px; color: #edf2f5; font-size: 13px;
+}
+#agent-panel .agent-providers button:enabled { border-color: #396457; background: #192f2c; }
+#agent-panel .agent-providers button:enabled:hover { border-color: #78c9b2; background: #25433e; }
+#agent-panel .agent-providers button:disabled { opacity: .72; }
+.agent-providers small { font-size: 12px; }
+.agent-providers button:enabled small { color: #a1efd7; }
+#agent-return { margin-left: auto; }
+#agent-setup .agent-privacy { padding-top: 12px; border-top: 1px solid #2b363e; color: #d6dfe5; }
+
+#agent-chat { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+#agent-history { flex: 1; min-height: 90px; overflow: auto; padding: 14px; }
+#agent-welcome { padding-block: 10px; }
+#agent-welcome h3 { margin: 0; font-size: 15px; }
+#agent-welcome p { margin-block: 6px 12px; color: #a8b2ba; }
+#agent-example { color: #b9f0e0; text-align: left; }
+#agent-messages { display: flex; flex-direction: column; gap: 10px; }
+.agent-user, .agent-reply, .agent-tool { white-space: pre-wrap; }
+.agent-user {
+  align-self: flex-end; max-width: 92%; background: #25433e; padding: 8px 11px; border-radius: 10px 10px 2px 10px;
+}
+.agent-user small { display: block; padding-bottom: 4px; color: #ade2ff; }
+.agent-tool {
+  color: #b6c3cc; font-size: 12px; border-left: 2px solid #536878;
+  padding: 3px 8px; max-height: 150px; overflow: auto;
+}
+.agent-tool[data-status="completed"] { border-color: #81d1b9; }
+.agent-tool[data-status="failed"] { color: #ffc2af; border-color: #f89b82; }
+#agent-approval, #agent-composer { flex: none; margin: 0 9px 9px; padding: 9px; border-radius: 8px; }
+#agent-approval { background: #342c21; border: 1px solid #77603e; }
+#agent-approval strong { color: #ffd799; }
+#agent-detail { white-space: pre-wrap; max-height: min(18dvh, 144px); overflow: auto; }
+#agent-approval .agent-actions { margin-top: 8px; justify-content: flex-end; }
+#agent-composer { border: 1px solid #43515b; background: #1d252b; }
+#agent-composer:focus-within { border-color: #78c9b2; }
+#agent-reference { margin-bottom: 6px; }
+#agent-reference label {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 3px 7px;
+  border-radius: 6px; color: #c3e1ff; background: #1d3449; font-size: 12px; cursor: pointer;
+}
+#agent-include { margin: 0; accent-color: #95cdff; }
+#agent-reference-label { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+#agent-unsaved { color: #ffd799; font-size: 12px; }
+#agent-input {
+  display: block; min-width: 0; width: 100%; background: transparent; color: inherit;
+  padding: 0; font: inherit; border: 0; outline: 0; resize: vertical; max-height: 26dvh; min-height: 2.9em;
+}
+#agent-composer .agent-actions { margin-top: 5px; justify-content: space-between; }
+#agent-composer small { flex: 1; color: #a8b2ba; font-size: 11px; }
+#agent-panel :is(#agent-send, #agent-allow) { background: #a1efd7; border-color: #a1efd7; color: #0d241d; font-weight: 650; }
+#agent-panel :is(#agent-send, #agent-allow):enabled:hover { background: #c4f9e9; }
+#agent-panel #agent-cancel { color: #ffc2af; border-color: #7a4b42; }
+
+@container (max-width: 280px) {
+  #agent-panel button { padding-inline: 6px; }
+  .agent-bar, .agent-heading, #agent-history, #agent-setup { padding-inline: 8px; }
+  #agent-approval, #agent-composer { margin-inline: 6px; }
+}
+@media (max-width: 865px) {
+  /* The regular library is hidden with the step editor here. Give chat its own row. */
+  main:has(#sequence-panel:not([hidden])):has(#agent-panel:not([hidden])) {
+    grid-template-areas: 'mirror grip steps' 'keys grip steps' 'library library library';
+    grid-template-rows: minmax(190px, 1fr) auto max(280px, 40dvh);
+    grid-template-columns: minmax(0, 1fr) var(--sequence-grip) var(--sequence-size);
+    overflow: auto;
+  }
+  main:has(#sequence-panel:not([hidden])):has(#agent-panel:not([hidden])):has(#audio-waveform:not([hidden])) {
+    grid-template-areas: 'mirror grip steps' 'waveform grip steps' 'keys grip steps' 'library library library';
+    grid-template-rows: minmax(190px, 1fr) 54px auto max(280px, 40dvh);
+  }
+  main:has(#sequence-panel:not([hidden])) #view-library:has(#agent-panel:not([hidden])) {
+    display: flex; container-name: agent-row;
+  }
+}
+@container agent-row (min-width: 420px) {
+  #agent-chat {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto auto; align-content: stretch; padding-top: 8px;
+  }
+  #agent-history { grid-row: 1 / -1; padding-top: 6px; }
+  #agent-composer { align-self: end; }
+  #agent-approval:not([hidden]) + #agent-composer { background: none; border: 0; padding: 0; }
+  #agent-approval:not([hidden]) + #agent-composer :is(#agent-input, #agent-reference, small) { display: none; }
+  #agent-approval:not([hidden]) + #agent-composer .agent-actions { justify-content: end; margin-top: 0; }
+  #agent-detail { max-height: 60px; }
+}

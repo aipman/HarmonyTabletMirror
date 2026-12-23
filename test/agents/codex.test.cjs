@@ -1,0 +1,169 @@
+'use strict';
+
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { launch, createAdapter } = require('../../desktop/agents/codex.cjs');
+
+const options = { url: 'http://127.0.0.1:34567/mcp', token: 'private-bearer', cwd: '/tmp/work dir' };
+const server = { name: 'framepilot', httpUrl: options.url, runtimeStatus: 'connected', tools: { help: {} } };
+const ids = { threadId: 'thread', turnId: 'one' };
+
+function fixture({ servers = [server], approve = async () => false, started } = {}) {
+  const calls = [];
+  const events = [];
+  let next = 0;
+  const rpc = {
+    onNotification(fn) { this.event = fn; },
+    onRequest(fn) { this.ask = fn; },
+    onClose(fn) { this.close = fn; },
+    notify(method, params) { calls.push({ method, params }); },
+    async request(method, params) {
+      calls.push({ method, params });
+      if (method === 'thread/start') return { thread: { id: ids.threadId } };
+      if (method === 'mcpServerStatus/list') return { data: [servers.shift()] };
+      if (method === 'turn/start') {
+        if (started) return started;
+        const turn = { id: ['one', 'two'][next++], status: 'inProgress' };
+        this.event('turn/started', { threadId: ids.threadId, turn });
+        return { turn };
+      }
+      return {};
+    },
+  };
+  const adapter = createAdapter({ ...options, rpc, emit: event => events.push(event), approve });
+  function end(status = 'completed', id = 'one') {
+    rpc.event('turn/completed', { threadId: ids.threadId, turn: { id, status } });
+  }
+  return { adapter, calls, events, rpc, end };
+}
+
+test('Codex only receives the MCP credential in its environment and excludes it from shell commands', () => {
+  const { args, env } = launch(options);
+  assert.equal(args[0], 'app-server');
+  assert.ok(!args.join(' ').includes(options.token));
+  assert.deepEqual(env, { FRAMEPILOT_MCP_TOKEN: options.token });
+  assert.ok(args.some(arg => arg.includes('mcp_servers.framepilot') && arg.includes(options.url) &&
+    arg.includes('bearer_token_env_var="FRAMEPILOT_MCP_TOKEN"') &&
+    arg.includes('default_tools_approval_mode="approve"') && !arg.includes('enabled=true')));
+  assert.ok(args.includes('shell_environment_policy.filters.FRAMEPILOT_MCP_TOKEN="exclude"'));
+  assert.ok(args.some(arg => arg.includes('mcp_servers.harmony_device') && arg.includes('enabled=false')));
+});
+
+test('Codex starts a read-only ephemeral thread and waits for this endpoint to supply tools', async () => {
+  const { adapter, calls } = fixture({ servers: [{ ...server, runtimeStatus: 'starting', tools: {} }, server] });
+  await adapter.start();
+  assert.deepEqual(calls.map(c => c.method),
+    ['initialize', 'initialized', 'thread/start', 'mcpServerStatus/list', 'mcpServerStatus/list']);
+  assert.deepEqual(calls[2].params, {
+    cwd: options.cwd, ephemeral: true, sandbox: 'read-only', approvalPolicy: 'on-request', approvalsReviewer: 'user',
+  });
+  assert.deepEqual(calls[3].params, { threadId: 'thread', serverName: 'framepilot', detail: 'toolsAndAuthOnly' });
+  for (const override of [{ httpUrl: 'http://other/mcp' }, { runtimeStatus: 'authenticationRequired' }]) {
+    const failed = fixture({ servers: [{ ...server, ...override }] });
+    await assert.rejects(failed.adapter.start(), /MCP/);
+    await assert.rejects(failed.adapter.send('hello'));
+  }
+});
+
+test('Codex streams only user-visible messages and tool names and reuses the thread', async () => {
+  const { adapter, calls, events, rpc, end } = fixture();
+  await adapter.start();
+  const sent = adapter.send('hello');
+  await assert.rejects(adapter.send('duplicate'));
+  const delta = { ...ids, itemId: 'answer', delta: '你好' };
+  rpc.event('item/agentMessage/delta', { ...delta, threadId: 'other' });
+  rpc.event('item/agentMessage/delta', { ...delta, turnId: 'other' });
+  rpc.event('item/reasoning/textDelta', delta);
+  rpc.event('item/agentMessage/delta', delta);
+  rpc.event('item/completed', { ...ids, item: { type: 'agentMessage', id: 'answer', text: '你好' } });
+  const item = { id: 'tool', type: 'mcpToolCall', server: 'framepilot', tool: 'help', arguments: options };
+  rpc.event('item/started', { ...ids, item });
+  rpc.event('item/completed', { ...ids, item: { ...item, status: 'completed', result: options } });
+  rpc.event('item/completed', { ...ids, item: { type: 'agentMessage', id: 'other', text: '完成' } });
+  end();
+  await sent;
+  assert.deepEqual(events, [
+    { type: 'text', text: '你好' },
+    { type: 'tool', text: 'framepilot.help', status: 'running' },
+    { type: 'tool', text: 'framepilot.help', status: 'completed' },
+    { type: 'text', text: '完成' },
+  ]);
+  const next = adapter.send('follow up');
+  end('failed', 'one');
+  end('completed', 'two');
+  await next;
+  assert.deepEqual(calls.at(-1).params, { threadId: 'thread', input: [{ type: 'text', text: 'follow up' }] });
+});
+
+test('Codex approval is single-use and cannot grant permission after cancellation', async () => {
+  const prompts = [];
+  const { adapter, rpc, end } = fixture({ approve: async prompt => { prompts.push(prompt); return true; } });
+  await adapter.start();
+  const sent = adapter.send('run');
+  const command = 'item/commandExecution/requestApproval';
+  const params = { ...ids, command: 'ls', cwd: options.cwd };
+  assert.deepEqual(await rpc.ask(command, params), { decision: 'accept' });
+  assert.match(prompts[0].detail, /ls/);
+  assert.deepEqual(await rpc.ask(command, { ...params, turnId: 'other' }), { decision: 'decline' });
+  assert.deepEqual(await rpc.ask(command, { ...params, command: options.token }), { decision: 'decline' });
+  assert.deepEqual(await rpc.ask('item/permissions/requestApproval', ids), { permissions: {}, scope: 'turn' });
+  rpc.event('item/started', { ...ids, item: { type: 'fileChange', id: 'edit', changes: [{ path: 'example.js' }] } });
+  const change = 'item/fileChange/requestApproval';
+  assert.deepEqual(await rpc.ask(change, { ...ids, itemId: 'edit', grantRoot: '/tmp' }), { decision: 'decline' });
+  await assert.rejects(rpc.ask('unknown', ids));
+  assert.equal(prompts.length, 1);
+  assert.deepEqual(await rpc.ask(change, { ...ids, itemId: 'edit' }), { decision: 'accept' });
+  assert.match(prompts[1].detail, /example.js/);
+  const pending = rpc.ask(command, params);
+  await adapter.cancel();
+  assert.deepEqual(await pending, { decision: 'decline' });
+  end('interrupted');
+  await assert.rejects(sent, { name: 'AbortError' });
+});
+
+test('Codex only confirms a known FramePilot tool call and never persists MCP approval', async () => {
+  const prompts = [];
+  const { adapter, rpc, end } = fixture({ approve: async prompt => { prompts.push(prompt); return true; } });
+  await adapter.start();
+  const sent = adapter.send('call help');
+  const request = 'mcpServer/elicitation/request';
+  const params = {
+    ...ids, serverName: 'framepilot', mode: 'form', requestedSchema: { type: 'object', properties: {} },
+    _meta: { codex_approval_kind: 'mcp_tool_call', tool_name: 'help', tool_params: {}, persist: ['session', 'always'] },
+  };
+  for (const override of [
+    { serverName: 'other' }, { mode: 'url' }, { _meta: {} }, { turnId: 'old' },
+    { _meta: { ...params._meta, tool_name: 'unknown' } },
+    { requestedSchema: { type: 'object', properties: { name: { type: 'string' } } } },
+  ]) {
+    assert.deepEqual(await rpc.ask(request, { ...params, ...override }), { action: 'decline', content: null });
+  }
+  assert.deepEqual(await rpc.ask(request, params), { action: 'accept', content: {} });
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0].detail, /help/);
+  end();
+  await sent;
+});
+
+test('Codex waits for turn id before interrupting and rejects failed or disconnected turns', async () => {
+  let release;
+  const started = new Promise(resolve => { release = resolve; });
+  const { adapter, rpc, end, calls } = fixture({ started });
+  await adapter.start();
+  const sent = adapter.send('hello');
+  const cancelled = adapter.cancel();
+  release({ turn: { id: 'one', status: 'inProgress' } });
+  await cancelled;
+  assert.deepEqual(calls.at(-1), { method: 'turn/interrupt', params: ids });
+  end('interrupted');
+  await assert.rejects(sent, { name: 'AbortError' });
+  const failure = adapter.send('try again');
+  await new Promise(resolve => setImmediate(resolve));
+  rpc.event('error', { ...ids, willRetry: false, error: { message: 'model unavailable' } });
+  end('failed');
+  await assert.rejects(failure, /model unavailable/);
+  const closed = adapter.send('hello');
+  rpc.close(new Error('offline'));
+  await assert.rejects(closed, /offline/);
+  await assert.rejects(adapter.send('again'), /offline/);
+});

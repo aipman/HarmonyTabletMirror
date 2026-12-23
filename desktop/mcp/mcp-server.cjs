@@ -94,7 +94,7 @@ function checkRequest(req, hosts, origins, expected) {
   }
 }
 
-async function startMcpServer({ host, port, tools, onActivity }) {
+async function startMcpServer({ host, port, tools, onActivity, onToolsListed }) {
   if (!isIPv4(host) || host === '0.0.0.0') throw new Error('请选择一个具体 IPv4 网卡地址');
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('MCP 端口号无效');
   if (typeof tools !== 'function') throw new Error('MCP 工具定义无效');
@@ -351,6 +351,9 @@ async function startMcpServer({ host, port, tools, onActivity }) {
     try {
       const value = await readJson(req);
       const agent = getAgent(req, res, value);
+      if (onToolsListed && value?.method === 'tools/list') {
+        res.once('finish', () => { if (res.statusCode === 200) onToolsListed(); });
+      }
       for (const message of Array.isArray(value) ? value : [value]) {
         if (message?.method !== 'tools/call' || !['string', 'number'].includes(typeof message.id) ||
             pendingTools.has(message.id)) continue;

@@ -487,8 +487,9 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
   add('install_hap', '在明确选择的 USB 设备上安装通过服务上传的已签名 HAP 包', {
     deviceId,
     uploadId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/).describe(t('授权上传接口返回的 uploadId')),
-  }, async args => {
+  }, async (args, signal) => {
     const upload = await artifacts.readUpload(args.uploadId);
+    signal?.throwIfAborted();
     if (await actions.installHap(args.deviceId, upload.path) === false) {
       return errorReply(new Error('安装已取消。'));
     }

@@ -21,6 +21,7 @@ let mcpPreference = { host: '127.0.0.1', port: 38765 };
 let locale = 'en';
 let t = translator(locale);
 let mirror;
+let agents;
 let viewCli;
 let activityLog;
 
@@ -49,6 +50,9 @@ function activity() {
 }
 
 function traceDesktop(name, handler, args) {
+  // Chat content and approvals are transient. The MCP service separately
+  // records sanitized device actions just like those of external clients.
+  if (name.startsWith('agent-')) return handler(...args);
   if (['version', 'mcp-config', 'activity-list', 'set-user-selection'].includes(name)) return handler(...args);
   if (name === 'sequence-call' && args[0] === 'sequenceStatus') return handler(...args);
   if (name === 'video-output-call' && args[0] === 'videoOutputStatus') return handler(...args);
@@ -67,6 +71,12 @@ function handle(name, handler) {
 
 handle('version', () => app.getVersion());
 handle('activity-list', () => activity().list());
+handle('agent-status', () => agents.status());
+handle('agent-connect', id => agents.connect(id));
+handle('agent-disconnect', () => agents.disconnect());
+handle('agent-send', message => agents.send(message));
+handle('agent-cancel', () => agents.cancel());
+handle('agent-approve', answer => agents.answer(answer));
 
 handle('devices', async () => (await mirror.listDevices()).devices);
 handle('connect', (id, attempt) => mirror.connect(id, undefined, attempt));
@@ -307,6 +317,11 @@ app.whenReady().then(async () => {
     onVideoOutputChanged: status => event('video-output-changed', status),
     onRecognized: result => event('view-recognized', result),
   });
+  agents = require('../agents/service.cjs').createAgentService({
+    mirror, locale, confirmPluginChange, libraryDialog,
+    emit: update => event('agent-event', update),
+    onActivity: entry => activity().record({ ...entry, actor: entry.agent, source: 'mcp' }),
+  });
   viewCli = require('../cli/view-cli-server.cjs').startViewCli({
     directory: app.getPath('userData'),
     call: (name, args, context) => activity().run('cli', '', name, () => mirror.view(name, args, context)),
@@ -338,8 +353,12 @@ app.whenReady().then(async () => {
   window.on('page-title-updated', event => event.preventDefault());
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', event => event.preventDefault());
-  window.webContents.on('did-start-loading', () => mirror.setUserSelection(null));
+  window.webContents.on('did-start-loading', () => {
+    void agents.disconnect();
+    mirror.setUserSelection(null);
+  });
   window.webContents.on('render-process-gone', () => {
+    void agents.disconnect();
     mirror.setUserSelection(null);
     void mirror.releaseInput().catch(error => console.error(error.message));
   });
@@ -363,7 +382,7 @@ app.on('before-quit', event => {
     await configureMcp({ enabled: false });
   };
   const closeViewCli = viewCli?.then(server => server?.close());
-  Promise.allSettled([closeMcp(), closeViewCli, mirror?.close()]).then(async results => {
+  Promise.allSettled([agents?.disconnect(), closeMcp(), closeViewCli, mirror?.close()]).then(async results => {
     for (const result of results) {
       if (result.status === 'rejected') console.error(result.reason.message);
     }

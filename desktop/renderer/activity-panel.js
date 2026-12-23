@@ -1,12 +1,12 @@
 'use strict';
 
-(() => {
+const activityName = (() => {
   const stream = document.querySelector('#activity-items');
   const empty = document.querySelector('#activity-empty');
   const rows = new Map();
   const statuses = { running: '执行中', completed: '已完成', failed: '调用失败', interrupted: '已中断' };
   const operations = {
-    help: '查看帮助', download_skill: '下载技能', get_user_selection: '读取用户选中项',
+    help: '查看帮助', download_skill: '下载技能', get_user_selection: '读取用户选中项', read_skill_section: '查阅使用指南',
     list_devices: '查看设备', devices: '查看设备',
     connect: '连接投屏', disconnect: '断开投屏', capture_frame: '抓取当前帧', record_video: '录制屏幕',
     tap: '点击', long_press: '长按', swipe: '滑动', touch: '触控', control: '控制设备',
@@ -49,10 +49,10 @@
   });
   const fullTime = new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'medium' });
 
-  function operationName(command) {
+  function operationName(command, fallback = t('其他操作')) {
     // Desktop and CLI use camelCase or kebab-case for the same operations as MCP.
     const key = command.replace(/([a-z])([A-Z])/g, '$1_$2').replaceAll('-', '_').toLowerCase();
-    return t(Object.hasOwn(operations, key) ? operations[key] : '其他操作');
+    return Object.hasOwn(operations, key) ? t(operations[key]) : fallback;
   }
 
   function field(list, label, value) {
@@ -138,4 +138,5 @@
       if (!rows.has(entry.id)) show(entry);
     }
   }).catch(() => {});
+  return operationName;
 })();
