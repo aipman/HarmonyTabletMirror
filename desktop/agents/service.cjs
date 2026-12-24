@@ -1,233 +1,212 @@
 'use strict';
 
-const { randomUUID } = require('node:crypto');
-const fs = require('node:fs/promises');
-const os = require('node:os');
-const path = require('node:path');
 const { z } = require('zod');
 const { translator } = require('../shared/i18n.js');
 const { findCli } = require('./cli.cjs');
-const { startRpc } = require('./rpc.cjs');
-const { openBridge, turnContext } = require('./framepilot.cjs');
+const { createDeviceAccess } = require('./device-access.cjs');
+const { createConnection } = require('./connection.cjs');
 
 const providers = {
   codex: { name: 'Codex', ...require('./codex.cjs') },
   opencode: { name: 'OpenCode', ...require('./opencode.cjs') },
 };
+const sessionKey = z.string().uuid();
 const message = z.strictObject({
+  sessionId: sessionKey,
+  provider: z.string(),
   text: z.string().trim().min(1).max(16000),
   selection: z.object({}).passthrough().nullable().default(null),
 });
 
-function redact(value, token) {
-  const text = String(value || '');
-  return (token ? text.replaceAll(token, '[redacted]') : text)
-    .replace(/\bBearer\s+[^\s"']+/gi, 'Bearer [redacted]');
-}
-
-// An agent may echo a credential across multiple token boundaries. Only hold
-// back an ambiguous suffix, so normal chat text still streams immediately.
-function streamOutput(token, emit) {
-  let tail = '';
-  return (event) => {
-    if (event?.type === 'tool') {
-      emit({ type: 'tool', text: redact(event.text, token).slice(0, 512), status: event.status });
-      return;
-    }
-    const text = (tail + (event?.text || '')).replaceAll(token, '[redacted]');
-    let keep = event ? Math.min(text.length, token.length - 1) : 0;
-    while (keep && !text.endsWith(token.slice(0, keep))) keep--;
-    tail = text.slice(text.length - keep);
-    if (text.length > keep) emit({ type: 'text', text: text.slice(0, text.length - keep) });
-  };
-}
-
-function createAgentService({
-  mirror, locale, emit, onActivity, confirmPluginChange, libraryDialog,
-  locate = findCli, spawnRpc = startRpc, bridge = openBridge,
-}) {
+function createAgentService(options) {
+  const { locale, emit, locate = findCli } = options;
   const t = translator(locale);
-  let active;
-  let closing = Promise.resolve();
+  // A successfully connected provider becomes available to all conversations.
+  // Open a separate private CLI thread lazily for each (conversation, provider).
+  const connected = new Set();
+  const disconnecting = new Set();
+  const sessions = new Map();
+  const closing = new Set();
+  let deviceOwner = null;
+  const deviceAccess = createDeviceAccess(owner => {
+    deviceOwner = owner;
+    emit({ type: 'device', owner });
+  });
 
-  function state() {
-    return { state: active?.state ?? 'disconnected', provider: active?.id ?? null };
+  function providerList() {
+    return Object.entries(providers).map(([id, { name }]) => {
+      const cli = locate(id);
+      return { id, name, installed: !!cli, path: cli?.args[0] || cli?.path, connected: connected.has(id) };
+    });
   }
 
-  function setState(next) {
-    if (active) active.state = next;
-    emit({ type: 'state', ...state() });
+  function changed() {
+    emit({ type: 'providers', providers: providerList() });
   }
 
   function status() {
     return {
-      ...state(),
-      providers: Object.entries(providers).map(([id, { name }]) => {
-        const cli = locate(id);
-        return { id, name, installed: !!cli, path: cli?.args[0] || cli?.path };
-      }),
+      providers: providerList(), deviceOwner,
+      sessions: Array.from(sessions.values(), s => ({ sessionId: s.id, provider: s.active, state: s.state })),
     };
   }
 
-  function approve(session, { title, detail }) {
-    if (active !== session || session.state !== 'running' || session.approvals.size >= 8) return Promise.resolve(false);
-    return new Promise(resolve => {
-      const id = randomUUID();
-      session.approvals.set(id, resolve);
-      emit({ type: 'approval', id, title: t(redact(title, session.bridge.token)), detail: redact(detail, session.bridge.token) });
+  function checkProvider(provider) {
+    if (typeof provider !== 'string' || !Object.hasOwn(providers, provider)) throw new Error(t('不支持此 Agent'));
+    if (disconnecting.has(provider)) throw new Error(t('正在断开该 Agent，请稍后重试'));
+  }
+
+  function current(session) {
+    return sessions.get(session.id) === session;
+  }
+
+  function setState(session, provider, state) {
+    session.state = state;
+    session.active = state === 'ready' ? null : provider;
+    emit({ type: 'state', sessionId: session.id, provider, state });
+  }
+
+  function dispose(connection) {
+    const done = connection.close().catch(error => {
+      console.error('Could not close agent resources', error.code);
     });
+    closing.add(done);
+    done.finally(() => closing.delete(done));
+    return done;
   }
 
-  function answer({ id, allow }) {
-    const resolve = active?.approvals.get(id);
-    if (!resolve || typeof allow !== 'boolean') throw new Error(t('此授权请求已失效'));
-    active.approvals.delete(id);
-    emit({ type: 'approvalEnd', id });
-    resolve(allow && active.state === 'running');
-  }
-
-  function denyAll(session) {
-    for (const resolve of session.approvals.values()) resolve(false);
-    session.approvals.clear();
-  }
-
-  function disconnect() {
-    if (!active) return closing;
-    const session = active;
-    active = null;
-    session.controller.abort();
-    clearTimeout(session.stopTimeout);
-    denyAll(session);
-    setState('disconnected');
-    closing = (async () => {
-      // A connection may be interrupted while creating the directory or server.
-      await session.opening?.catch(() => {});
-      // Leave the endpoint available for the CLI's final DELETE. The signal
-      // above already prevents any further tool calls.
-      await session.rpc?.close();
-      await session.bridge?.close();
-      // Never recursively delete files created by a user-approved CLI command.
-      if (session.cwd) await fs.rmdir(session.cwd).catch(() => {});
-    })();
-    return closing;
-  }
-
-  async function connect(id) {
-    if (typeof id !== 'string' || !Object.hasOwn(providers, id)) throw new Error(t('不支持此 Agent'));
-    if (active && active.state !== 'ready') throw new Error(t('请先结束当前操作'));
-    const previous = disconnect();
-    const session = { id, controller: new AbortController(), approvals: new Map() };
-    const { signal } = session.controller;
-    const provider = providers[id];
-    active = session;
-    setState('connecting');
-    const confirm = request => approve(session, request);
-    session.opening = (async () => {
-      await previous;
-      signal.throwIfAborted();
-      const cli = locate(id);
-      if (!cli) throw new Error(t('未找到本机命令，请先安装后重新检测'));
-      session.cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'framepilot-chat-'));
-      signal.throwIfAborted();
-      session.bridge = await bridge({
-        mirror, locale, signal, onActivity, confirmPluginChange, libraryDialog,
-        turn: () => session.turn, approve: confirm,
-      });
-      signal.throwIfAborted();
-      const { url, token } = session.bridge;
-      const options = { url, token, cwd: session.cwd };
-      const rpc = spawnRpc(cli, provider.launch(options), session.cwd);
-      session.rpc = rpc;
-      session.adapter = provider.createAdapter({
-        ...options, rpc, approve: confirm,
-        emit: event => {
-          if (active === session && session.state === 'running') session.turn.output(event);
-        },
-      });
-      rpc.onClose(error => {
-        if (active !== session) return;
-        if (session.state === 'connecting') {
-          session.controller.abort(error);
-          return;
+  function attach(session, provider) {
+    const owned = () => current(session) && session.links.get(provider) === connection;
+    function publish(event) {
+      if (owned()) emit({ ...event, sessionId: session.id, provider });
+    }
+    const connection = createConnection({
+      ...options, provider, backend: providers[provider], sessionId: session.id, deviceAccess,
+      emit: publish,
+      onExit(text) {
+        if (!owned()) return;
+        publish({ type: 'error', text });
+        session.links.delete(provider);
+        void dispose(connection);
+        if (session.active === provider) setState(session, provider, 'ready');
+        if (![...sessions.values()].some(s => s.links.has(provider))) {
+          connected.delete(provider);
+          changed();
         }
-        void disconnect();
-        emit({ type: 'error', text: redact(error.message, token).slice(0, 600) });
-      });
-    })();
+      },
+    });
+    session.links.set(provider, connection);
+    return connection;
+  }
 
-    let timer;
+  async function dispatch({ sessionId, provider }, input) {
+    if (!sessionKey.safeParse(sessionId).success) throw new Error(t('会话标识无效'));
+    checkProvider(provider);
+    if (input && !connected.has(provider)) throw new Error(t('请先接入所选 Agent'));
+    let session = sessions.get(sessionId);
+    if (session?.active) throw new Error(t('请先结束当前操作'));
+    if (!session) {
+      session = { id: sessionId, links: new Map(), history: [], active: null };
+      sessions.set(sessionId, session);
+    }
+    let connection = session.links.get(provider);
     try {
-      await session.opening;
-      signal.throwIfAborted();
-      // Session creation alone can succeed even if ACP silently discarded
-      // a server. Require an authenticated tools/list from this exact CLI.
-      await Promise.race([
-        Promise.all([session.adapter.start(), session.bridge.ready]),
-        new Promise((_, reject) => {
-          timer = setTimeout(() => reject(new Error(t('接入超时，请检查本机 Agent 和 MCP 设置'))), 45000);
-          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-        }),
-      ]);
-      signal.throwIfAborted();
-      setState('ready');
+      if (!connection) {
+        setState(session, provider, 'connecting');
+        connection = attach(session, provider);
+        try {
+          await connection.start();
+          if (!current(session) || session.state === 'stopping' || session.links.get(provider) !== connection) {
+            throw new Error(t('会话已关闭'));
+          }
+        } catch (error) {
+          session.links.delete(provider);
+          await dispose(connection);
+          throw error;
+        }
+      }
+      if (!input) {
+        connected.add(provider);
+        changed();
+        setState(session, provider, 'ready');
+        return;
+      }
+      // Share only recent visible Q&A from this conversation on a handoff.
+      // Never replay prompts, attachments, tool output, approvals or errors.
+      const last = session.history.findLastIndex(entry => entry.source === connection.key);
+      const history = session.history.slice(last + 1).map(({ user, assistant }) => ({ user, assistant }));
+      setState(session, provider, 'running');
+      connection.send(input, history, reply => {
+        if (!current(session) || session.links.get(provider) !== connection) return;
+        if (reply !== null) {
+          session.history.push({ source: connection.key, user: input.text.slice(-2000), assistant: reply });
+          if (session.history.length > 4) session.history.shift();
+        }
+        setState(session, provider, 'ready');
+      });
     } catch (error) {
-      if (active === session) await disconnect();
-      throw new Error(provider.name + ' · ' + redact(t(error.message), session.bridge?.token).slice(0, 600));
-    } finally {
-      clearTimeout(timer);
+      if (current(session)) setState(session, provider, 'ready');
+      throw error;
     }
   }
 
   function send(input) {
-    const session = active;
-    if (session?.state !== 'ready') throw new Error(t('请等待 Agent 就绪'));
     const parsed = message.safeParse(input);
     if (!parsed.success) throw new Error(t('消息或引用无效'));
-    const controller = new AbortController();
-    const signal = AbortSignal.any([controller.signal, session.controller.signal]);
-    const context = turnContext(parsed.data, mirror, locale, signal);
-    const output = streamOutput(session.bridge.token, emit);
-    session.turn = { ...context, controller, output };
-    setState('running');
-    // IPC acknowledges dispatch immediately. Completion and errors are events
-    // so the panel can still approve or interrupt a running request.
-    void (async () => {
-      try {
-        await session.adapter.send(context.prompt);
-      } catch (error) {
-        if (!signal.aborted) {
-          controller.abort();
-          emit({ type: 'error', text: redact(t(error.message), session.bridge.token).slice(0, 1000) });
-        }
-      } finally {
-        if (active === session) {
-          clearTimeout(session.stopTimeout);
-          denyAll(session);
-          if (!signal.aborted) output();
-          session.turn = null;
-          setState('ready');
+    return dispatch(parsed.data, parsed.data);
+  }
+
+  function cancel(sessionId) {
+    const session = sessions.get(sessionId);
+    if (!session?.active || session.state === 'stopping') return;
+    setState(session, session.active, 'stopping');
+    session.links.get(session.active)?.cancel();
+  }
+
+  function answer({ sessionId, id, allow }) {
+    const session = sessions.get(sessionId);
+    if (session?.state !== 'running') throw new Error(t('此授权请求已失效'));
+    session.links.get(session.active).answer({ id, allow });
+  }
+
+  async function disconnect(provider) {
+    checkProvider(provider);
+    if (deviceAccess.ownerProvider() === provider || [...sessions.values()].some(s => s.active === provider)) {
+      throw new Error(t('该 Agent 正在运行或占用设备，请结束任务后再断开'));
+    }
+    disconnecting.add(provider);
+    connected.delete(provider);
+    try {
+      changed();
+      const pending = [];
+      for (const session of sessions.values()) {
+        const link = session.links.get(provider);
+        if (link) {
+          session.links.delete(provider);
+          pending.push(dispose(link));
         }
       }
-    })();
+      await Promise.all(pending);
+    } finally {
+      disconnecting.delete(provider);
+    }
   }
 
-  function cancel() {
-    const session = active;
-    if (session?.state !== 'running') return;
-    const current = session.turn;
-    setState('stopping');
-    current.controller.abort();
-    denyAll(session);
-    const stop = () => {
-      if (active !== session || session.turn !== current) return;
-      void disconnect();
-      emit({ type: 'error', text: t('Agent 未响应停止请求，已断开连接') });
-    };
-    session.stopTimeout = setTimeout(stop, 6000);
-    session.adapter.cancel().catch(stop);
+  async function close(sessionId) {
+    const session = sessions.get(sessionId);
+    if (!session) return;
+    sessions.delete(sessionId);
+    session.history.length = 0;
+    await Promise.all([...session.links.values()].map(dispose));
   }
 
-  return { status, connect, send, cancel, answer, disconnect };
+  async function closeAll() {
+    connected.clear();
+    await Promise.all([...sessions.keys()].map(close));
+    await Promise.all(closing);
+  }
+
+  return { status, connect: target => dispatch(target), send, cancel, answer, disconnect, close, closeAll };
 }
 
 module.exports = { createAgentService };

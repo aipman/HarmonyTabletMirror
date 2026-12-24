@@ -5,118 +5,288 @@
   const panel = el('panel');
   const input = el('input');
   const history = el('history');
-  const messages = el('messages');
   const include = el('include');
+  const picker = el('provider');
   const names = { codex: 'Codex', opencode: 'OpenCode' };
   const states = {
     disconnected: '未接入', connecting: '正在接入…', ready: '已接入', running: '正在处理…', stopping: '正在停止…',
   };
+  const sessions = new Map();
+  const disconnecting = new Set();
+  let active;
+  let sequence = 0;
   let providers = [];
-  let provider = null;
-  let state = 'disconnected';
+  let deviceOwner = null;
   let checking = false;
-  let disconnecting = false;
-  let settings = false;
-  let sending = false;
-  let reply;
+  let settings = true;
+  let setupError = '';
   let currentRequest;
-  let sessionId = 0;
-  const approvals = new Map();
 
-  function render() {
-    const setup = settings || state === 'disconnected' || state === 'connecting';
-    const busy = state === 'running' || state === 'stopping';
-    const locked = checking || busy || sending || disconnecting || state === 'connecting';
-    const request = state === 'running' && approvals.values().next().value;
-    el('title').textContent = setup ? t('Agent 设置') : names[provider];
-    el('state').dataset.state = state;
-    el('state').textContent = checking ? t('正在检测…') : request ? t('等待批准') : t(states[state]);
-    el('badge').textContent = !panel.hidden ? '' : request ? t('等待批准') : !el('error').hidden
-      ? t('出错') : busy ? t(states[state]) : '';
-    el('setup').hidden = !setup;
-    el('chat').hidden = setup;
-    el('settings').hidden = el('new').hidden = state !== 'ready' && !busy;
-    el('settings').disabled = el('new').disabled = locked;
-    el('settings').setAttribute('aria-expanded', String(setup));
-    el('refresh').disabled = locked;
-    el('return').hidden = state !== 'ready';
-    el('disconnect').hidden = state === 'disconnected';
-    el('disconnect').disabled = disconnecting || checking;
+  const connected = id => providers.some(tool => tool.id === id && tool.connected);
+  const busy = chat => chat.state !== 'ready' || chat.pending || chat.closing;
+  const visible = chat => chat === active && !settings && !panel.hidden;
+  const requestFor = chat => chat.state === 'running' && chat.approvals.values().next().value;
+  const title = chat => chat.title || t('新对话 {number}', { number: chat.number });
+  const stateOf = chat => chat.state === 'ready' && !connected(chat.provider) ? 'disconnected' : chat.state;
+  const status = chat => requestFor(chat) ? t('等待批准') : t(states[stateOf(chat)]);
+  const atBottom = () => history.scrollHeight - history.scrollTop - history.clientHeight < 36;
+
+  function createSession(provider) {
+    const chat = {
+      id: crypto.randomUUID(), number: ++sequence, provider, state: 'ready', pending: false, closing: false,
+      title: '', draft: '', include: true, scroll: null, unread: false, error: '',
+      approvals: new Map(), messages: document.createElement('div'),
+    };
+    sessions.set(chat.id, chat);
+    const row = document.createElement('div');
+    row.className = 'agent-session';
+    row.dataset.id = chat.id;
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.className = 'agent-session-open';
+    open.onclick = () => select(chat);
+    const label = document.createElement('span');
+    const detail = document.createElement('small');
+    open.append(label, detail);
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'agent-session-close';
+    close.textContent = '×';
+    close.onclick = () => closeSession(chat);
+    row.append(open, close);
+    el('list').prepend(row);
+    chat.row = { row, open, label, detail, close };
+    return chat;
+  }
+
+  function newChat() {
+    const provider = connected(active?.provider) ? active.provider : providers.find(tool => tool.connected)?.id;
+    select(createSession(provider));
+  }
+
+  function remember() {
+    if (!active) return;
+    active.draft = input.value;
+    active.include = include.checked;
+    if (visible(active)) active.scroll = atBottom() ? null : history.scrollTop;
+  }
+
+  function restore() {
+    if (!visible(active)) return;
+    history.scrollTop = active.scroll ?? history.scrollHeight;
+    if (currentRequest) el('approval').scrollIntoView({ block: 'nearest' });
+    else input.focus();
+  }
+
+  function select(chat) {
+    if (chat.closing) return;
+    remember();
+    active = chat;
+    settings = false;
+    el('list').hidden = true;
+    el('messages').replaceChildren(chat.messages);
+    input.value = chat.draft;
+    include.checked = chat.include;
+    reference();
+    render();
+    restore();
+  }
+
+  async function closeSession(chat) {
+    if (chat.closing) return;
+    const draft = chat === active ? input.value : chat.draft;
+    if ((draft || chat.messages.childElementCount || busy(chat) || deviceOwner === chat.id) &&
+        !window.confirm(t('关闭对话「{title}」？将删除此对话的消息和草稿，并停止相关任务。', { title: title(chat) }))) return;
+    chat.closing = true;
+    render();
+    try {
+      await tablet.agentClose(chat.id);
+      sessions.delete(chat.id);
+      chat.row.row.remove();
+      if (active === chat) {
+        if (sessions.size) select([...sessions.values()].at(-1));
+        else {
+          newChat();
+          settings = !active.provider;
+        }
+      }
+    } catch (failure) {
+      chat.closing = false;
+      fail(chat, failure);
+    }
+    render();
+  }
+
+  function renderSessions() {
+    el('count').textContent = t('会话 ({count})', { count: sessions.size });
+    el('sessions').setAttribute('aria-expanded', String(!el('list').hidden));
+    let alert;
+    let priority = 0;
+    for (const chat of sessions.values()) {
+      const { open, label, detail, close } = chat.row;
+      const failed = chat.error || chat.toolFailed;
+      const attention = requestFor(chat) || failed;
+      label.textContent = open.title = title(chat);
+      open.disabled = close.disabled = !!chat.closing;
+      open.setAttribute('aria-current', String(chat === active));
+      open.dataset.state = attention ? 'attention' : chat.state;
+      close.title = t('关闭对话「{title}」', { title: title(chat) });
+      close.setAttribute('aria-label', close.title);
+      const labels = [names[chat.provider], status(chat)];
+      if (failed) labels.push(t('出错'));
+      if (chat.unread) labels.push(t('未读'));
+      if (chat.draft) labels.push(t('草稿'));
+      if (deviceOwner === chat.id) labels.push(t('占用设备'));
+      detail.textContent = labels.filter(Boolean).join(' · ');
+
+      if (visible(chat)) continue;
+      const level = requestFor(chat) ? 4 : chat.unread && failed ? 3 : chat.unread ? 2 : busy(chat) ? 1 : 0;
+      if (level > priority) {
+        priority = level;
+        alert = chat;
+      }
+    }
+    const notice = el('alert');
+    notice.hidden = !alert;
+    const text = !alert ? '' : priority === 3 ? t('出错') : priority === 2 ? t('未读') : status(alert);
+    el('badge').textContent = panel.hidden ? text : '';
+    if (alert) {
+      notice.dataset.state = priority >= 3 ? 'attention' : alert.state;
+      notice.title = notice.textContent = [text, names[alert.provider], title(alert)].filter(Boolean).join(' · ');
+      notice.onclick = () => select(alert);
+    }
+    const owner = sessions.get(deviceOwner);
+    el('device').hidden = !owner;
+    if (owner) el('device').title = el('device').textContent = owner === active
+      ? t('本对话正在使用设备') : t('仍可提问，设备正由「{title}」使用', { title: title(owner) });
+  }
+
+  function renderProviders() {
+    const available = providers.filter(tool => tool.connected);
     for (const id of Object.keys(names)) {
       const tool = providers.find(item => item.id === id);
-      el(id).disabled = locked || provider === id || !tool?.installed;
+      const connecting = [...sessions.values()].some(chat => chat.provider === id && chat.state === 'connecting');
+      el(id).disabled = checking || connected(id) || connecting || !tool?.installed || disconnecting.has(id);
       el(id).title = tool?.path || '';
-      el(id + '-status').textContent = checking ? t('正在检测…') : provider === id ? t(states[state])
-        : tool?.installed ? t('已检测到') : t('未检测到');
+      el(id + '-label').textContent = connected(id) ? names[id] : t('一键接入 ' + names[id]);
+      el(id + '-status').textContent = checking ? t('正在检测…') : connected(id) ? t('已接入')
+        : connecting ? t('正在接入…') : tool?.installed ? t('已检测到') : t('未检测到');
+      el(id + '-disconnect').hidden = !connected(id);
+      el(id + '-disconnect').disabled = disconnecting.has(id);
     }
+    const selected = connected(active.provider) ? active.provider : '';
+    const choices = available.map(tool => tool.id);
+    if (!selected) choices.unshift('');
+    const key = choices.join(',') + (selected ? '' : ':' + (active.provider || '') + ':' + stateOf(active));
+    if (picker.dataset.choices !== key) {
+      picker.dataset.choices = key;
+      picker.replaceChildren(...choices.map(id => {
+        const option = document.createElement('option');
+        option.value = id;
+        option.disabled = !id;
+        option.textContent = names[id] || (active.provider ? names[active.provider] + ' · ' + status(active) : t('选择 Agent'));
+        return option;
+      }));
+    }
+    picker.value = selected;
+    picker.disabled = busy(active) || !available.length;
+    el('context').hidden = busy(active) || !selected || !active.hasHistory || active.lastProvider === selected;
+  }
+
+  function render() {
+    if (visible(active)) {
+      active.unread = false;
+      active.toolFailed = false;
+    }
+    const request = requestFor(active);
+    const hasChats = sessions.size > 1 || active.messages.childElementCount || active.draft || busy(active) ||
+      providers.some(tool => tool.connected);
+    el('title').textContent = el('title').title = settings ? t('Agent 设置') : title(active);
+    el('state').dataset.state = stateOf(active);
+    el('state').title = el('state').textContent = checking && settings ? t('正在检测…') : status(active);
+    el('setup').hidden = !settings;
+    el('chat').hidden = settings;
+    el('settings').hidden = el('sessions').hidden = !hasChats && settings;
+    el('new').hidden = !providers.some(tool => tool.connected);
+    el('settings').setAttribute('aria-expanded', String(settings));
+    el('refresh').disabled = checking;
+    el('return').hidden = !hasChats;
+    el('error').textContent = settings ? setupError : active.error;
+    el('error').hidden = !el('error').textContent;
+    el('welcome').hidden = !!active.messages.childElementCount;
+    renderSessions();
+    renderProviders();
     el('approval').hidden = !request;
     if (request) {
       if (request !== currentRequest) {
         el('request').textContent = t(request.title);
         el('detail').textContent = request.detail;
         el('detail').scrollTop = 0;
-        if (!panel.hidden) el('approval').scrollIntoView({ block: 'nearest' });
+        if (visible(active)) el('approval').scrollIntoView({ block: 'nearest' });
       }
-      el('allow').disabled = el('deny').disabled = request.pending;
+      el('allow').disabled = el('deny').disabled = request.pending || !!active.closing;
     }
     currentRequest = request;
-    el('cancel').hidden = !busy;
-    el('send').hidden = busy;
-    el('cancel').disabled = state !== 'running';
-    el('send').disabled = state !== 'ready' || locked || !input.value.trim();
+    input.disabled = !!active.closing;
+    el('cancel').hidden = !busy(active);
+    el('send').hidden = busy(active);
+    el('cancel').disabled = active.closing || !['connecting', 'running'].includes(active.state);
+    el('send').disabled = !canSend();
   }
 
-  function error(text = '') {
-    el('error').textContent = text;
-    el('error').hidden = !text;
+  function fail(chat, failure) {
+    chat.error = message(failure);
+    chat.unread = !visible(chat);
     render();
   }
 
-  function clearConversation() {
-    messages.replaceChildren();
-    el('welcome').hidden = false;
-    input.value = '';
-    reply = null;
-    approvals.clear();
+  function append(chat, type, text) {
+    const item = document.createElement('div');
+    item.className = 'agent-' + type;
+    item.textContent = text;
+    chat.messages.append(item);
+    chat.reply = null;
+    return item;
   }
 
-  function setState(next) {
-    if (next.state !== 'running' && next.state !== 'stopping') {
-      reply = null;
-      approvals.clear();
+  function setState(chat, state) {
+    if (state === 'ready') {
+      chat.reply = null;
+      chat.approvals.clear();
+      if (chat.state === 'running' && !chat.error) {
+        chat.hasHistory = true;
+        chat.lastProvider = chat.provider;
+      }
+      if (chat.state === 'stopping' && !chat.pending && !chat.error) {
+        append(chat, 'tool', t('已停止本轮对话，已发出的设备操作无法撤回。'));
+        if (visible(chat)) history.scrollTop = history.scrollHeight;
+      }
     }
-    if (state === 'stopping' && next.state === 'ready' && el('error').hidden) {
-      append('tool', t('已停止本轮对话，已发出的设备操作无法撤回。'));
-      history.scrollTop = history.scrollHeight;
-    }
-    if (next.state === 'disconnected' && state !== 'disconnected') clearConversation();
-    if (next.state !== state) settings = false;
-    state = next.state;
-    provider = next.provider;
+    chat.state = state;
     render();
   }
 
   async function detect() {
     if (checking) return;
     checking = true;
-    error();
+    setupError = '';
+    render();
+    const previous = providers;
+    const owner = deviceOwner;
     try {
       const status = await tablet.agentStatus();
-      providers = status.providers;
-      setState(status);
+      if (previous === providers) providers = status.providers;
+      if (owner === deviceOwner) deviceOwner = status.deviceOwner;
     } catch (failure) {
-      error(message(failure));
+      setupError = message(failure);
     } finally {
       checking = false;
       render();
     }
   }
 
-  function focusInput() {
-    if (!panel.hidden && !el('chat').hidden) input.focus();
-  }
-
   function toggle() {
+    remember();
     panel.hidden = !panel.hidden;
     el('open').setAttribute('aria-expanded', String(!panel.hidden));
     document.getElementById('view-library').setAttribute('aria-labelledby', panel.hidden ? 'view-library-heading' : 'agent-title');
@@ -128,37 +298,47 @@
     }
     panel.scrollIntoView({ block: 'nearest' });
     reference();
-    if (currentRequest) {
-      el('approval').scrollIntoView({ block: 'nearest' });
-      return;
-    }
-    if (state === 'disconnected' && el('error').hidden) void detect();
-    focusInput();
+    if (settings && !providers.length && !setupError) void detect();
+    restore();
   }
 
-  async function connect(id) {
-    if ((messages.childElementCount || input.value.trim()) && !window.confirm(t('此操作将清空当前对话，继续吗？'))) return;
-    // Disconnect can interrupt a handshake. Ignore its late rejection if a newer action owns the panel.
-    const attempt = ++sessionId;
-    disconnecting = !id;
-    if (id) setState({ state: 'connecting', provider: id });
-    error();
+  async function connect(provider) {
+    if (el(provider).disabled) return;
+    const chat = busy(active) ? createSession(provider) : active;
+    const previous = chat.provider;
+    chat.provider = provider;
+    chat.pending = true;
+    chat.cancelled = false;
+    chat.state = 'connecting';
+    chat.error = setupError = '';
+    select(chat);
     try {
-      if (id) await tablet.agentConnect(id);
-      else await tablet.agentDisconnect();
-      if (attempt !== sessionId) return;
-      clearConversation();
-      setState({ state: id ? 'ready' : 'disconnected', provider: id });
-      focusInput();
+      await tablet.agentConnect({ sessionId: chat.id, provider });
     } catch (failure) {
-      if (attempt !== sessionId) return;
-      if (id) setState({ state: 'disconnected', provider: null });
-      error(message(failure));
+      chat.provider = previous;
+      chat.state = 'ready';
+      if (active === chat && !providers.some(tool => tool.connected)) {
+        settings = true;
+        if (!chat.cancelled) setupError = message(failure);
+      } else if (!chat.cancelled) fail(chat, failure);
     } finally {
-      if (attempt === sessionId) {
-        disconnecting = false;
-        render();
-      }
+      chat.pending = false;
+      render();
+    }
+  }
+
+  async function disconnect(provider) {
+    if (disconnecting.has(provider)) return;
+    disconnecting.add(provider);
+    setupError = '';
+    render();
+    try {
+      await tablet.agentDisconnect(provider);
+    } catch (failure) {
+      setupError = message(failure);
+    } finally {
+      disconnecting.delete(provider);
+      render();
     }
   }
 
@@ -171,110 +351,161 @@
     el('unsaved').hidden = !target?.dirty || !include.checked;
   }
 
-  function append(type, text) {
-    const item = document.createElement('div');
-    item.className = 'agent-' + type;
-    item.textContent = text;
-    messages.append(item);
-    reply = null;
-    el('welcome').hidden = true;
-    return item;
+  function canSend() {
+    return !busy(active) && connected(active.provider) && !disconnecting.has(active.provider) && !!input.value.trim();
   }
 
   async function send() {
-    const text = input.value.trim();
-    if (state !== 'ready' || sending || !text) return;
+    if (!canSend()) return;
+    const chat = active;
+    const { provider, lastProvider, hasHistory } = chat;
+    const draft = input.value;
+    const text = draft.trim();
     const selection = include.checked ? userSelection.current() : null;
-    const item = append('user', text);
+    const item = append(chat, 'user', text);
+    const label = document.createElement('small');
+    label.textContent = t('发送给 {agent}', { agent: names[provider] });
     if (selection) {
       reference();
-      const label = document.createElement('small');
-      label.textContent = el('reference-label').textContent;
-      item.prepend(label);
+      const referenceLabel = el('reference-label').textContent;
+      if (referenceLabel) label.textContent += ' · ' + referenceLabel;
     }
+    item.prepend(label);
+    chat.title ||= text.split(/\r?\n/, 1)[0].slice(0, 80);
+    chat.draft = input.value = '';
+    chat.error = '';
+    chat.toolFailed = false;
+    chat.cancelled = false;
+    chat.pending = true;
+    setState(chat, 'running');
+    chat.scroll = null;
     history.scrollTop = history.scrollHeight;
-    input.value = '';
-    sending = true;
-    error();
-    focusInput();
+    input.focus();
     try {
-      await tablet.agentSend({ text, selection });
+      await tablet.agentSend({ sessionId: chat.id, provider, text, selection });
     } catch (failure) {
       item.remove();
-      el('welcome').hidden = !!messages.childElementCount;
-      if (!input.value) input.value = text;
-      error(message(failure));
+      if (!chat.messages.childElementCount) chat.title = '';
+      chat.lastProvider = lastProvider;
+      chat.hasHistory = hasHistory;
+      chat.state = 'ready';
+      if (!chat.draft) chat.draft = draft;
+      if (chat === active && !input.value) input.value = chat.draft;
+      if (!chat.cancelled) fail(chat, failure);
     } finally {
-      sending = false;
+      chat.pending = false;
       render();
     }
   }
 
   async function cancel() {
-    setState({ state: 'stopping', provider });
+    const chat = active;
+    if (el('cancel').disabled) return;
+    const previous = chat.state;
+    chat.cancelled = true;
+    setState(chat, 'stopping');
     try {
-      await tablet.agentCancel();
+      await tablet.agentCancel(chat.id);
     } catch (failure) {
-      if (state === 'stopping') setState({ state: 'running', provider });
-      error(message(failure));
+      if (chat.state === 'stopping') chat.state = previous;
+      chat.cancelled = false;
+      fail(chat, failure);
     }
   }
 
   async function approve(event, allow) {
+    const chat = active;
     const request = currentRequest;
     // A double-click must not also answer the next queued request.
-    if (event.detail > 1 || !request || request.pending || state !== 'running') return;
+    if (event.detail > 1 || !request || request.pending || chat.closing || chat.state !== 'running') return;
     request.pending = true;
-    error();
+    chat.error = '';
+    render();
     try {
-      await tablet.agentApprove({ id: request.id, allow });
+      await tablet.agentApprove({ sessionId: chat.id, id: request.id, allow });
     } catch (failure) {
       request.pending = false;
-      error(message(failure));
+      fail(chat, failure);
     }
   }
 
   tablet.onAgentEvent(event => {
-    if (event.type === 'state') return setState(event);
-    if (event.type === 'error') return error(message(event.text));
+    if (event.type === 'providers') {
+      providers = event.providers;
+      for (const chat of sessions.values()) {
+        if (!connected(chat.lastProvider)) chat.lastProvider = null;
+      }
+      return render();
+    }
+    if (event.type === 'device') {
+      deviceOwner = event.owner;
+      return render();
+    }
+    const chat = sessions.get(event.sessionId);
+    if (!chat || event.provider !== chat.provider) return;
+    if (event.type === 'state') return setState(chat, event.state);
+    if (event.type === 'error') return fail(chat, event.text);
     if (event.type === 'approvalEnd') {
-      approvals.delete(event.id);
+      chat.approvals.delete(event.id);
       return render();
     }
-    if (state !== 'running') return;
+    if (chat.state !== 'running') return;
     if (event.type === 'approval') {
-      approvals.set(event.id, { ...event, pending: false });
+      chat.approvals.set(event.id, { ...event, pending: false });
       return render();
     }
-    const atBottom = history.scrollHeight - history.scrollTop - history.clientHeight < 36;
+    const scroll = visible(chat) && atBottom();
     if (event.type === 'text') {
-      if (!reply) reply = append('reply', '').appendChild(document.createTextNode(''));
-      reply.appendData(event.text);
+      if (!chat.reply) {
+        const item = append(chat, 'reply', '');
+        const label = document.createElement('small');
+        label.textContent = names[chat.provider];
+        item.append(label);
+        chat.reply = item.appendChild(document.createTextNode(''));
+      }
+      chat.reply.appendData(event.text);
     } else if (event.type === 'tool') {
       const label = { running: '执行中', completed: '已完成', failed: '执行失败' }[event.status];
       const tool = /^framepilot[._](.+)$/.exec(event.text);
       const text = tool ? activityName(tool[1], event.text)
         : ['执行命令', '修改文件'].includes(event.text) ? t(event.text) : event.text;
-      const last = messages.lastElementChild;
+      const last = chat.messages.lastElementChild;
       const item = event.status !== 'running' && last?.dataset.status === 'running' && last.title === event.text
-        ? last : append('tool', '');
+        ? last : append(chat, 'tool', '');
       item.textContent = t(label) + ' · ' + text;
       item.title = event.text;
       item.dataset.status = event.status;
+      if (event.status === 'failed' && !visible(chat)) chat.toolFailed = true;
     }
-    if (atBottom) history.scrollTop = history.scrollHeight;
+    if (!visible(chat) && (!chat.unread || event.status === 'failed')) {
+      chat.unread = true;
+      renderSessions();
+    }
+    if (scroll) history.scrollTop = history.scrollHeight;
   });
 
   el('open').onclick = el('back').onclick = toggle;
   el('refresh').onclick = detect;
-  for (const id of Object.keys(names)) el(id).onclick = () => connect(id);
-  el('disconnect').onclick = () => connect(null);
-  el('new').onclick = () => connect(provider);
+  for (const id of Object.keys(names)) {
+    el(id).onclick = () => connect(id);
+    el(id + '-disconnect').onclick = () => disconnect(id);
+  }
+  el('new').onclick = newChat;
+  el('sessions').onclick = () => {
+    el('list').hidden = !el('list').hidden;
+    renderSessions();
+  };
   el('settings').title = t('Agent 设置');
   el('settings').onclick = el('return').onclick = () => {
+    remember();
     settings = !settings;
+    el('list').hidden = true;
     render();
-    focusInput();
+    restore();
+  };
+  picker.onchange = () => {
+    if (!busy(active) && connected(picker.value)) active.provider = picker.value;
+    render();
   };
   el('allow').onclick = event => approve(event, true);
   el('deny').onclick = event => approve(event, false);
@@ -282,24 +513,37 @@
   el('cancel').title = t('停止本轮对话和本轮发起的步骤。其他后台任务请在步骤面板停止。');
   el('send').onclick = send;
   el('example').onclick = () => {
-    input.value = el('example').textContent;
+    active.draft = input.value = el('example').textContent;
     render();
-    focusInput();
+    input.focus();
   };
-  include.onchange = reference;
+  include.onchange = () => {
+    active.include = include.checked;
+    reference();
+  };
   userSelection.watch(() => {
-    include.checked = true;
+    include.checked = active.include = true;
     reference();
   });
   input.placeholder = t('给 Agent 发消息…');
   input.addEventListener('input', () => {
-    el('send').disabled = state !== 'ready' || sending || !input.value.trim();
+    active.draft = input.value;
+    el('send').disabled = !canSend();
   });
   input.addEventListener('keydown', event => {
     if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229 || event.shiftKey) return;
     event.preventDefault();
     if (!event.repeat) void send();
   });
-  reference();
+
+  active = createSession();
+  el('messages').append(active.messages);
   render();
+  // Keep the latest reply visible when a notice or a narrower panel reduces the viewport.
+  history.addEventListener('scroll', () => {
+    if (visible(active)) active.scroll = atBottom() ? null : history.scrollTop;
+  });
+  new ResizeObserver(() => {
+    if (visible(active) && active.scroll === null) history.scrollTop = history.scrollHeight;
+  }).observe(history);
 })();

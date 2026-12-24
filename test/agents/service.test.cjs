@@ -1,5 +1,6 @@
 'use strict';
 
+const { randomUUID } = require('node:crypto');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { once, EventEmitter } = require('node:events');
@@ -8,18 +9,24 @@ const { StreamableHTTPClientTransport } = require('@modelcontextprotocol/sdk/cli
 const { createMirrorApi } = require('../../desktop/core/mirror-api.cjs');
 const { createAgentService } = require('../../desktop/agents/service.cjs');
 
-// Only the local ACP peer is simulated. Use a real, authenticated HTTP
+const target = { sessionId: randomUUID(), provider: 'opencode' };
+const state = service => service.status().sessions.find(s => s.sessionId === target.sessionId)?.state;
+
+// Only the local CLI peer is simulated. Use a real, authenticated HTTP
 // transport and the same in-memory stores and handlers as the desktop app.
-function fixture(t, { listTools = true } = {}) {
+function fixture(t, { listTools = true, codex = false } = {}) {
   const mirror = createMirrorApi({
     currentSession: () => ({ screen: {}, id: 'mock', screenId: '1', attempt: 1, viewSessionId: 'test' }),
     withInput: run => run({}),
   });
   const events = [];
   const updates = new EventEmitter();
+  updates.on('error', () => {});
   const clients = [];
-  const peer = {};
-  function spawnRpc() {
+  const peers = [];
+  function spawnRpc(cli, launch) {
+    const peer = {};
+    peers.push(peer);
     const closeHandlers = [];
     return {
       onClose: fn => closeHandlers.push(fn),
@@ -27,10 +34,12 @@ function fixture(t, { listTools = true } = {}) {
       onNotification: fn => { peer.update = fn; },
       async request(method, params) {
         if (method === 'initialize') return { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true } } };
-        if (method === 'session/new') {
-          const [{ url, headers }] = params.mcpServers;
+        if (method === 'session/new' || method === 'thread/start') {
+          const isCodex = method === 'thread/start';
+          const url = isCodex ? /url="([^"]+)"/.exec(launch.args.find(s => s.startsWith('mcp_servers.framepilot=')))[1]
+            : params.mcpServers[0].url;
           peer.url = url;
-          peer.token = headers[0].value.slice('Bearer '.length);
+          peer.token = isCodex ? launch.env.FRAMEPILOT_MCP_TOKEN : params.mcpServers[0].headers[0].value.slice('Bearer '.length);
           const client = new Client({ name: 'acp-test', version: '1' });
           clients.push(client);
           await client.connect(new StreamableHTTPClientTransport(new URL(url), {
@@ -40,7 +49,15 @@ function fixture(t, { listTools = true } = {}) {
           if (listTools) await client.listTools();
           peer.exit = () => closeHandlers.forEach(fn => fn(new Error('peer exited')));
           updates.emit('new');
-          return { sessionId: 'test' };
+          return isCodex ? { thread: { id: 'thread' } } : { sessionId: 'test' };
+        }
+        if (method === 'mcpServerStatus/list') return { data: [{ name: 'framepilot', tools: { help: {} } }] };
+        if (method === 'turn/start') {
+          peer.prompt = params.input[0].text;
+          const turn = { id: randomUUID(), status: 'inProgress' };
+          peer.update('turn/started', { threadId: 'thread', turn });
+          peer.finish = (status = 'completed') => peer.update('turn/completed', { threadId: 'thread', turn: { ...turn, status } });
+          return { turn };
         }
         assert.equal(method, 'session/prompt');
         peer.prompt = params.prompt[0].text;
@@ -49,59 +66,63 @@ function fixture(t, { listTools = true } = {}) {
         return promise;
       },
       notify(method) {
+        if (method === 'initialized') return;
         assert.equal(method, 'session/cancel');
         peer.finish('cancelled');
       },
-      close() { peer.exit?.(); },
+      close() { peer.finish?.('cancelled'); peer.exit?.(); },
     };
   }
   const service = createAgentService({
     mirror, locale: 'zh-CN', spawnRpc,
     emit: event => { events.push(event); updates.emit(event.type, event); },
-    locate: id => id === 'opencode' ? { path: '/mock/opencode', args: [] } : null,
+    locate: id => id === 'opencode' || codex ? { path: '/mock/' + id, args: [] } : null,
   });
   t.after(async () => {
-    await service.disconnect();
+    await service.closeAll();
     for (const client of clients) await client.close();
     await mirror.close();
   });
-  return { service, events, peer, mirror, updates };
+  return { service, events, peers, mirror, updates };
 }
 
 test('one click opens a private session, gates tool calls and revokes the previous credential', async t => {
-  const { service, events, peer } = fixture(t);
+  const { service, events, peers } = fixture(t);
   assert.deepEqual(service.status().providers.map(p => [p.id, p.installed]), [['codex', false], ['opencode', true]]);
-  await assert.rejects(service.connect('__proto__'), /不支持/);
-  await assert.rejects(service.connect('codex'), /未找到/);
-  await service.connect('opencode');
-  assert.equal(service.status().state, 'ready');
+  await assert.rejects(service.connect({ ...target, provider: '__proto__' }), /不支持/);
+  await assert.rejects(service.connect({ ...target, provider: 'codex' }), /未找到/);
+  await service.connect(target);
+  const [peer] = peers;
+  assert.equal(state(service), 'ready');
   const { url, token } = peer;
   assert.match(url, /^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
   assert.ok((await peer.call('help')).isError);
-  assert.throws(() => service.send({ text: ' ' }));
-  assert.throws(() => service.send({ text: 'x', selection: { kind: 'view', viewId: 'id', instructions: 'test' } }));
-  service.send({ text: '使用指南' });
-  assert.throws(() => service.send({ text: 'duplicate' }));
-  await assert.rejects(service.connect('opencode'));
+  assert.throws(() => service.send({ ...target, text: ' ' }));
+  await assert.rejects(service.send({ ...target, text: 'x', selection: { kind: 'view', viewId: 'id', instructions: 'test' } }));
+  await service.send({ ...target, text: '使用指南' });
+  await assert.rejects(service.send({ ...target, text: 'duplicate' }));
+  await assert.rejects(service.connect(target));
   const guide = await peer.call('read_skill_section', { section: 1 });
   assert.match(guide.content[0].text, /建立真机连接/);
   assert.doesNotMatch(guide.content[0].text, /如何生成回归步骤/);
   assert.equal((await peer.call('help')).structuredContent.ok, true);
-  await service.disconnect();
+  await assert.rejects(service.disconnect(target.provider), /正在运行/);
+  await service.close(target.sessionId);
   await assert.rejects(fetch(url, { method: 'POST', headers: { Authorization: 'Bearer ' + token } }));
-  await service.connect('opencode');
-  assert.notEqual(token, peer.token);
+  await service.connect(target);
+  assert.notEqual(token, peers[1].token);
   assert.ok(!JSON.stringify([...events, service.status()]).includes(token));
 });
 
 test('selection is fixed per turn, rechecks revision and can be omitted even with a desktop selection', async t => {
-  const { service, peer, mirror, updates } = fixture(t);
-  await service.connect('opencode');
+  const { service, peers, mirror, updates } = fixture(t);
+  await service.connect(target);
+  const [peer] = peers;
   const data = { name: 'reference', steps: [{ type: 'wait', durationMs: 10 }] };
   const { sequenceId, revision } = await mirror.sequence('saveSequence', data);
   const ref = { kind: 'step', sequenceId, revision, stepIndex: 0 };
   mirror.setUserSelection(ref);
-  service.send({ text: '解释这一项', selection: ref });
+  await service.send({ ...target, text: '解释这一项', selection: ref });
   mirror.setUserSelection(null);
   assert.ok(peer.prompt.includes(sequenceId));
   assert.ok(!peer.prompt.includes('durationMs'));
@@ -113,22 +134,23 @@ test('selection is fixed per turn, rechecks revision and can be omitted even wit
   peer.finish();
   await ready;
   mirror.setUserSelection({ ...ref, revision: changed.revision });
-  service.send({ text: '无引用', selection: null });
+  await service.send({ ...target, text: '无引用', selection: null });
   assert.ok(!peer.prompt.includes(sequenceId));
   assert.equal(await selection(), null);
 });
 
 test('approval is single-use and cancellation aborts the owning background run only', async t => {
-  const { service, peer, updates, mirror } = fixture(t);
-  await service.connect('opencode');
-  service.send({ text: 'test' });
+  const { service, peers, updates, mirror } = fixture(t);
+  await service.connect(target);
+  const [peer] = peers;
+  await service.send({ ...target, text: 'test' });
   const approval = once(updates, 'approval');
   const pending = peer.call('video_output_start', { deviceId: 'test', includeAudio: true, pureMode: false });
   const [request] = await approval;
   assert.match(request.detail, /includeAudio = true/);
   assert.match(request.detail, /pureMode = false/);
-  service.answer({ id: request.id, allow: false });
-  assert.throws(() => service.answer({ id: request.id, allow: true }));
+  service.answer({ sessionId: target.sessionId, id: request.id, allow: false });
+  assert.throws(() => service.answer({ sessionId: target.sessionId, id: request.id, allow: true }));
   assert.ok((await pending).isError);
   const { runId } = (await peer.call('run_steps', {
     background: true, steps: [{ type: 'wait', durationMs: 10000 }],
@@ -137,34 +159,37 @@ test('approval is single-use and cancellation aborts the owning background run o
   const nextApproval = once(updates, 'approval');
   const connect = peer.call('connect', { deviceId: 'test' });
   const [request2] = await nextApproval;
-  service.cancel();
-  assert.equal(service.status().state, 'stopping');
+  service.cancel(target.sessionId);
+  assert.equal(state(service), 'stopping');
   assert.ok((await connect).isError);
-  assert.equal(service.status().state, 'ready');
-  assert.throws(() => service.answer({ id: request2.id, allow: true }));
+  assert.equal(state(service), 'ready');
+  assert.throws(() => service.answer({ sessionId: target.sessionId, id: request2.id, allow: true }));
   assert.equal((await mirror.sequence('sequenceStatus', { runId })).running, false);
   const other = await mirror.sequence('runSteps', { background: true, steps: [{ type: 'wait', durationMs: 10000 }] });
-  service.send({ text: 'anything' });
-  service.cancel();
+  await service.send({ ...target, text: 'anything' });
+  service.cancel(target.sessionId);
   assert.equal((await mirror.sequence('sequenceStatus', { runId: other.runId })).running, true);
   await mirror.sequence('stopSequence', { runId: other.runId });
 });
 
 test('a CLI that exits before listing tools cannot show a successful connection', { timeout: 5000 }, async t => {
-  const { service, peer, updates } = fixture(t, { listTools: false });
+  const { service, peers, updates } = fixture(t, { listTools: false });
   const handshake = once(updates, 'new');
-  const ready = service.connect('opencode');
+  const ready = service.connect(target);
   await handshake;
-  assert.equal(service.status().state, 'connecting');
+  const [peer] = peers;
+  assert.equal(state(service), 'connecting');
   peer.exit();
   await assert.rejects(ready, /peer exited/);
-  assert.equal(service.status().state, 'disconnected');
+  assert.equal(state(service), 'ready');
+  assert.equal(service.status().providers[1].connected, false);
 });
 
 test('streaming credential fragments and late events are withheld', async t => {
-  const { service, events, peer, updates } = fixture(t);
-  await service.connect('opencode');
-  service.send({ text: 'example' });
+  const { service, events, peers, updates } = fixture(t);
+  await service.connect(target);
+  const [peer] = peers;
+  await service.send({ ...target, text: 'example' });
   function text(value) {
     peer.update('session/update', { sessionId: 'test', update: {
       sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: value },
@@ -177,4 +202,103 @@ test('streaming credential fragments and late events are withheld', async t => {
   await ready;
   text('late');
   assert.equal(events.filter(e => e.type === 'text').map(e => e.text).join(''), 'hello [redacted] done');
+});
+
+test('concurrent conversations with the same provider isolate approvals, errors, text and cancellation', async t => {
+  const { service, peers, events, updates } = fixture(t);
+  const other = { ...target, sessionId: randomUUID() };
+  await service.connect(target);
+  await Promise.all([service.send({ ...target, text: 'first' }), service.send({ ...other, text: 'second' })]);
+  const [a, b] = peers;
+  assert.notEqual(a.token, b.token);
+  assert.notEqual(a.url, b.url);
+  assert.deepEqual(service.status().sessions.map(s => s.state), ['running', 'running']);
+  const requests = [a, b].map((peer, index) => peer.call('connect', { deviceId: 'mock-' + index }));
+  while (events.filter(e => e.type === 'approval').length < 2) await once(updates, 'approval');
+  const approval = events.find(e => e.type === 'approval' && e.sessionId === other.sessionId);
+  assert.throws(() => service.answer({ ...target, id: approval.id, allow: true }), /失效/);
+  service.cancel(target.sessionId);
+  assert.ok((await requests[0]).isError);
+  assert.equal(service.status().sessions[1].state, 'running');
+  service.answer({ ...other, id: approval.id, allow: false });
+  assert.ok((await requests[1]).isError);
+  b.update('session/update', { sessionId: 'test', update: {
+    sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'second answer' },
+  } });
+  a.exit();
+  assert.ok(events.some(e => e.type === 'error' && e.sessionId === target.sessionId));
+  assert.ok(service.status().providers.find(p => p.id === other.provider).connected);
+  assert.ok((await b.call('help')).structuredContent.ok);
+  const ready = once(updates, 'state');
+  b.finish();
+  await ready;
+  const replies = events.filter(e => e.type === 'text');
+  assert.equal(replies.map(e => e.text).join(''), 'second answer');
+  assert.ok(replies.every(e => e.sessionId === other.sessionId && e.provider === other.provider));
+});
+
+test('switching agents passes up to four completed visible exchanges, never an attachment or another conversation', async t => {
+  const { service, peers, updates } = fixture(t, { codex: true });
+  const codex = { ...target, provider: 'codex' };
+  await assert.rejects(service.send({ ...codex, text: 'no' }), /请先接入/);
+  await service.connect(target);
+  await service.connect(codex);
+  const [open, code] = peers;
+  for (let i = 1; i <= 5; i++) {
+    await service.send({ ...target, text: 'question-' + i, selection: { kind: 'view', viewId: 'private-view' } });
+    open.update('session/update', { sessionId: 'test', update: {
+      sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'answer-' + i },
+    } });
+    const ready = once(updates, 'state');
+    open.finish();
+    await ready;
+  }
+  await service.send({ ...codex, text: 'switch-agent' });
+  assert.match(code.prompt, /question-2/);
+  assert.match(code.prompt, /answer-5/);
+  assert.doesNotMatch(code.prompt, /question-1|answer-1|private-view/);
+  assert.ok(!code.prompt.includes(open.token));
+  const ready = once(updates, 'state');
+  code.finish();
+  await ready;
+  await service.send({ ...target, text: 'switch-back' });
+  assert.match(open.prompt, /switch-agent/);
+  assert.doesNotMatch(open.prompt, /answer-5/);
+  await service.send({ ...codex, sessionId: randomUUID(), text: 'new-session' });
+  assert.doesNotMatch(peers[2].prompt, /question-|switch-agent|switch-back|answer-/);
+});
+
+test('device state remains pinned to the owning session for a background run after its reply', async t => {
+  const { service, peers, updates } = fixture(t);
+  const other = { ...target, sessionId: randomUUID() };
+  await service.connect(target);
+  await service.send({ ...target, text: 'run' });
+  const run = await peers[0].call('run_steps', { background: true, steps: [{ type: 'wait', durationMs: 30000 }] });
+  assert.equal(run.structuredContent.status, 'running');
+  assert.equal(service.status().deviceOwner, target.sessionId);
+  const ready = once(updates, 'state');
+  peers[0].finish();
+  await ready;
+  await assert.rejects(service.disconnect(target.provider), /占用/);
+  await service.send({ ...other, text: 'question' });
+  assert.ok((await peers[1].call('list_sequences')).structuredContent.ok);
+  assert.equal((await peers[1].call('tap', { x: 0.4, y: 0.7 })).structuredContent.code, 'DEVICE_BUSY');
+  const released = once(updates, 'device');
+  await service.close(target.sessionId);
+  assert.equal((await released)[0].owner, null);
+  assert.equal(service.status().sessions[0].state, 'running');
+  assert.ok((await peers[1].call('help')).structuredContent.ok);
+});
+
+test('aborting an unfinished handshake frees only that conversation', { timeout: 5000 }, async t => {
+  const { service, updates } = fixture(t, { listTools: false });
+  const handshake = once(updates, 'new');
+  const ready = service.connect(target);
+  await handshake;
+  service.cancel(target.sessionId);
+  await assert.rejects(ready);
+  assert.equal(service.status().providers[1].connected, false);
+  assert.equal(state(service), 'ready');
+  await service.closeAll();
+  assert.equal(service.status().sessions.length, 0);
 });

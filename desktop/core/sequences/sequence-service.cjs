@@ -43,6 +43,7 @@ function createSequenceService({ file, currentSession, withInput, views, onChang
       else lastRun = completed;
       return completed;
     }).finally(() => { active = undefined; });
+    if (!standalone) context.onRunStarted?.(info.runId, execution.done);
     return args.background ? { ...info, status: 'running' } : execution.done;
   }
 

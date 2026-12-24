@@ -10,17 +10,20 @@ const { translator } = require('../../desktop/shared/i18n.js');
 const source = file => readFileSync(require.resolve('../../desktop/renderer/' + file), 'utf8');
 const script = source('agent-panel.js');
 
-function panel() {
+function panel({ opencode = false, locale = 'zh-CN' } = {}) {
   const nodes = new Map();
   function node() {
     return {
-      hidden: false, checked: true, value: '', textContent: '', dataset: {}, children: [],
-      setAttribute() {}, scrollIntoView() {}, focus() {}, remove() {},
+      hidden: false, disabled: false, checked: true, value: '', textContent: '', dataset: {}, children: [],
+      setAttribute(name, value) { this[name] = value; },
+      scrollIntoView() {}, focus() {},
+      remove() { this.parent.children = this.parent.children.filter(child => child !== this); },
       addEventListener(name, listener) { this[name] = listener; },
-      replaceChildren() { this.children = []; },
-      append(child) { this.children.push(child); },
+      replaceChildren(...children) { this.children = []; this.append(...children); },
+      append(...children) { for (const child of children) child.parent = this; this.children.push(...children); },
       appendChild(child) { this.append(child); return child; },
-      prepend(child) { this.children.unshift(child); },
+      prepend(child) { child.parent = this; this.children.unshift(child); },
+      get childElementCount() { return this.children.length; },
       get lastElementChild() { return this.children.at(-1); },
     };
   }
@@ -31,67 +34,319 @@ function panel() {
   }
   const get = name => nodes.get('agent-' + name);
   const calls = [];
+  const providers = [{ id: 'codex', installed: true }, { id: 'opencode', installed: opencode }];
   const api = {
     onAgentEvent(handler) { this.emit = handler; },
-    async agentStatus() {
-      return { state: 'disconnected', provider: null,
-        providers: [{ id: 'codex', installed: true }, { id: 'opencode', installed: false }] };
+    async agentStatus() { return { providers, deviceOwner: null }; },
+    async agentConnect(item) {
+      calls.push(item);
+      this.emit({ ...item, type: 'state', state: 'connecting' });
+      providers.find(tool => tool.id === item.provider).connected = true;
+      this.emit({ type: 'providers', providers });
+      this.emit({ ...item, type: 'state', state: 'ready' });
     },
-    async agentConnect(id) { calls.push(id); },
-    async agentSend(item) { calls.push(item); },
+    async agentDisconnect(provider) {
+      calls.push(provider);
+      providers.find(tool => tool.id === provider).connected = false;
+      this.emit({ type: 'providers', providers });
+    },
+    async agentSend(item) {
+      calls.push(item);
+      this.emit({ ...item, type: 'state', state: 'running' });
+    },
     async agentApprove(item) { calls.push(item); },
+    async agentCancel(sessionId) { calls.push(sessionId); },
+    async agentClose(sessionId) { calls.push(sessionId); },
   };
   const selection = { kind: 'step', sequenceId: 's', revision: 3, stepIndex: 1 };
+  const window = { confirm: () => true };
+  let nextId = 0;
   runInNewContext(script, {
     document: { getElementById: id => nodes.get(id), createElement: node,
       createTextNode: () => ({ text: '', appendData(text) { this.text += text; } }) },
-    tablet: api, t: translator('zh-CN'), message: String, activityName: () => '读取用户选中项',
-    userSelection: { current: () => selection, watch() {} }, window: { confirm: () => true },
+    crypto: { randomUUID: () => 'session-' + (++nextId) },
+    ResizeObserver: class { observe() {} },
+    tablet: api, t: translator(locale), message: String, activityName: () => '读取用户选中项',
+    userSelection: { current: () => selection, watch() {} }, window,
   });
-  return { get, api, calls, selection };
+  const row = sessionId => get('list').children.find(item => item.dataset.id === sessionId);
+  const switchTo = sessionId => row(sessionId).children[0].onclick();
+  const messages = () => get('messages').lastElementChild;
+  const draft = text => {
+    get('input').value = text;
+    get('input').input();
+  };
+  const send = text => {
+    draft(text);
+    return get('send').onclick();
+  };
+  const start = async () => {
+    get('open').onclick();
+    await tick();
+    await get('codex').onclick();
+    return calls[0].sessionId;
+  };
+  const emit = (sessionId, event, provider = 'codex') => api.emit({ sessionId, provider, ...event });
+  return { get, api, calls, selection, row, switchTo, messages, draft, send, start, emit, window };
 }
 
 test('setup enables installed agents only, preserves IME input and lets the user omit a selection', async () => {
-  const { get, api, calls, selection } = panel();
+  const { get, calls, selection, messages, emit, send } = panel();
   get('open').onclick();
   await tick();
   assert.equal(get('codex').disabled, false);
   assert.equal(get('opencode').disabled, true);
   await get('codex').onclick();
-  assert.equal(calls[0], 'codex');
+  const { sessionId } = calls[0];
+  assert.equal(calls[0].provider, 'codex');
+  assert.deepEqual(get('provider').children.map(option => option.value), ['codex']);
   const input = get('input');
   input.value = '问题';
   input.keydown({ key: 'Enter', isComposing: true });
+  input.keydown({ key: 'Enter', keyCode: 229 });
   input.keydown({ key: 'Enter', shiftKey: true });
   assert.equal(calls.length, 1);
   input.keydown({ key: 'Enter', preventDefault() {} });
   await tick();
   assert.equal(calls[1].selection, selection);
+  assert.equal(calls[1].sessionId, sessionId);
+  await send('不可并发');
+  assert.equal(calls.length, 2);
+  emit(sessionId, { type: 'state', state: 'ready' });
   get('include').checked = false;
-  input.value = '第二条';
-  await get('send').onclick();
+  await send('第二条');
   assert.equal(calls[2].selection, null);
-  api.emit({ type: 'state', provider: 'codex', state: 'running' });
-  api.emit({ type: 'text', text: '<img ' });
-  api.emit({ type: 'text', text: 'src="untrusted">' });
-  assert.equal(get('messages').lastElementChild.lastElementChild.text, '<img src="untrusted">');
+  emit(sessionId, { type: 'text', text: '<img ' });
+  emit(sessionId, { type: 'text', text: 'src="untrusted">' });
+  assert.equal(messages().lastElementChild.lastElementChild.text, '<img src="untrusted">');
   const tool = { type: 'tool', text: 'framepilot.get_user_selection' };
-  api.emit({ ...tool, status: 'running' });
-  api.emit({ ...tool, status: 'completed' });
-  assert.equal(get('messages').lastElementChild.textContent, '已完成 · 读取用户选中项');
-  assert.equal(get('messages').children.length, 4);
+  emit(sessionId, { ...tool, status: 'running' });
+  emit(sessionId, { ...tool, status: 'completed' });
+  assert.equal(messages().lastElementChild.textContent, '已完成 · 读取用户选中项');
+  assert.equal(messages().children.length, 4);
 });
 
 test('queued approvals require separate clicks and are cleared on interruption', async () => {
-  const { get, api, calls } = panel();
-  api.emit({ type: 'state', provider: 'codex', state: 'running' });
-  for (const id of ['A', 'B']) api.emit({ type: 'approval', title: 'approve', detail: id, id });
+  const { get, calls, start, send, emit } = panel();
+  const sessionId = await start();
+  await send('run');
+  for (const id of ['A', 'B']) emit(sessionId, { type: 'approval', title: 'approve', detail: id, id });
   await get('allow').onclick({ detail: 1 });
-  api.emit({ type: 'approvalEnd', id: 'A' });
+  emit(sessionId, { type: 'approvalEnd', id: 'A' });
   await get('allow').onclick({ detail: 2 });
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].id, 'A');
+  assert.equal(calls.length, 3);
+  assert.equal(calls[2].id, 'A');
+  assert.equal(calls[2].sessionId, sessionId);
   assert.equal(get('detail').textContent, 'B');
-  api.emit({ type: 'state', provider: 'codex', state: 'ready' });
+  emit(sessionId, { type: 'state', state: 'ready' });
   assert.equal(get('approval').hidden, true);
+});
+
+test('two chats on the same agent stream independently and retain drafts, reference choices and approvals', async () => {
+  const { get, api, calls, start, send, draft, row, switchTo, emit, messages } = panel();
+  const first = await start();
+  await send('first\nmore');
+  emit(first, { type: 'text', text: 'one' });
+  draft('draft 1');
+  get('include').checked = false;
+  get('include').onchange();
+  api.emit({ type: 'device', owner: first });
+  assert.equal(get('new').disabled, false);
+  get('new').onclick();
+  assert.equal(get('input').value, '');
+  assert.equal(get('include').checked, true);
+  assert.equal(messages().children.length, 0);
+  assert.equal(get('device').hidden, false);
+  assert.match(get('device').textContent, /first/);
+  draft('second');
+  assert.equal(get('send').disabled, false);
+  await get('send').onclick();
+  const second = calls.at(-1).sessionId;
+  assert.notEqual(second, first);
+  emit(second, { type: 'text', text: 'two' });
+  emit(first, { type: 'text', text: ' continued' });
+  assert.equal(messages().lastElementChild.lastElementChild.text, 'two');
+  get('sessions').onclick();
+  assert.equal(get('list').hidden, false);
+  assert.equal(row(first).children[0].children[0].textContent, 'first');
+  assert.match(row(first).children[0].children[1].textContent, /未读.*占用设备/);
+  for (const sessionId of [first, second]) {
+    emit(sessionId, { type: 'approval', id: 'same', title: 'approve', detail: sessionId });
+  }
+  assert.equal(get('detail').textContent, second);
+  draft('draft 2');
+  assert.match(get('alert').textContent, /等待批准.*first/);
+  get('alert').onclick();
+  assert.equal(get('list').hidden, true);
+  assert.equal(get('detail').textContent, first);
+  assert.equal(get('include').checked, false);
+  assert.equal(get('input').value, 'draft 1');
+  assert.equal(messages().lastElementChild.lastElementChild.text, 'one continued');
+  await get('deny').onclick({ detail: 1 });
+  assert.equal(calls.at(-1).sessionId, first);
+  assert.equal(calls.at(-1).allow, false);
+  switchTo(second);
+  assert.equal(get('detail').textContent, second);
+  assert.equal(get('allow').disabled, false);
+  assert.equal(get('input').value, 'draft 2');
+  await get('cancel').onclick();
+  assert.equal(calls.at(-1), second);
+  assert.equal(get('state').dataset.state, 'stopping');
+  switchTo(first);
+  assert.equal(get('state').dataset.state, 'running');
+});
+
+test('provider switching keeps text, warns of shared context and does not silently route a disconnected chat', async () => {
+  const { get, calls, start, send, emit, messages, draft } = panel({ opencode: true, locale: 'en' });
+  const sessionId = await start();
+  await send('question');
+  emit(sessionId, { type: 'text', text: 'answer' });
+  emit(sessionId, { type: 'state', state: 'ready' });
+  get('settings').onclick();
+  await get('opencode').onclick();
+  assert.equal(calls.at(-1).sessionId, sessionId);
+  assert.deepEqual(get('provider').children.map(option => option.value), ['codex', 'opencode']);
+  assert.equal(get('provider').value, 'opencode');
+  assert.equal(get('context').hidden, false);
+  assert.equal(messages().children.length, 2);
+  const picker = get('provider');
+  picker.value = 'codex';
+  picker.onchange();
+  assert.equal(get('context').hidden, true);
+  picker.value = 'opencode';
+  picker.onchange();
+  assert.equal(get('context').hidden, false);
+  await send('follow up');
+  assert.equal(calls.at(-1).provider, 'opencode');
+  assert.equal(calls.at(-1).sessionId, sessionId);
+  assert.equal(calls.at(-1).text, 'follow up');
+  assert.equal(picker.disabled, true);
+  assert.equal(messages().lastElementChild.children[0].textContent, 'To OpenCode');
+  emit(sessionId, { type: 'state', state: 'ready' }, 'opencode');
+  get('settings').onclick();
+  await get('opencode-disconnect').onclick();
+  get('return').onclick();
+  assert.equal(calls.at(-1), 'opencode');
+  assert.equal(messages().children.length, 3);
+  draft('next');
+  assert.equal(picker.value, '');
+  assert.equal(get('send').disabled, true);
+  picker.value = 'codex';
+  picker.onchange();
+  assert.equal(get('send').disabled, false);
+  assert.equal(get('context').hidden, false);
+  get('new').onclick();
+  assert.equal(get('context').hidden, true);
+});
+
+test('connecting another agent mid-turn opens a new chat and exposes background failures', async () => {
+  const { get, start, send, calls, emit, messages } = panel({ opencode: true });
+  const first = await start();
+  await send('first');
+  get('settings').onclick();
+  await get('opencode').onclick();
+  const second = calls.at(-1).sessionId;
+  assert.notEqual(first, second);
+  assert.equal(get('provider').value, 'opencode');
+  await send('second');
+  emit(first, { type: 'error', text: 'failed' });
+  emit(first, { type: 'state', state: 'ready' });
+  assert.match(get('alert').textContent, /出错.*first/);
+  assert.equal(get('error').hidden, true);
+  get('back').onclick();
+  assert.equal(get('badge').textContent, '出错');
+  get('open').onclick();
+  get('alert').onclick();
+  assert.equal(get('error').textContent, 'failed');
+  assert.equal(messages().lastElementChild.textContent, 'first');
+});
+
+test('a late dispatch failure restores only its source draft and closing requires confirmation', async () => {
+  const { get, api, window, calls, start, send, draft, row, switchTo, emit, messages } = panel();
+  const first = await start();
+  let fail;
+  api.agentSend = () => new Promise((resolve, reject) => { fail = reject; });
+  const pending = send(' retry me ');
+  get('new').onclick();
+  draft('leave alone');
+  fail('dispatch failed');
+  await pending;
+  assert.equal(get('input').value, 'leave alone');
+  assert.equal(get('error').hidden, true);
+  switchTo(first);
+  assert.equal(get('input').value, ' retry me ');
+  assert.equal(messages().children.length, 0);
+  assert.equal(get('error').textContent, 'dispatch failed');
+  window.confirm = () => false;
+  await row(first).children[1].onclick();
+  assert.equal(get('list').children.length, 2);
+  window.confirm = () => true;
+  await row(first).children[1].onclick();
+  assert.equal(calls.at(-1), first);
+  assert.equal(get('list').children.length, 1);
+  assert.equal(get('input').value, 'leave alone');
+  emit(first, { type: 'error', text: 'late' });
+  assert.equal(get('alert').hidden, true);
+  assert.equal(get('error').hidden, true);
+});
+
+test('stopping a pending connection allows retry and disconnect errors do not remove the provider', async () => {
+  const { get, api, start, calls, emit } = panel();
+  let fail;
+  const connect = api.agentConnect;
+  api.agentConnect = item => {
+    calls.push(item);
+    return new Promise((resolve, reject) => { fail = reject; });
+  };
+  const connecting = start();
+  await tick();
+  const { sessionId } = calls[0];
+  assert.equal(get('cancel').disabled, false);
+  await get('cancel').onclick();
+  assert.equal(calls.at(-1), sessionId);
+  emit(sessionId, { type: 'state', state: 'ready' });
+  fail('aborted');
+  await connecting;
+  assert.equal(get('error').hidden, true);
+  assert.equal(get('codex').disabled, false);
+  api.agentConnect = connect;
+  await get('codex').onclick();
+  get('settings').onclick();
+  api.agentDisconnect = async () => { throw 'in use'; };
+  await get('codex-disconnect').onclick();
+  assert.equal(get('error').textContent, 'in use');
+  assert.equal(get('codex-disconnect').disabled, false);
+  get('return').onclick();
+  assert.equal(get('provider').value, 'codex');
+});
+
+test('context notice persists after a failed handoff and reappears when an agent reconnects', async () => {
+  const { get, start, send, emit } = panel({ opencode: true });
+  const first = await start();
+  await send('hello');
+  emit(first, { type: 'state', state: 'ready' });
+  get('settings').onclick();
+  await get('opencode').onclick();
+  await send('try');
+  emit(first, { type: 'error', text: 'failed' }, 'opencode');
+  emit(first, { type: 'state', state: 'ready' }, 'opencode');
+  assert.equal(get('context').hidden, false);
+  get('provider').value = 'codex';
+  get('provider').onchange();
+  assert.equal(get('context').hidden, true);
+  get('settings').onclick();
+  await get('codex-disconnect').onclick();
+  await get('codex').onclick();
+  assert.equal(get('context').hidden, false);
+});
+
+test('a failed background tool takes priority over an unread reply', async () => {
+  const { get, start, send, emit } = panel();
+  const first = await start();
+  await send('first');
+  get('new').onclick();
+  emit(first, { type: 'text', text: 'starting' });
+  assert.match(get('alert').textContent, /未读/);
+  emit(first, { type: 'tool', status: 'failed', text: 'framepilot.get_user_selection' });
+  assert.match(get('alert').textContent, /出错/);
 });

@@ -43,27 +43,54 @@ const confirmTools = new Set([
   'video_output_obs_connect', 'unlink_views', 'set_plugin_enabled', 'stop_sequence',
 ]);
 
+// Library edits use their own revision checks. Reading the current frame,
+// inspecting a run and planning a route do not control the mirror.
+const deviceTools = new Set([
+  'connect', 'disconnect', 'set_keep_awake', 'install_hap', 'sign_install_capture',
+  'tap', 'long_press', 'swipe', 'keyboard', 'input_text', 'system_key',
+  'execute_step', 'run_test', 'run_steps', 'run_sequence', 'stop_sequence',
+  'video_output_start', 'video_output_obs_connect', 'video_output_set_pure_mode',
+  'video_output_set_monitor', 'video_output_stop', 'set_plugin_enabled',
+]);
+
 const approvalFields = [
   'deviceId', 'viewId', 'featureId', 'sampleId', 'groupId', 'sequenceId', 'revision', 'linkId',
   'id', 'enabled', 'runId', 'port', 'obsPort', 'pureMode', 'includeAudio',
 ];
 
-function denied() {
-  return { isError: true, content: [{ type: 'text', text: 'FramePilot: action cancelled' }] };
+function denied(code, message = 'FramePilot: action cancelled') {
+  return { isError: true, content: [{ type: 'text', text: code ? code + ': ' + message : message }],
+    ...(code && { structuredContent: { ok: false, code, message } }) };
 }
 
-async function openBridge({ mirror, locale, signal, turn, approve, onActivity, confirmPluginChange, libraryDialog }) {
-  let listed;
+async function openBridge({ mirror, locale, signal, turn, approve, onActivity, confirmPluginChange, libraryDialog,
+  deviceAccess, sessionId }) {
+  let listed, activeRun;
+  const busy = () => denied('DEVICE_BUSY', locale === 'en'
+    ? 'Another task is controlling the device. Do not retry automatically.'
+    : '其他任务正在控制设备，请勿自动重试。');
   const ready = new Promise(resolve => { listed = resolve; });
   const actions = {
     ...mirror,
     getUserSelection: () => turn().getSelection(),
-    sequence: (name, args, context) => mirror.sequence(name, args, {
-      ...context,
-      // A background run survives the HTTP response. Cancelling the owning
-      // turn or disconnecting this agent must not stop another client's run.
-      serviceSignal: turn().signal,
-    }),
+    sequence(name, args, context) {
+      const current = turn();
+      return mirror.sequence(name, args, {
+        ...context,
+        serviceSignal: current.signal,
+        onRunStarted(runId, done) {
+          // A background run outlives the HTTP request and possibly the turn.
+          const run = { runId, turn: current };
+          activeRun = run;
+          const release = deviceAccess.acquire(sessionId, current);
+          const complete = () => {
+            if (activeRun === run) activeRun = undefined;
+            release();
+          };
+          done.then(complete, complete);
+        },
+      });
+    },
   };
   const server = await startMcpServer({
     host: '127.0.0.1', port: 0, onActivity, onToolsListed: listed,
@@ -75,15 +102,37 @@ async function openBridge({ mirror, locale, signal, turn, approve, onActivity, c
         async handler(args, extra) {
           const current = turn();
           if (!current || current.signal.aborted) return denied();
+          const exclusive = deviceTools.has(tool.name) || (tool.name === 'navigate_to_view' && !args.dryRun);
+          // Only this bridge may stop its own outstanding run. Pin the ID
+          // before approval so a delayed response never targets a newer run.
+          const stopping = tool.name === 'stop_sequence' && activeRun;
+          const owner = stopping ? stopping.turn : current;
+          if (exclusive && deviceAccess.busy(owner)) return busy();
+          if (tool.name === 'stop_sequence') {
+            if (!stopping || (args.runId && args.runId !== stopping.runId)) {
+              return denied('RUN_NOT_FOUND', locale === 'en'
+                ? 'This session has no matching active run.' : '当前会话没有对应的运行中步骤。');
+            }
+            args = { runId: stopping.runId };
+          }
           if (confirmTools.has(tool.name) || (tool.name.startsWith('remove_') && tool.name !== 'remove_plugin')) {
             const fields = approvalFields.filter(key => Object.hasOwn(args, key))
               .map(key => key + ' = ' + JSON.stringify(args[key]));
             const detail = [tool.name, ...fields].join('\n');
             if (!await approve({ title: tool.description, detail })) return denied();
           }
-          if (turn() !== current || current.signal.aborted) return denied();
+          if (turn() !== current || current.signal.aborted || extra?.signal?.aborted ||
+              (stopping && activeRun !== stopping)) return denied();
           const combined = extra?.signal ? AbortSignal.any([current.signal, extra.signal]) : current.signal;
-          return tool.handler(args, { ...extra, signal: combined });
+          if (!exclusive) return tool.handler(args, { ...extra, signal: combined });
+          // Another session may have acquired the mirror during approval.
+          const release = deviceAccess.acquire(sessionId, owner);
+          if (!release) return busy();
+          try {
+            return await tool.handler(args, { ...extra, signal: combined });
+          } finally {
+            release();
+          }
         },
       }));
     },

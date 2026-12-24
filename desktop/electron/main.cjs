@@ -72,10 +72,11 @@ function handle(name, handler) {
 handle('version', () => app.getVersion());
 handle('activity-list', () => activity().list());
 handle('agent-status', () => agents.status());
-handle('agent-connect', id => agents.connect(id));
-handle('agent-disconnect', () => agents.disconnect());
+handle('agent-connect', target => agents.connect(target));
+handle('agent-disconnect', provider => agents.disconnect(provider));
+handle('agent-close', sessionId => agents.close(sessionId));
 handle('agent-send', message => agents.send(message));
-handle('agent-cancel', () => agents.cancel());
+handle('agent-cancel', sessionId => agents.cancel(sessionId));
 handle('agent-approve', answer => agents.answer(answer));
 
 handle('devices', async () => (await mirror.listDevices()).devices);
@@ -354,11 +355,11 @@ app.whenReady().then(async () => {
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', event => event.preventDefault());
   window.webContents.on('did-start-loading', () => {
-    void agents.disconnect();
+    void agents.closeAll();
     mirror.setUserSelection(null);
   });
   window.webContents.on('render-process-gone', () => {
-    void agents.disconnect();
+    void agents.closeAll();
     mirror.setUserSelection(null);
     void mirror.releaseInput().catch(error => console.error(error.message));
   });
@@ -382,7 +383,7 @@ app.on('before-quit', event => {
     await configureMcp({ enabled: false });
   };
   const closeViewCli = viewCli?.then(server => server?.close());
-  Promise.allSettled([agents?.disconnect(), closeMcp(), closeViewCli, mirror?.close()]).then(async results => {
+  Promise.allSettled([agents?.closeAll(), closeMcp(), closeViewCli, mirror?.close()]).then(async results => {
     for (const result of results) {
       if (result.status === 'rejected') console.error(result.reason.message);
     }
