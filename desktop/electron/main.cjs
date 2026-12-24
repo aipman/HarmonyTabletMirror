@@ -72,6 +72,17 @@ function handle(name, handler) {
 handle('version', () => app.getVersion());
 handle('activity-list', () => activity().list());
 handle('agent-status', () => agents.status());
+handle('agent-models', target => agents.models(target));
+handle('agent-open-link', async value => {
+  if (typeof value !== 'string' || value.length > 4096 || !URL.canParse(value)) return;
+  const url = new URL(value);
+  if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) return;
+  const { response } = await dialog.showMessageBox(window, {
+    type: 'question', message: t('在浏览器中打开此链接？'), detail: url.href,
+    buttons: [t('取消'), t('打开链接')], defaultId: 0, cancelId: 0,
+  });
+  if (response === 1) await shell.openExternal(url.href);
+});
 handle('agent-connect', target => agents.connect(target));
 handle('agent-disconnect', provider => agents.disconnect(provider));
 handle('agent-close', sessionId => agents.close(sessionId));

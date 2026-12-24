@@ -12,9 +12,33 @@ function handleError(error) {
   throw error;
 }
 
+function modelOptions({ configOptions, models } = {}) {
+  // Older ACP servers use session.models instead of a select config option.
+  const selector = Array.isArray(configOptions) && configOptions.find(option =>
+    option?.type === 'select' && typeof option.id === 'string' && option.id &&
+    (option.category === 'model' || (!option.category && option.id === 'model')));
+  const current = selector ? selector.currentValue : models?.currentModelId;
+  const options = selector ? selector.options : models?.availableModels;
+  const choices = new Map();
+  for (const item of Array.isArray(options) ? options : []) {
+    for (const option of Array.isArray(item?.options) ? item.options : [item]) {
+      const id = selector ? option?.value : option?.modelId;
+      if (typeof id !== 'string' || !id.trim() || choices.has(id)) continue;
+      const name = typeof option.name === 'string' && option.name.trim() ? option.name : id;
+      choices.set(id, { id, name });
+    }
+  }
+  return {
+    configId: selector?.id,
+    current: typeof current === 'string' && current.trim() ? current : null,
+    models: [...choices.values()],
+  };
+}
+
 function createAdapter({ rpc, cwd, url, token, emit, approve }) {
   let sessionId;
   let turn;
+  let selection;
 
   async function start() {
     const info = await rpc.request('initialize', {
@@ -35,6 +59,31 @@ function createAdapter({ rpc, cwd, url, token, emit, approve }) {
     }).catch(handleError);
     if (typeof session?.sessionId !== 'string' || !session.sessionId) throw new Error('OpenCode 未返回会话 ID');
     sessionId = session.sessionId;
+    selection = modelOptions(session);
+  }
+
+  async function models() {
+    if (!sessionId) throw new Error('OpenCode 会话尚未就绪');
+    return { current: selection.current, models: selection.models };
+  }
+
+  async function selectModel(modelId) {
+    if (!selection.models.some(entry => entry.id === modelId)) throw new Error('OpenCode 模型不可用，请重新选择');
+    const previous = selection;
+    if (selection.configId) {
+      const result = await rpc.request('session/set_config_option', {
+        sessionId, configId: selection.configId, value: modelId,
+      }).catch(handleError);
+      // A config_option_update may already have changed the active model.
+      const confirmed = modelOptions(result || {});
+      if (selection === previous) {
+        selection = confirmed.configId ? confirmed : { ...previous, current: null };
+      }
+      return confirmed.current === modelId;
+    }
+    await rpc.request('session/set_model', { sessionId, modelId }).catch(handleError);
+    if (selection === previous) selection.current = modelId;
+    return true;
   }
 
   rpc.onRequest(async (method, params) => {
@@ -44,7 +93,7 @@ function createAdapter({ rpc, cwd, url, token, emit, approve }) {
     const cancelled = { outcome: { outcome: 'cancelled' } };
     const current = turn;
     const call = params?.toolCall;
-    if (!current || current.cancelled || params?.sessionId !== sessionId || !call || !Array.isArray(params.options)) {
+    if (!current?.prompting || current.cancelled || params?.sessionId !== sessionId || !call || !Array.isArray(params.options)) {
       return cancelled;
     }
     const once = kind => params.options.find(item => item?.kind === kind && typeof item.optionId === 'string')?.optionId;
@@ -67,8 +116,13 @@ function createAdapter({ rpc, cwd, url, token, emit, approve }) {
   });
 
   rpc.onNotification((method, params) => {
-    if (method !== 'session/update' || !turn || turn.cancelled || params?.sessionId !== sessionId) return;
+    if (method !== 'session/update' || !sessionId || params?.sessionId !== sessionId) return;
     const update = params.update;
+    if (update?.sessionUpdate === 'config_option_update') {
+      selection = modelOptions(update);
+      return;
+    }
+    if (!turn?.prompting || turn.cancelled) return;
     if (update?.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text') {
       const text = update.content.text;
       if (typeof text === 'string' && text) emit({ type: 'text', text: text.replaceAll(token, '[redacted]') });
@@ -89,11 +143,18 @@ function createAdapter({ rpc, cwd, url, token, emit, approve }) {
     turn?.done.resolve();
   });
 
-  async function send(text) {
+  async function send(text, modelId) {
     if (!sessionId) throw new Error('OpenCode 会话尚未就绪');
     if (turn) throw new Error('OpenCode 正在处理上一条消息');
-    turn = { tools: new Map(), done: Promise.withResolvers(), cancelled: false };
+    turn = { tools: new Map(), done: Promise.withResolvers(), cancelled: false, prompting: false };
     try {
+      if (typeof modelId === 'string' && modelId.trim() && modelId !== selection.current) {
+        const confirmed = await selectModel(modelId);
+        if (!confirmed || selection.current !== modelId) throw new Error('OpenCode 未确认模型切换，消息未发送');
+      }
+      if (turn.cancelled) throw Object.assign(new Error('已取消'), { name: 'AbortError', code: 'CANCELLED' });
+      if (!sessionId) throw new Error('OpenCode 会话尚未就绪');
+      turn.prompting = true;
       const reply = await rpc.request('session/prompt', { sessionId, prompt: [{ type: 'text', text }] }, 0).catch(handleError);
       if (turn.cancelled || reply?.stopReason === 'cancelled') {
         throw Object.assign(new Error('已取消'), { name: 'AbortError', code: 'CANCELLED' });
@@ -111,10 +172,10 @@ function createAdapter({ rpc, cwd, url, token, emit, approve }) {
     if (!turn || turn.cancelled) return;
     turn.cancelled = true;
     turn.done.resolve();
-    await rpc.notify('session/cancel', { sessionId });
+    if (turn.prompting) await rpc.notify('session/cancel', { sessionId });
   }
 
-  return { start, send, cancel };
+  return { start, models, send, cancel };
 }
 
 module.exports = { launch, createAdapter };

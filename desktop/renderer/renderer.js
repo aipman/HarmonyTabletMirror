@@ -192,6 +192,7 @@ function panelSplitter(panelId, handleId, property, direction) {
 
 panelSplitter('view-library', 'view-splitter', 'library', 1);
 panelSplitter('sequence-panel', 'sequence-splitter', 'sequence', -1);
+panelSplitter('agent-panel', 'agent-splitter', 'agent', -1);
 
 const displayOriginal = document.querySelector('#display-original');
 const displayFit = document.querySelector('#display-fit');

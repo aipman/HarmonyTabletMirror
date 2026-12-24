@@ -17,7 +17,7 @@ const permission = {
   ],
 };
 
-function fixture({ init = capabilities, session = { sessionId }, approve } = {}) {
+function fixture({ init = capabilities, session = { sessionId }, approve, select } = {}) {
   const requests = [];
   const notifications = [];
   const events = [];
@@ -30,6 +30,7 @@ function fixture({ init = capabilities, session = { sessionId }, approve } = {})
       requests.push({ method, params, timeout });
       if (method === 'initialize') return init;
       if (method === 'session/new') return session;
+      if (method === 'session/set_config_option' || method === 'session/set_model') return select(params);
       assert.equal(method, 'session/prompt');
       this.prompt = Promise.withResolvers();
       return this.prompt.promise;
@@ -65,6 +66,112 @@ test('OpenCode passes authenticated HTTP MCP only in session/new and reuses the 
     await turn;
   }
   assert.equal(requests.length, 4);
+});
+
+function configOptions(currentValue) {
+  return [
+    { type: 'select', id: 'mode', category: 'mode', currentValue: 'build', options: [] },
+    {
+      type: 'select', id: 'picker', category: 'model', currentValue,
+      options: [
+        { group: 'a', name: 'Provider A', options: [{ value: 'a/model', name: 'A / Model' }] },
+        { group: 'b', name: 'Provider B', options: [{ value: 'b/model', name: 'B / Model' }] },
+      ],
+    },
+  ];
+}
+
+test('OpenCode switches by provider-qualified ID before prompting and tracks config updates while idle', async () => {
+  const session = { sessionId, configOptions: configOptions('a/model') };
+  const { adapter, requests, rpc } = fixture({ session, select: ({ value }) => ({ configOptions: configOptions(value) }) });
+  await adapter.start();
+  assert.deepEqual(await adapter.models(), {
+    current: 'a/model', models: [{ id: 'a/model', name: 'A / Model' }, { id: 'b/model', name: 'B / Model' }],
+  });
+  const sent = adapter.send('hello', 'b/model');
+  assert.deepEqual(requests.at(-1), {
+    method: 'session/set_config_option', params: { sessionId, configId: 'picker', value: 'b/model' }, timeout: undefined,
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(requests.at(-1).method, 'session/prompt');
+  rpc.finish();
+  await sent;
+  const update = { sessionUpdate: 'config_option_update', configOptions: configOptions('a/model') };
+  rpc.update(update, 'another session');
+  assert.equal((await adapter.models()).current, 'b/model');
+  rpc.update(update);
+  assert.equal((await adapter.models()).current, 'a/model');
+  const next = adapter.send('continue', 'a/model');
+  rpc.finish();
+  await next;
+  assert.equal(requests.filter(r => r.method === 'session/set_config_option').length, 1);
+});
+
+test('OpenCode never prompts after an unknown, refused or unconfirmed model selection', async () => {
+  const session = { sessionId, configOptions: configOptions('a/model') };
+  for (const select of [() => session, () => ({}), () => { throw new Error('refused'); }]) {
+    const { adapter, requests } = fixture({ session, select });
+    await adapter.start();
+    await assert.rejects(adapter.send('hello', 'unknown'), /不可用/);
+    await assert.rejects(adapter.send('hello', 'b/model'), /未确认|refused/);
+    assert.deepEqual(requests.slice(2).map(r => r.method), ['session/set_config_option']);
+  }
+});
+
+test('OpenCode stops if config updates conflict with a pending model switch', async () => {
+  const pending = Promise.withResolvers();
+  const session = { sessionId, configOptions: configOptions('a/model') };
+  const { adapter, rpc, requests } = fixture({ session, select: () => pending.promise });
+  await adapter.start();
+  const sent = adapter.send('hello', 'b/model');
+  pending.resolve({ configOptions: configOptions('b/model') });
+  rpc.update({
+    sessionUpdate: 'config_option_update',
+    configOptions: [{
+      id: 'model', type: 'select', currentValue: 'c/model',
+      options: [{ value: 'c/model', name: 'C' }],
+    }],
+  });
+  await assert.rejects(sent, /未确认/);
+  assert.deepEqual(await adapter.models(), { current: 'c/model', models: [{ id: 'c/model', name: 'C' }] });
+  assert.equal(requests.at(-1).method, 'session/set_config_option');
+});
+
+test('OpenCode cancellation during selection prevents dispatch and permission requests', async () => {
+  const pending = Promise.withResolvers();
+  const session = { sessionId, configOptions: configOptions('a/model') };
+  const { adapter, rpc, requests } = fixture({ session, select: () => pending.promise });
+  await adapter.start();
+  const sent = adapter.send('hello', 'b/model');
+  await assert.rejects(adapter.send('duplicate'));
+  assert.deepEqual(await rpc.ask('session/request_permission', permission), { outcome: { outcome: 'cancelled' } });
+  await adapter.cancel();
+  pending.resolve({ configOptions: configOptions('b/model') });
+  await assert.rejects(sent, { name: 'AbortError' });
+  assert.equal(requests.at(-1).method, 'session/set_config_option');
+});
+
+test('OpenCode supports legacy models and keeps unconfigured sessions usable', async () => {
+  const session = {
+    sessionId, models: { currentModelId: 'old', availableModels: [{ modelId: 'new', name: 'New' }] },
+  };
+  const { adapter, rpc, requests } = fixture({ session, select: () => ({}) });
+  await adapter.start();
+  assert.deepEqual(await adapter.models(), { current: 'old', models: [{ id: 'new', name: 'New' }] });
+  const sent = adapter.send('hello', 'new');
+  assert.equal(requests.at(-1).method, 'session/set_model');
+  assert.deepEqual(requests.at(-1).params, { sessionId, modelId: 'new' });
+  await new Promise(resolve => setImmediate(resolve));
+  rpc.finish();
+  await sent;
+  assert.equal((await adapter.models()).current, 'new');
+  const empty = fixture();
+  await empty.adapter.start();
+  assert.deepEqual(await empty.adapter.models(), { current: null, models: [] });
+  await assert.rejects(empty.adapter.send('hello', 'unknown'), /不可用/);
+  const defaultTurn = empty.adapter.send('default', '');
+  empty.rpc.finish();
+  await defaultTurn;
 });
 
 test('OpenCode rejects incompatible ACP, missing HTTP capability, and absent session IDs', async () => {

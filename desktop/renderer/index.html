@@ -7,6 +7,7 @@
   <title>帧控台</title>
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="agent-panel.css">
+  <link rel="stylesheet" href="agent-markdown.css">
   <script defer src="../shared/i18n.js"></script>
   <script defer src="../shared/avc.js"></script>
   <script defer src="audio-playback.js"></script>
@@ -19,6 +20,8 @@
   <script defer src="video-output-panel.js"></script>
   <script defer src="plugin-panel.js"></script>
   <script defer src="user-selection.js"></script>
+  <script defer src="../../node_modules/markdown-it/dist/browser/markdown-it.umd.min.js"></script>
+  <script defer src="agent-markdown.js"></script>
   <script defer src="agent-panel.js"></script>
   <script defer src="sequence-preview.js"></script>
   <script defer src="sequence-panel.js"></script>
@@ -56,99 +59,6 @@
   </header>
   <main>
     <aside class="view-library" id="view-library" aria-labelledby="view-library-heading">
-      <section id="agent-panel" hidden aria-labelledby="agent-title">
-        <div class="agent-bar">
-          <button type="button" id="agent-back" aria-label="视图库" data-i18n-aria>
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"
-              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M14 8H2m5-5L2 8l5 5"/>
-            </svg>
-            <span data-i18n>视图库</span>
-          </button>
-          <button type="button" id="agent-new" hidden data-i18n>新对话</button>
-          <button type="button" id="agent-settings" hidden aria-controls="agent-setup" aria-expanded="false"
-            aria-label="Agent 设置" data-i18n-aria>
-            <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"
-              stroke-linecap="round" aria-hidden="true">
-              <path d="M2 5h3m4 0h7M2 13h7m4 0h3"/><circle cx="7" cy="5" r="2"/><circle cx="11" cy="13" r="2"/>
-            </svg>
-          </button>
-        </div>
-        <div class="agent-heading">
-          <h2 id="agent-title" data-i18n>Agent 设置</h2>
-          <button type="button" id="agent-sessions" hidden aria-controls="agent-list" aria-expanded="false">
-            <span id="agent-count"></span>
-            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5"
-              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="m2 4 4 4 4-4"/>
-            </svg>
-          </button>
-          <span id="agent-state" role="status"></span>
-        </div>
-        <div id="agent-list" hidden aria-labelledby="agent-count" role="group"></div>
-        <div id="agent-notices" aria-live="polite">
-          <button type="button" id="agent-alert" hidden></button>
-          <p id="agent-device" hidden></p>
-        </div>
-        <p id="agent-error" role="alert" hidden></p>
-        <div id="agent-setup">
-          <p data-i18n>使用本机命令行工具的登录和模型设置。请先在终端安装并登录，再选择接入。</p>
-          <div class="agent-providers">
-            <div>
-              <button type="button" id="agent-codex" disabled>
-                <strong id="agent-codex-label" data-i18n>一键接入 Codex</strong>
-                <small id="agent-codex-status"></small>
-              </button>
-              <button type="button" id="agent-codex-disconnect" hidden aria-label="断开 Codex" data-i18n-aria data-i18n>断开</button>
-            </div>
-            <div>
-              <button type="button" id="agent-opencode" disabled>
-                <strong id="agent-opencode-label" data-i18n>一键接入 OpenCode</strong>
-                <small id="agent-opencode-status"></small>
-              </button>
-              <button type="button" id="agent-opencode-disconnect" hidden aria-label="断开 OpenCode" data-i18n-aria data-i18n>断开</button>
-            </div>
-          </div>
-          <div class="agent-actions">
-            <button type="button" id="agent-refresh" data-i18n>重新检测</button>
-            <button type="button" id="agent-return" hidden data-i18n>返回对话</button>
-          </div>
-          <p class="agent-privacy" data-i18n>发送消息后，Agent 才能使用帧控台工具读取画面、操作设备。消息、所附引用和工具结果会发送给所选模型，可能产生费用。</p>
-          <p data-i18n>断开会影响所有对话中的该 Agent。对话仅保留到关闭软件，命令行工具自行管理历史记录。</p>
-        </div>
-        <div id="agent-chat" hidden>
-          <div id="agent-history" tabindex="0" role="log" aria-label="Agent 对话" data-i18n-aria>
-            <div id="agent-welcome">
-              <h3 data-i18n>想在设备上做什么？</h3>
-              <p data-i18n>可直接提问，也可先选中视图或步骤。发送前可取消引用。</p>
-              <button type="button" id="agent-example" data-i18n>检查当前设备的连接状态</button>
-            </div>
-            <div id="agent-messages"></div>
-          </div>
-          <section id="agent-approval" aria-labelledby="agent-request" hidden>
-            <strong id="agent-request"></strong>
-            <p id="agent-detail" tabindex="0"></p>
-            <div class="agent-actions">
-              <button type="button" id="agent-deny" data-i18n>拒绝</button>
-              <button type="button" id="agent-allow" data-i18n>允许一次</button>
-            </div>
-          </section>
-          <div id="agent-composer">
-            <div id="agent-reference" hidden>
-              <label><input type="checkbox" id="agent-include" checked><span id="agent-reference-label"></span></label>
-              <p id="agent-unsaved" hidden data-i18n>未保存，仅提供标识和位置。保存后可读取详情。</p>
-            </div>
-            <p id="agent-context" role="status" hidden data-i18n>发送时会将本对话最近几轮的文字一并发给所选 Agent。新对话不带历史。</p>
-            <textarea id="agent-input" aria-label="发送给 Agent 的消息" data-i18n-aria rows="2" maxlength="16000"></textarea>
-            <div class="agent-actions">
-              <select id="agent-provider" aria-label="选择 Agent" data-i18n-aria></select>
-              <small data-i18n>Enter 发送 · Shift+Enter 换行</small>
-              <button type="button" id="agent-send" disabled data-i18n>发送</button>
-              <button type="button" id="agent-cancel" hidden data-i18n>停止</button>
-            </div>
-          </div>
-        </div>
-      </section>
       <div class="view-library-heading">
         <h2 id="view-library-heading" data-i18n>视图库</h2>
         <div class="view-library-actions">
@@ -286,6 +196,103 @@
         </div>
       </div>
     </aside>
+    <div id="agent-splitter" role="separator" tabindex="0" aria-orientation="vertical" hidden
+      aria-controls="agent-panel" aria-label="调整 Agent 面板宽度" data-i18n-aria></div>
+    <section id="agent-panel" hidden aria-labelledby="agent-title">
+      <div class="agent-bar">
+        <button type="button" id="agent-back" aria-label="关闭" data-i18n-aria>
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 3l10 10M13 3L3 13"/>
+          </svg>
+          <span data-i18n>关闭</span>
+        </button>
+        <button type="button" id="agent-new" hidden data-i18n>新对话</button>
+        <button type="button" id="agent-settings" hidden aria-controls="agent-setup" aria-expanded="false"
+          aria-label="Agent 设置" data-i18n-aria>
+          <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"
+            stroke-linecap="round" aria-hidden="true">
+            <path d="M2 5h3m4 0h7M2 13h7m4 0h3"/><circle cx="7" cy="5" r="2"/><circle cx="11" cy="13" r="2"/>
+          </svg>
+        </button>
+      </div>
+      <div class="agent-heading">
+        <h2 id="agent-title" data-i18n>Agent 设置</h2>
+        <button type="button" id="agent-sessions" hidden aria-controls="agent-list" aria-expanded="false">
+          <span id="agent-count"></span>
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m2 4 4 4 4-4"/>
+          </svg>
+        </button>
+        <span id="agent-state" role="status"></span>
+      </div>
+      <div id="agent-list" hidden aria-labelledby="agent-count" role="group"></div>
+      <div id="agent-notices" aria-live="polite">
+        <button type="button" id="agent-alert" hidden></button>
+        <p id="agent-device" hidden></p>
+      </div>
+      <p id="agent-error" role="alert" hidden></p>
+      <div id="agent-setup">
+        <p data-i18n>使用本机命令行工具的登录和模型设置。请先在终端安装并登录，再选择接入。</p>
+        <div class="agent-providers">
+          <div>
+            <button type="button" id="agent-codex" disabled>
+              <strong id="agent-codex-label" data-i18n>一键接入 Codex</strong>
+              <small id="agent-codex-status"></small>
+            </button>
+            <button type="button" id="agent-codex-disconnect" hidden aria-label="断开 Codex" data-i18n-aria data-i18n>断开</button>
+          </div>
+          <div>
+            <button type="button" id="agent-opencode" disabled>
+              <strong id="agent-opencode-label" data-i18n>一键接入 OpenCode</strong>
+              <small id="agent-opencode-status"></small>
+            </button>
+            <button type="button" id="agent-opencode-disconnect" hidden aria-label="断开 OpenCode" data-i18n-aria data-i18n>断开</button>
+          </div>
+        </div>
+        <div class="agent-actions">
+          <button type="button" id="agent-refresh" data-i18n>重新检测</button>
+          <button type="button" id="agent-return" hidden data-i18n>返回对话</button>
+        </div>
+        <p class="agent-privacy" data-i18n>发送消息后，Agent 才能使用帧控台工具读取画面、操作设备。消息、所附引用和工具结果会发送给所选模型，可能产生费用。</p>
+        <p data-i18n>断开会影响所有对话中的该 Agent。对话仅保留到关闭软件，命令行工具自行管理历史记录。</p>
+      </div>
+      <div id="agent-chat" hidden>
+        <div id="agent-history" tabindex="0" role="log" aria-label="Agent 对话" data-i18n-aria>
+          <div id="agent-welcome">
+            <h3 data-i18n>想在设备上做什么？</h3>
+            <p data-i18n>可直接提问，也可先选中视图或步骤。发送前可取消引用。</p>
+            <button type="button" id="agent-example" data-i18n>检查当前设备的连接状态</button>
+          </div>
+          <div id="agent-messages"></div>
+        </div>
+        <section id="agent-approval" aria-labelledby="agent-request" hidden>
+          <strong id="agent-request"></strong>
+          <p id="agent-detail" tabindex="0"></p>
+          <div class="agent-actions">
+            <button type="button" id="agent-deny" data-i18n>拒绝</button>
+            <button type="button" id="agent-allow" data-i18n>允许一次</button>
+          </div>
+        </section>
+        <div id="agent-composer">
+          <div id="agent-reference" hidden>
+            <label><input type="checkbox" id="agent-include" checked><span id="agent-reference-label"></span></label>
+            <p id="agent-unsaved" hidden data-i18n>未保存，仅提供标识和位置。保存后可读取详情。</p>
+          </div>
+          <p id="agent-context" role="status" hidden data-i18n>发送时会将本对话最近几轮的文字一并发给所选 Agent。新对话不带历史。</p>
+          <textarea id="agent-input" aria-label="发送给 Agent 的消息" data-i18n-aria rows="2" maxlength="16000"></textarea>
+          <div class="agent-actions">
+            <select id="agent-provider" aria-label="选择 Agent" data-i18n-aria></select>
+            <select id="agent-model" aria-label="选择模型" data-i18n-aria disabled></select>
+            <button type="button" id="agent-send" disabled data-i18n>发送</button>
+            <button type="button" id="agent-cancel" hidden data-i18n>停止</button>
+          </div>
+          <small id="agent-shortcut" data-i18n>Enter 发送 · Shift+Enter 换行</small>
+          <button type="button" id="agent-model-retry" hidden data-i18n>重试加载模型</button>
+        </div>
+      </div>
+    </section>
   </main>
   <footer>
     <span id="status" role="status" aria-live="polite" data-i18n>正在查找设备…</span>

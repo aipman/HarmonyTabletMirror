@@ -43,42 +43,92 @@ main {
   --library-min: 196px;
   --stage-min: 230px;
   --splitter-size: 12px;
-  --sequence-min: 330px;
+  --library-grip: var(--splitter-size);
+  --sequence-min: 0px;
   --sequence-size: 0px;
   --sequence-grip: 0px;
-  --library-max: calc(100% - var(--splitter-size) - var(--stage-min) - var(--sequence-grip) - var(--sequence-size));
+  --agent-min: 280px;
+  --agent-size: 0px;
+  --agent-grip: 0px;
+  /* Reserve the canvas and visible grips, then fit panes from the right. */
+  --panel-space: calc(100% - var(--stage-min) - var(--library-grip) - var(--sequence-grip) - var(--agent-grip));
+  --library-max: calc(var(--panel-space) - var(--sequence-size) - var(--agent-size));
+  --library-size: clamp(var(--library-min), var(--library-width, var(--library-default, min(36vw, 490px))), var(--library-max));
   min-width: 0; min-height: 0; display: grid;
-  grid-template: 'library splitter mirror grip steps' minmax(0, 1fr) 'library splitter keys grip steps' auto /
-    clamp(var(--library-min), var(--library-width, var(--library-default, min(36vw, 490px))), var(--library-max))
-    var(--splitter-size) minmax(0, 1fr) var(--sequence-grip) var(--sequence-size);
+  grid-template-areas: 'library splitter mirror grip steps agent-grip agent' 'library splitter keys grip steps agent-grip agent';
+  grid-template-rows: minmax(var(--stage-height, 0px), 1fr) auto;
+  grid-template-columns: var(--library-size) var(--library-grip) minmax(0, 1fr)
+    var(--sequence-grip) var(--sequence-size) var(--agent-grip) var(--agent-size);
   padding: 16px 20px 0; row-gap: 12px;
 }
-main:has(#sequence-panel:not([hidden])) {
+main:has(:is(#sequence-panel, #agent-panel):not([hidden])) {
   --library-default: min(26vw, 390px);
+}
+main:has(#sequence-panel:not([hidden])) {
+  --sequence-min: 330px;
   --sequence-grip: var(--splitter-size);
-  --sequence-max: calc(100% - var(--stage-min) - var(--library-min) - 2 * var(--splitter-size));
-  --sequence-size: clamp(var(--sequence-min), var(--sequence-width, min(36vw, 480px)), var(--sequence-max));
+  --sequence-max: calc(var(--panel-space) - var(--library-min) - var(--agent-size));
+  --sequence-size: clamp(var(--sequence-min), var(--sequence-width, var(--sequence-default, min(36vw, 480px))), var(--sequence-max));
+}
+main:has(#agent-panel:not([hidden])) {
+  --agent-grip: var(--splitter-size);
+  --agent-max: calc(var(--panel-space) - var(--library-min) - var(--sequence-min));
+  --agent-size: clamp(var(--agent-min), var(--agent-width, var(--agent-default, min(32vw, 460px))), var(--agent-max));
+}
+main:has(#sequence-panel:not([hidden])):has(#agent-panel:not([hidden])) {
+  --library-default: min(18vw, 300px);
+  --sequence-min: 280px;
+  --sequence-default: min(23vw, 380px);
+  --agent-default: min(28vw, 420px);
+}
+@media (max-width: 1061px) {
+  main:has(#sequence-panel:not([hidden])):has(#agent-panel:not([hidden])) {
+    --library-min: 0px; --library-grip: 0px; --library-size: 0px;
+    :is(#view-library, #view-splitter) { display: none; }
+  }
 }
 @media (max-width: 865px) {
   main:has(#sequence-panel:not([hidden])) {
-    --sequence-max: calc(100% - var(--stage-min) - var(--splitter-size));
-    grid-template-columns: 0 0 minmax(0, 1fr) var(--sequence-grip) var(--sequence-size);
+    --library-min: 0px; --library-grip: 0px; --library-size: 0px;
+    :is(#view-library, #view-splitter) { display: none; }
   }
-  main:has(#sequence-panel:not([hidden])) :is(#view-library, #view-splitter) { display: none; }
+  /* Share a single resizable column when even three columns cannot fit. */
+  main:has(#sequence-panel:not([hidden])):has(#agent-panel:not([hidden])) {
+    --sequence-min: 0px; --sequence-grip: 0px; --sequence-size: 0px;
+    --stage-height: 96px;
+    --chat-height: max(60%, min(210px, 74%));
+    overflow: auto;
+    #sequence-splitter { display: none; }
+    #sequence-panel {
+      grid-area: agent; align-self: start; height: calc(100% - var(--chat-height) - 4px);
+      display: block; overflow: auto; padding: 6px;
+    }
+    #sequence-catalog { bottom: auto; height: 30dvh; }
+    #sequence-editor { flex: none; overflow: visible; }
+    #agent-panel { align-self: end; height: calc(var(--chat-height) - 4px); }
+  }
+}
+@media (max-width: 769px) {
+  main:has(#agent-panel:not([hidden])) {
+    --library-min: 0px; --library-grip: 0px; --library-size: 0px;
+    :is(#view-library, #view-splitter) { display: none; }
+  }
 }
 @media (max-width: 620px) {
-  main:has(#sequence-panel:not([hidden])) { --stage-min: 164px; --sequence-min: 280px; }
+  main:has(:is(#sequence-panel, #agent-panel):not([hidden])) { --stage-min: 164px; }
+  main:has(#sequence-panel:not([hidden])) { --sequence-min: 280px; }
 }
 #view-splitter { grid-area: splitter; }
 #sequence-splitter { grid-area: grip; }
-:is(#view-splitter, #sequence-splitter) {
+#agent-splitter { grid-area: agent-grip; }
+main > [role="separator"] {
   display: grid; place-items: center; cursor: col-resize; touch-action: none; user-select: none;
 }
-:is(#view-splitter, #sequence-splitter)::before {
+main > [role="separator"]::before {
   content: ''; width: 3px; height: min(50px, 25%); border-radius: 2px; background: #46535d;
 }
-:is(#view-splitter, #sequence-splitter):is(:hover, :active, :focus-visible)::before { background: #8ce2cd; }
-:is(#view-splitter, #sequence-splitter):focus-visible {
+main > [role="separator"]:is(:hover, :active, :focus-visible)::before { background: #8ce2cd; }
+main > [role="separator"]:focus-visible {
   outline: 1px solid #8ce2cd; outline-offset: -2px; border-radius: 6px;
 }
 #stage {
@@ -90,15 +140,16 @@ main:has(#sequence-panel:not([hidden])) {
 }
 #stage[data-display="original"] { overflow: auto; place-items: safe center; overflow-anchor: none; }
 main:has(#audio-waveform:not([hidden])) {
-  grid-template-rows: minmax(0, 1fr) clamp(54px, 10dvh, 112px) auto;
-  grid-template-areas: 'library splitter mirror grip steps' 'library splitter waveform grip steps' 'library splitter keys grip steps';
+  grid-template-rows: minmax(var(--stage-height, 0px), 1fr) var(--waveform-height, clamp(54px, 10dvh, 112px)) auto;
+  grid-template-areas: 'library splitter mirror grip steps agent-grip agent'
+    'library splitter waveform grip steps agent-grip agent' 'library splitter keys grip steps agent-grip agent';
 }
 #audio-waveform {
   grid-area: waveform; width: 100%; height: 100%; min-width: 0; min-height: 0;
   border: 1px solid #2b3a44; border-radius: 8px; background: #10171c;
 }
 @media (max-height: 560px) {
-  main:has(#audio-waveform:not([hidden])) { grid-template-rows: minmax(0, 1fr) 38px auto; }
+  main:has(#audio-waveform:not([hidden])) { --waveform-height: 38px; }
 }
 #placeholder { text-align: center; padding: 20px; }
 #placeholder strong { font-size: 19px; font-weight: 600; }
@@ -473,7 +524,7 @@ dialog::backdrop { background: #07090bc2; }
 #sequence-open[aria-expanded="true"] { color: #a1efd7; border-color: #528e80; background: #213932; }
 #sequence-panel {
   grid-area: steps; min-width: 0; min-height: 0; container-type: inline-size;
-  display: grid; grid-template-rows: auto minmax(0, 1fr) auto;
+  display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
   background: #181c20; border: 1px solid #36404a; border-radius: 10px; padding: 10px;
 }
 #sequence-panel .view-heading { margin-bottom: 8px; }

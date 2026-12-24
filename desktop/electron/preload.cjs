@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld('tablet', {
   mcpCopy: () => ipcRenderer.invoke('mcp-copy'),
   mcpSession: listener => observe('mcp-session', listener),
   agentStatus: () => ipcRenderer.invoke('agent-status'),
+  agentModels: target => ipcRenderer.invoke('agent-models', target),
+  agentOpenLink: url => ipcRenderer.invoke('agent-open-link', url),
   agentConnect: target => ipcRenderer.invoke('agent-connect', target),
   agentDisconnect: provider => ipcRenderer.invoke('agent-disconnect', provider),
   agentClose: sessionId => ipcRenderer.invoke('agent-close', sessionId),

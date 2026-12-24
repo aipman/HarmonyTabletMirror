@@ -1,0 +1,33 @@
+.agent-reply { min-width: 0; }
+.agent-markdown {
+  min-width: 0; max-width: 100%; line-height: 1.65; white-space: normal;
+  overflow-wrap: anywhere; user-select: text;
+}
+#agent-panel .agent-markdown :is(p, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, .agent-table, .agent-code) {
+  margin: 0 0 .65em;
+}
+#agent-panel .agent-markdown :last-child { margin-bottom: 0; }
+.agent-markdown :is(h1, h2, h3, h4, h5, h6) { line-height: 1.4; font-weight: 650; }
+.agent-markdown h1 { font-size: 1.32em; }
+.agent-markdown h2 { font-size: 1.2em; }
+.agent-markdown h3 { font-size: 1.1em; }
+.agent-markdown :is(h4, h5, h6) { font-size: 1em; }
+.agent-markdown :is(ul, ol) { padding-inline-start: 1.6em; }
+.agent-markdown li + li { margin-top: .25em; }
+.agent-markdown li::marker { color: #a1efd7; }
+.agent-markdown blockquote { padding: 3px 10px; color: #b9cbd4; border-left: 3px solid #517b71; }
+.agent-markdown a { color: #a3d6ff; text-decoration: underline; text-underline-offset: 3px; }
+.agent-markdown hr { border: 0; border-top: 1px solid #425059; }
+.agent-markdown code { font: .92em/1.55 ui-monospace, Menlo, Consolas, monospace; }
+.agent-markdown :not(pre) > code { color: #c5e6ff; background: #273540; border-radius: 4px; padding: .08em .28em; }
+.agent-code, .agent-table { border: 1px solid #34434c; border-radius: 7px; overflow: hidden; }
+.agent-code > div { display: flex; align-items: center; justify-content: space-between; gap: 4px; background: #25313a; padding: 3px 7px 3px 10px; }
+.agent-code > div span { color: #b0c6d4; font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#agent-panel .agent-code button { flex: none; min-height: 22px; padding: 1px 5px; color: #a1efd7; }
+.agent-code pre { margin: 0; white-space: pre; overflow: auto; padding: 9px 10px; background: #0e1419; }
+.agent-table { overflow-x: auto; }
+.agent-table table { width: 100%; border-collapse: collapse; font-size: .93em; }
+.agent-table :is(th, td) { text-align: left; padding: 5px 9px; min-width: 5em; border: 1px solid #34434c; }
+.agent-table th { background: #25313a; }
+.agent-table .align-right { text-align: right; }
+.agent-table .align-center { text-align: center; }

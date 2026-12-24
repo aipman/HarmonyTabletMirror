@@ -39,6 +39,8 @@ async function waitForTools(rpc, threadId, url) {
 
 function createAdapter({ rpc, cwd, url, token, emit, approve }) {
   let threadId;
+  let modelProvider;
+  let currentModel = null;
   let tools;
   let active;
   let closed;
@@ -47,13 +49,40 @@ function createAdapter({ rpc, cwd, url, token, emit, approve }) {
   async function start() {
     await rpc.request('initialize', { clientInfo: { name: 'framepilot', title: productName, version } });
     rpc.notify('initialized', {});
-    const { thread, sandbox } = await rpc.request('thread/start', {
+    const { thread, sandbox, model, modelProvider: provider } = await rpc.request('thread/start', {
       cwd, ephemeral: true, sandbox: 'read-only', approvalPolicy: 'on-request', approvalsReviewer: 'user',
     });
     if (!thread?.id) throw new Error('Codex 未返回会话 ID');
     if (sandbox?.type && sandbox.type !== 'readOnly') throw new Error('Codex 未启用只读沙箱');
     tools = await waitForTools(rpc, thread.id, url);
     threadId = thread.id;
+    modelProvider = provider;
+    currentModel = typeof model === 'string' && model.trim() ? model : null;
+  }
+
+  async function models() {
+    if (closed) throw closed;
+    if (!threadId) throw new Error('Codex 会话尚未就绪或正在执行');
+    const choices = new Map();
+    const cursors = new Set();
+    const params = { includeHidden: false };
+    if (modelProvider) params.modelProvider = modelProvider;
+    for (;;) {
+      const { data, nextCursor } = await rpc.request('model/list', { ...params }) || {};
+      if (!Array.isArray(data)) throw new Error('Codex 模型列表无效');
+      for (const entry of data) {
+        // The picker ID may differ from the model slug accepted by turn/start.
+        const id = entry?.model ?? entry?.id;
+        if (entry?.hidden || typeof id !== 'string' || !id.trim() || choices.has(id)) continue;
+        const name = typeof entry.displayName === 'string' && entry.displayName.trim() ? entry.displayName : id;
+        choices.set(id, { id, name });
+      }
+      if (!nextCursor) break;
+      if (typeof nextCursor !== 'string' || cursors.has(nextCursor)) throw new Error('Codex 模型列表无效');
+      cursors.add(nextCursor);
+      params.cursor = nextCursor;
+    }
+    return { current: currentModel, models: [...choices.values()] };
   }
 
   function finish(turn, error) {
@@ -74,6 +103,13 @@ function createAdapter({ rpc, cwd, url, token, emit, approve }) {
       return finish(turn, Object.assign(new Error('已取消'), { name: 'AbortError' }));
     }
     finish(turn, new Error(redact(result.error?.message || turn.error || 'Codex 执行失败')));
+  }
+
+  function confirmModel(turn, model) {
+    // A notification can precede the start response. Keep the last confirmed
+    // value when a later message has no model of its own.
+    if (typeof model === 'string' && model.trim()) turn.model = model;
+    if (turn.model) currentModel = turn.model;
   }
 
   function itemEvent(turn, item, done) {
@@ -98,6 +134,10 @@ function createAdapter({ rpc, cwd, url, token, emit, approve }) {
     // App Server can send turn/started before replying to turn/start.
     if (method === 'turn/started') turn.id ??= params.turn.id;
     if (!turn.id || (params.turnId || params.turn?.id) !== turn.id) return;
+    if (method === 'model/rerouted') return confirmModel(turn, params.toModel);
+    if (method === 'turn/started' || method === 'turn/completed') {
+      confirmModel(turn, params.model || params.turn?.model);
+    }
     if (method === 'turn/completed') return complete(turn, params.turn);
     if (turn.cancelled) return;
     if (method === 'error' && !params.willRetry) turn.error = params.error?.message;
@@ -144,16 +184,20 @@ function createAdapter({ rpc, cwd, url, token, emit, approve }) {
     return { decision: accepted === true && current() ? 'accept' : 'decline' };
   });
 
-  async function send(text) {
+  async function send(text, modelId) {
     if (closed) throw closed;
     if (!threadId || active) throw new Error('Codex 会话尚未就绪或正在执行');
     return new Promise((resolve, reject) => {
-      const turn = { resolve, reject, streamed: new Set(), files: new Map() };
+      const params = { threadId, input: [{ type: 'text', text }] };
+      if (typeof modelId === 'string' && modelId.trim()) params.model = modelId;
+      const turn = { resolve, reject, streamed: new Set(), files: new Map(), model: params.model };
       active = turn;
-      turn.started = rpc.request('turn/start', { threadId, input: [{ type: 'text', text }] })
-        .then(({ turn: result }) => {
+      turn.started = rpc.request('turn/start', params)
+        .then(({ turn: result, model }) => {
+          if (active !== turn) return;
           if (!result?.id) throw new Error('Codex 未返回任务 ID');
           turn.id = result.id;
+          if (result.status !== 'failed' || model || result.model) confirmModel(turn, model || result.model);
           if (result.status && result.status !== 'inProgress') complete(turn, result);
         })
         .catch(error => finish(turn, error));
@@ -168,7 +212,7 @@ function createAdapter({ rpc, cwd, url, token, emit, approve }) {
     if (active === turn) await rpc.request('turn/interrupt', { threadId, turnId: turn.id }, 5000);
   }
 
-  return { start, send, cancel };
+  return { start, models, send, cancel };
 }
 
 module.exports = { launch, createAdapter };

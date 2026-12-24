@@ -8,7 +8,7 @@ const options = { url: 'http://127.0.0.1:34567/mcp', token: 'private-bearer', cw
 const server = { name: 'framepilot', httpUrl: options.url, runtimeStatus: 'connected', tools: { help: {} } };
 const ids = { threadId: 'thread', turnId: 'one' };
 
-function fixture({ servers = [server], approve = async () => false, started } = {}) {
+function fixture({ servers = [server], approve = async () => false, started, threadInfo, list } = {}) {
   const calls = [];
   const events = [];
   let next = 0;
@@ -19,8 +19,9 @@ function fixture({ servers = [server], approve = async () => false, started } = 
     notify(method, params) { calls.push({ method, params }); },
     async request(method, params) {
       calls.push({ method, params });
-      if (method === 'thread/start') return { thread: { id: ids.threadId } };
+      if (method === 'thread/start') return { thread: { id: ids.threadId }, ...threadInfo };
       if (method === 'mcpServerStatus/list') return { data: [servers.shift()] };
+      if (method === 'model/list') return list ? list(params) : { data: [] };
       if (method === 'turn/start') {
         if (started) return started;
         const turn = { id: ['one', 'two'][next++], status: 'inProgress' };
@@ -63,6 +64,70 @@ test('Codex starts a read-only ephemeral thread and waits for this endpoint to s
     await assert.rejects(failed.adapter.start(), /MCP/);
     await assert.rejects(failed.adapter.send('hello'));
   }
+});
+
+test('Codex lists the thread provider’s visible models by request slug across pages', async () => {
+  const { adapter, calls } = fixture({
+    threadInfo: { model: 'private-default', modelProvider: 'custom' },
+    list: ({ cursor }) => cursor
+      ? { data: [{ model: 'a' }, { model: 'b' }], nextCursor: null }
+      : {
+          data: [
+            { id: 'alias', model: 'a', displayName: 'Model A', isDefault: true },
+            { model: 'hidden', hidden: true }, null, { model: '' },
+          ],
+          nextCursor: 'next page',
+        },
+  });
+  await adapter.start();
+  assert.deepEqual(await adapter.models(), {
+    current: 'private-default', models: [{ id: 'a', name: 'Model A' }, { id: 'b', name: 'b' }],
+  });
+  assert.deepEqual(calls.slice(-2).map(call => call.params), [
+    { includeHidden: false, modelProvider: 'custom' },
+    { includeHidden: false, modelProvider: 'custom', cursor: 'next page' },
+  ]);
+});
+
+test('Codex keeps model discovery optional and stops on invalid pagination', async () => {
+  const { adapter, end, calls } = fixture({ list: () => ({ data: [], nextCursor: 'same' }) });
+  await adapter.start();
+  await assert.rejects(adapter.models(), /模型列表/);
+  const sent = adapter.send('hello', '');
+  assert.equal(Object.hasOwn(calls.at(-1).params, 'model'), false);
+  end();
+  await sent;
+});
+
+test('Codex applies turn model overrides, honors reroutes and preserves the thread choice when omitted', async () => {
+  const { adapter, rpc, calls, end } = fixture({ threadInfo: { model: 'old' } });
+  await adapter.start();
+  const sent = adapter.send('first', 'new');
+  assert.deepEqual(calls.at(-1), {
+    method: 'turn/start', params: { threadId: 'thread', model: 'new', input: [{ type: 'text', text: 'first' }] },
+  });
+  assert.equal((await adapter.models()).current, 'new');
+  rpc.event('model/rerouted', { ...ids, toModel: 'actual' });
+  rpc.event('model/rerouted', { ...ids, turnId: 'other', toModel: 'unrelated' });
+  end();
+  await sent;
+  const next = adapter.send('again');
+  assert.equal(Object.hasOwn(calls.at(-1).params, 'model'), false);
+  end('completed', 'two');
+  await next;
+  assert.equal((await adapter.models()).current, 'actual');
+});
+
+test('Codex prefers the confirmed model and leaves the previous model on a rejected request', async () => {
+  const { adapter } = fixture({ started: { turn: { id: 'one', status: 'completed' }, model: 'actual' } });
+  await adapter.start();
+  assert.equal((await adapter.models()).current, null);
+  await adapter.send('first', 'alias');
+  assert.equal((await adapter.models()).current, 'actual');
+  const rejected = fixture({ threadInfo: { model: 'previous' }, started: Promise.reject(new Error('unavailable')) });
+  await rejected.adapter.start();
+  await assert.rejects(rejected.adapter.send('hello', 'unknown'), /unavailable/);
+  assert.equal((await rejected.adapter.models()).current, 'previous');
 });
 
 test('Codex streams only user-visible messages and tool names and reuses the thread', async () => {

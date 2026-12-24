@@ -7,6 +7,8 @@
   const history = el('history');
   const include = el('include');
   const picker = el('provider');
+  const modelPicker = el('model');
+  let displayedModels;
   const names = { codex: 'Codex', opencode: 'OpenCode' };
   const states = {
     disconnected: '未接入', connecting: '正在接入…', ready: '已接入', running: '正在处理…', stopping: '正在停止…',
@@ -35,7 +37,7 @@
     const chat = {
       id: crypto.randomUUID(), number: ++sequence, provider, state: 'ready', pending: false, closing: false,
       title: '', draft: '', include: true, scroll: null, unread: false, error: '',
-      approvals: new Map(), messages: document.createElement('div'),
+      approvals: new Map(), models: new Map(), messages: document.createElement('div'),
     };
     sessions.set(chat.id, chat);
     const row = document.createElement('div');
@@ -88,6 +90,7 @@
     input.value = chat.draft;
     include.checked = chat.include;
     reference();
+    void loadModels(chat);
     render();
     restore();
   }
@@ -161,6 +164,70 @@
       ? t('本对话正在使用设备') : t('仍可提问，设备正由「{title}」使用', { title: title(owner) });
   }
 
+  async function loadModels(chat, refresh = false) {
+    const { provider } = chat;
+    if (chat.state !== 'ready' || chat.closing || !connected(provider)) return;
+    const previous = chat.models.get(provider);
+    if (previous && !refresh) return;
+    const pending = { ...previous, loading: true, error: '' };
+    chat.models.set(provider, pending);
+    if (chat === active) renderModels();
+    try {
+      const { current, models } = await tablet.agentModels({ sessionId: chat.id, provider });
+      if (chat.models.get(provider) !== pending) return;
+      const choice = pending.choice;
+      const missing = !!choice && !models.some(item => item.id === choice);
+      chat.models.set(provider, { current, models, choice, missing });
+    } catch (failure) {
+      if (chat.models.get(provider) !== pending) return;
+      chat.models.set(provider, { ...previous, loading: false, error: message(failure) });
+    }
+    if (chat === active && chat.provider === provider) render();
+  }
+
+  function renderModels() {
+    const list = active.models.get(active.provider);
+    const { current, choice, models = [], loading, error, missing } = list || {};
+    if (displayedModels !== list || !modelPicker.childElementCount) {
+      displayedModels = list;
+      const titles = new Set();
+      const duplicates = new Set();
+      for (const { name } of models) {
+        if (titles.has(name)) duplicates.add(name);
+        titles.add(name);
+      }
+      const options = models.map(({ id, name }) => {
+        const option = document.createElement('option');
+        option.value = id;
+        option.textContent = duplicates.has(name) && id !== name ? name + ' · ' + id : name;
+        return option;
+      });
+      if (!models.some(item => item.id === current)) {
+        const option = document.createElement('option');
+        option.value = '';
+        option.textContent = current || t(loading && !models.length ? '加载模型中…' : '默认模型');
+        options.unshift(option);
+      }
+      if (missing) {
+        const unavailable = document.createElement('option');
+        unavailable.value = choice;
+        unavailable.disabled = true;
+        unavailable.textContent = t('模型不可用，请重新选择');
+        options.unshift(unavailable);
+      }
+      modelPicker.replaceChildren(...options);
+    }
+    const selected = models.find(item => item.id === (choice || current));
+    modelPicker.value = choice || selected?.id || '';
+    modelPicker.title = selected && selected.name !== selected.id ? selected.name + ' · ' + selected.id
+      : choice || current || t('默认模型');
+    modelPicker.disabled = busy(active) || !!loading || (!missing && !models.length);
+    const retry = el('model-retry');
+    retry.hidden = !list || !!loading || busy(active) || (!error && !!models.length);
+    retry.title = error || t('未获取到模型列表，可使用默认模型发送');
+    el('shortcut').hidden = !retry.hidden;
+  }
+
   function renderProviders() {
     const available = providers.filter(tool => tool.connected);
     for (const id of Object.keys(names)) {
@@ -190,6 +257,7 @@
     }
     picker.value = selected;
     picker.disabled = busy(active) || !available.length;
+    renderModels();
     el('context').hidden = busy(active) || !selected || !active.hasHistory || active.lastProvider === selected;
   }
 
@@ -241,6 +309,7 @@
   }
 
   function append(chat, type, text) {
+    chat.reply?.finish();
     const item = document.createElement('div');
     item.className = 'agent-' + type;
     item.textContent = text;
@@ -251,6 +320,7 @@
 
   function setState(chat, state) {
     if (state === 'ready') {
+      chat.reply?.finish();
       chat.reply = null;
       chat.approvals.clear();
       if (chat.state === 'running' && !chat.error) {
@@ -263,6 +333,7 @@
       }
     }
     chat.state = state;
+    if (state === 'ready') void loadModels(chat, true);
     render();
   }
 
@@ -289,8 +360,7 @@
     remember();
     panel.hidden = !panel.hidden;
     el('open').setAttribute('aria-expanded', String(!panel.hidden));
-    document.getElementById('view-library').setAttribute('aria-labelledby', panel.hidden ? 'view-library-heading' : 'agent-title');
-    document.getElementById('view-splitter').setAttribute('aria-label', t(panel.hidden ? '调整视图库宽度' : '调整 Agent 面板宽度'));
+    el('splitter').hidden = panel.hidden;
     render();
     if (panel.hidden) {
       el('open').focus();
@@ -352,19 +422,22 @@
   }
 
   function canSend() {
-    return !busy(active) && connected(active.provider) && !disconnecting.has(active.provider) && !!input.value.trim();
+    return !busy(active) && connected(active.provider) && !active.models.get(active.provider)?.missing &&
+      !disconnecting.has(active.provider) && !!input.value.trim();
   }
 
   async function send() {
     if (!canSend()) return;
     const chat = active;
     const { provider, lastProvider, hasHistory } = chat;
+    const modelId = chat.models.get(provider)?.choice;
     const draft = input.value;
     const text = draft.trim();
     const selection = include.checked ? userSelection.current() : null;
     const item = append(chat, 'user', text);
     const label = document.createElement('small');
     label.textContent = t('发送给 {agent}', { agent: names[provider] });
+    if (modelId) label.textContent += ' · ' + modelId;
     if (selection) {
       reference();
       const referenceLabel = el('reference-label').textContent;
@@ -382,7 +455,7 @@
     history.scrollTop = history.scrollHeight;
     input.focus();
     try {
-      await tablet.agentSend({ sessionId: chat.id, provider, text, selection });
+      await tablet.agentSend({ sessionId: chat.id, provider, text, selection, ...(modelId && { modelId }) });
     } catch (failure) {
       item.remove();
       if (!chat.messages.childElementCount) chat.title = '';
@@ -433,8 +506,10 @@
     if (event.type === 'providers') {
       providers = event.providers;
       for (const chat of sessions.values()) {
+        for (const provider of chat.models.keys()) if (!connected(provider)) chat.models.delete(provider);
         if (!connected(chat.lastProvider)) chat.lastProvider = null;
       }
+      void loadModels(active);
       return render();
     }
     if (event.type === 'device') {
@@ -461,7 +536,7 @@
         const label = document.createElement('small');
         label.textContent = names[chat.provider];
         item.append(label);
-        chat.reply = item.appendChild(document.createTextNode(''));
+        chat.reply = agentMarkdown(item, history, () => visible(chat) && atBottom());
       }
       chat.reply.appendData(event.text);
     } else if (event.type === 'tool') {
@@ -505,8 +580,16 @@
   };
   picker.onchange = () => {
     if (!busy(active) && connected(picker.value)) active.provider = picker.value;
+    void loadModels(active);
     render();
   };
+  modelPicker.onchange = () => {
+    const list = active.models.get(active.provider);
+    if (modelPicker.disabled || !list) return;
+    active.models.set(active.provider, { ...list, choice: modelPicker.value || undefined, missing: false });
+    render();
+  };
+  el('model-retry').onclick = () => loadModels(active, true);
   el('allow').onclick = event => approve(event, true);
   el('deny').onclick = event => approve(event, false);
   el('cancel').onclick = cancel;

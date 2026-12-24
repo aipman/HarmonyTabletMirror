@@ -2,7 +2,7 @@
   "name": "framepilot",
   "productName": "帧控台",
   "executableName": "FramePilot",
-  "version": "0.1.36",
+  "version": "0.1.37",
   "private": true,
   "description": "可扩展的设备投屏、画面识别与自动化测试工具",
   "main": "desktop/electron/main.cjs",
@@ -25,6 +25,7 @@
     "@tesseract.js-data/chi_sim": "1.0.0",
     "@tesseract.js-data/eng": "1.0.0",
     "jpeg-js": "0.4.4",
+    "markdown-it": "15.2.1",
     "pngjs": "7.0.0",
     "tesseract.js": "7.0.0",
     "zod": "4.6.7"

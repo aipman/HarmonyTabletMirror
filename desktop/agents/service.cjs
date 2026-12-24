@@ -14,6 +14,7 @@ const sessionKey = z.string().uuid();
 const message = z.strictObject({
   sessionId: sessionKey,
   provider: z.string(),
+  modelId: z.string().min(1).max(512).regex(/^[^\x00-\x1f\x7f]+$/).optional(),
   text: z.string().trim().min(1).max(16000),
   selection: z.object({}).passthrough().nullable().default(null),
 });
@@ -24,6 +25,7 @@ function createAgentService(options) {
   // A successfully connected provider becomes available to all conversations.
   // Open a separate private CLI thread lazily for each (conversation, provider).
   const connected = new Set();
+  const modelChoices = new Map();
   const disconnecting = new Set();
   const sessions = new Map();
   const closing = new Set();
@@ -91,6 +93,7 @@ function createAgentService(options) {
         if (session.active === provider) setState(session, provider, 'ready');
         if (![...sessions.values()].some(s => s.links.has(provider))) {
           connected.delete(provider);
+          modelChoices.delete(provider);
           changed();
         }
       },
@@ -150,6 +153,25 @@ function createAgentService(options) {
     }
   }
 
+  async function models({ sessionId, provider }) {
+    if (!sessionKey.safeParse(sessionId).success) throw new Error(t('会话标识无效'));
+    checkProvider(provider);
+    if (!connected.has(provider)) throw new Error(t('请先接入所选 Agent'));
+    // A blank conversation has no process yet. Share only the list, never
+    // another conversation's selected model or thread.
+    const own = sessions.get(sessionId);
+    if (!own?.links.has(provider) && modelChoices.has(provider)) {
+      return { current: null, models: modelChoices.get(provider) };
+    }
+    const source = own?.links.has(provider) ? own : [...sessions.values()].find(s => s.links.has(provider));
+    if (!source) return { current: null, models: [] };
+    const connection = source.links.get(provider);
+    const result = await connection.models();
+    if (!current(source) || source.links.get(provider) !== connection) throw new Error(t('会话已关闭'));
+    if (result.models.length) modelChoices.set(provider, result.models);
+    return source === own ? result : { current: null, models: result.models };
+  }
+
   function send(input) {
     const parsed = message.safeParse(input);
     if (!parsed.success) throw new Error(t('消息或引用无效'));
@@ -176,6 +198,7 @@ function createAgentService(options) {
     }
     disconnecting.add(provider);
     connected.delete(provider);
+    modelChoices.delete(provider);
     try {
       changed();
       const pending = [];
@@ -202,11 +225,12 @@ function createAgentService(options) {
 
   async function closeAll() {
     connected.clear();
+    modelChoices.clear();
     await Promise.all([...sessions.keys()].map(close));
     await Promise.all(closing);
   }
 
-  return { status, connect: target => dispatch(target), send, cancel, answer, disconnect, close, closeAll };
+  return { status, connect: target => dispatch(target), models, send, cancel, answer, disconnect, close, closeAll };
 }
 
 module.exports = { createAgentService };

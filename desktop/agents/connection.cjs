@@ -46,6 +46,8 @@ function createConnection({
   let server;
   let rpc;
   let adapter;
+  let modelRequest;
+  let catalog;
   let opening;
   let started = false;
   let closing;
@@ -149,6 +151,23 @@ function createConnection({
     }
   }
 
+  async function models() {
+    if (signal.aborted || !started) throw new Error(t('请等待 Agent 就绪'));
+    if (modelRequest) return modelRequest;
+    const valid = value => typeof value === 'string' && value.trim() && value.length <= 512 &&
+      !/[\x00-\x1f\x7f]/.test(value) && value === redact(value, server.token);
+    modelRequest = adapter.models().then(result => {
+      signal.throwIfAborted();
+      const models = result.models.filter(item => valid(item.id))
+        .map(({ id, name }) => ({ id, name: valid(name) ? name : id }));
+      catalog = { current: valid(result.current) ? result.current : null, models };
+      return catalog;
+    }).catch(error => {
+      throw new Error(redact(t(error.message), server.token).slice(0, 600));
+    }).finally(() => { modelRequest = null; });
+    return modelRequest;
+  }
+
   function send(input, history, complete) {
     if (turn || signal.aborted || !started) throw new Error(t('请等待 Agent 就绪'));
     const cancel = new AbortController();
@@ -167,7 +186,15 @@ function createConnection({
     // independently so a background session can finish or await approval.
     void (async () => {
       try {
-        await adapter.send(carry + context.prompt);
+        // A new conversation may have picked a model before its CLI was started.
+        if (input.modelId) {
+          const available = catalog || await models();
+          current.signal.throwIfAborted();
+          if (!available.models.some(model => model.id === input.modelId)) {
+            throw new Error('模型不可用，请重新选择');
+          }
+        }
+        await adapter.send(carry + context.prompt, input.modelId);
       } catch (error) {
         if (!current.signal.aborted) {
           cancel.abort();
@@ -197,7 +224,7 @@ function createConnection({
     adapter.cancel().catch(stop);
   }
 
-  return { key: Symbol(), start, send, cancel, answer, close };
+  return { key: Symbol(), start, models, send, cancel, answer, close };
 }
 
 module.exports = { createConnection };

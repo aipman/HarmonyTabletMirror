@@ -38,6 +38,7 @@ function panel({ opencode = false, locale = 'zh-CN' } = {}) {
   const api = {
     onAgentEvent(handler) { this.emit = handler; },
     async agentStatus() { return { providers, deviceOwner: null }; },
+    async agentModels() { return { current: null, models: [] }; },
     async agentConnect(item) {
       calls.push(item);
       this.emit({ ...item, type: 'state', state: 'connecting' });
@@ -62,8 +63,8 @@ function panel({ opencode = false, locale = 'zh-CN' } = {}) {
   const window = { confirm: () => true };
   let nextId = 0;
   runInNewContext(script, {
-    document: { getElementById: id => nodes.get(id), createElement: node,
-      createTextNode: () => ({ text: '', appendData(text) { this.text += text; } }) },
+    document: { getElementById: id => nodes.get(id), createElement: node },
+    agentMarkdown: item => item.appendChild({ text: '', appendData(text) { this.text += text; }, finish() {} }),
     crypto: { randomUUID: () => 'session-' + (++nextId) },
     ResizeObserver: class { observe() {} },
     tablet: api, t: translator(locale), message: String, activityName: () => '读取用户选中项',
@@ -254,8 +255,10 @@ test('connecting another agent mid-turn opens a new chat and exposes background 
   assert.match(get('alert').textContent, /出错.*first/);
   assert.equal(get('error').hidden, true);
   get('back').onclick();
+  assert.equal(get('splitter').hidden, true);
   assert.equal(get('badge').textContent, '出错');
   get('open').onclick();
+  assert.equal(get('splitter').hidden, false);
   get('alert').onclick();
   assert.equal(get('error').textContent, 'failed');
   assert.equal(messages().lastElementChild.textContent, 'first');
@@ -349,4 +352,76 @@ test('a failed background tool takes priority over an unread reply', async () =>
   assert.match(get('alert').textContent, /未读/);
   emit(first, { type: 'tool', status: 'failed', text: 'framepilot.get_user_selection' });
   assert.match(get('alert').textContent, /出错/);
+});
+
+test('each conversation remembers its model per agent and only sends explicit choices', async () => {
+  const { get, api, calls, emit, send, start, switchTo } = panel({ opencode: true });
+  api.agentModels = async ({ provider }) => ({
+    current: provider + '/base',
+    models: ['base', 'fast'].map(id => ({ id: provider + '/' + id, name: 'Model' })),
+  });
+  const first = await start();
+  const model = get('model');
+  assert.equal(model.value, 'codex/base');
+  assert.match(model.children[1].textContent, /codex\/fast/);
+  model.value = 'codex/fast';
+  model.onchange();
+  await get('opencode').onclick();
+  assert.equal(model.value, 'opencode/base');
+  get('provider').value = 'codex';
+  get('provider').onchange();
+  assert.equal(model.value, 'codex/fast');
+  await send('one');
+  assert.equal(calls.at(-1).modelId, 'codex/fast');
+  assert.ok(model.disabled);
+  get('new').onclick();
+  await tick();
+  assert.equal(model.value, 'codex/base');
+  await send('two');
+  assert.ok(!Object.hasOwn(calls.at(-1), 'modelId'));
+  emit(first, { type: 'state', state: 'ready' });
+  await tick();
+  switchTo(first);
+  assert.equal(model.value, 'codex/fast');
+  assert.equal(model.disabled, false);
+});
+
+test('failed discovery allows the default, supports retry and blocks a vanished choice', async () => {
+  const { get, api, calls, start, emit, send, draft } = panel();
+  api.agentModels = async () => { throw new Error('not supported'); };
+  const id = await start();
+  assert.equal(get('model-retry').hidden, false);
+  await send('default');
+  assert.ok(!Object.hasOwn(calls.at(-1), 'modelId'));
+  emit(id, { type: 'state', state: 'ready' });
+  await tick();
+  api.agentModels = async () => ({ current: null, models: [{ id: 'fast', name: 'Fast' }] });
+  await get('model-retry').onclick();
+  assert.equal(get('model-retry').hidden, true);
+  get('model').value = 'fast';
+  get('model').onchange();
+  await send('use fast');
+  api.agentModels = async () => ({ current: null, models: [] });
+  emit(id, { type: 'state', state: 'ready' });
+  await tick();
+  draft('third');
+  assert.ok(get('send').disabled);
+  get('model').value = '';
+  get('model').onchange();
+  assert.equal(get('send').disabled, false);
+});
+
+test('a late model list cannot overwrite another agent or survive disconnect', async () => {
+  const { get, api, start } = panel({ opencode: true });
+  const delayed = Promise.withResolvers();
+  api.agentModels = () => delayed.promise;
+  await start();
+  api.agentModels = async () => ({ current: 'op', models: [{ id: 'op', name: 'Open' }] });
+  await get('opencode').onclick();
+  await get('codex-disconnect').onclick();
+  delayed.resolve({ current: 'old', models: [{ id: 'old', name: 'old' }] });
+  await tick();
+  assert.equal(get('model').value, 'op');
+  await get('codex').onclick();
+  assert.ok(!get('model').children.some(item => item.value === 'old'));
 });

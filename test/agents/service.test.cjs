@@ -52,7 +52,16 @@ function fixture(t, { listTools = true, codex = false } = {}) {
           return isCodex ? { thread: { id: 'thread' } } : { sessionId: 'test' };
         }
         if (method === 'mcpServerStatus/list') return { data: [{ name: 'framepilot', tools: { help: {} } }] };
+        if (method === 'model/list') {
+          peer.listed = (peer.listed || 0) + 1;
+          return { data: [
+            { model: 'fast', displayName: 'Fast' },
+            { model: 'other', displayName: peer.token },
+            { model: peer.token }, { model: 'Bearer secret' }, { model: 'bad\nvalue' },
+          ] };
+        }
         if (method === 'turn/start') {
+          peer.model = params.model;
           peer.prompt = params.input[0].text;
           const turn = { id: randomUUID(), status: 'inProgress' };
           peer.update('turn/started', { threadId: 'thread', turn });
@@ -266,6 +275,45 @@ test('switching agents passes up to four completed visible exchanges, never an a
   assert.doesNotMatch(open.prompt, /answer-5/);
   await service.send({ ...codex, sessionId: randomUUID(), text: 'new-session' });
   assert.doesNotMatch(peers[2].prompt, /question-|switch-agent|switch-back|answer-/);
+});
+
+test('blank conversations share only safe model choices and validate the model with their own CLI', async t => {
+  const { service, peers, updates } = fixture(t, { codex: true });
+  const first = { ...target, provider: 'codex' };
+  const second = { ...first, sessionId: randomUUID() };
+  await assert.rejects(service.models(first), /请先接入/);
+  await service.connect(first);
+  const results = await Promise.all([service.models(first), service.models(first)]);
+  assert.equal(peers[0].listed, 1);
+  assert.deepEqual(results[0].models, [{ id: 'fast', name: 'Fast' }, { id: 'other', name: 'other' }]);
+  await service.send({ ...first, text: 'first', modelId: 'fast' });
+  assert.equal(peers[0].model, 'fast');
+  assert.doesNotMatch(peers[0].prompt, /fast/);
+  const ready = once(updates, 'state');
+  peers[0].finish();
+  await ready;
+  assert.equal((await service.models(first)).current, 'fast');
+  assert.deepEqual(await service.models(second), { current: null, models: results[0].models });
+  assert.equal(peers.length, 1);
+  await service.send({ ...second, text: 'second', modelId: 'other' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(peers[1].listed, 1);
+  assert.equal(peers[1].model, 'other');
+  assert.equal(peers[0].model, 'fast');
+});
+
+test('invalid or stale model IDs never dispatch the prompt with a different model', async t => {
+  const { service, peers, events } = fixture(t, { codex: true });
+  const codex = { ...target, provider: 'codex' };
+  await service.connect(codex);
+  assert.throws(() => service.send({ ...codex, text: 'invalid', modelId: 'a\nb' }), /消息或引用无效/);
+  await service.models(codex);
+  await service.send({ ...codex, text: 'not sent', modelId: 'removed' });
+  assert.equal(peers[0].prompt, undefined);
+  assert.ok(events.some(e => e.type === 'error' && /模型不可用/.test(e.text)));
+  assert.equal(state(service), 'ready');
+  await service.disconnect('codex');
+  await assert.rejects(service.models(codex), /请先接入/);
 });
 
 test('device state remains pinned to the owning session for a background run after its reply', async t => {
