@@ -480,12 +480,29 @@
   }
 
   function reference() {
-    const target = userSelection.current();
-    const label = document.getElementById('user-selection-label').textContent;
-    el('reference').hidden = !target;
-    el('reference-label').textContent = label;
-    el('reference-label').title = label;
-    el('unsaved').hidden = !target?.dirty || !include.checked;
+    const entries = userSelection.entries();
+    el('reference').hidden = !entries.length;
+    el('reference-label').textContent = t('引用 {count} 项', { count: entries.length });
+    el('unsaved').hidden = !include.checked || !entries.some(item => item.target.dirty);
+    const list = el('reference-items');
+    const appended = entries.length > list.childElementCount;
+    const scrollTop = list.scrollTop;
+    list.replaceChildren(...entries.map(({ target, name }) => {
+      const item = document.createElement('span');
+      item.className = 'agent-reference-item';
+      const label = document.createElement('span');
+      label.textContent = label.title = name;
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'agent-reference-remove';
+      remove.textContent = '×';
+      remove.title = t('取消引用 {name}', { name });
+      remove.setAttribute('aria-label', remove.title);
+      remove.onclick = () => userSelection.remove(target);
+      item.append(label, remove);
+      return item;
+    }));
+    list.scrollTop = appended ? list.scrollHeight : scrollTop;
   }
 
   function canSend() {
@@ -503,16 +520,17 @@
     const modelId = list?.choice || (effort ? model?.id : undefined);
     const draft = input.value;
     const text = draft.trim();
-    const selection = include.checked ? userSelection.current() : null;
+    const references = include.checked ? userSelection.entries() : [];
+    const selection = references.length > 1 ? references.map(item => item.target) : references[0]?.target ?? null;
     const item = append(chat, 'user', text);
     const label = document.createElement('small');
     label.textContent = t('发送给 {agent}', { agent: names[provider] });
     if (modelId) label.textContent += ' · ' + modelId;
     if (selected) label.textContent += ' · ' + t('推理强度 · {level}', { level: effortName(selected) });
     if (selection) {
-      reference();
-      const referenceLabel = el('reference-label').textContent;
-      if (referenceLabel) label.textContent += ' · ' + referenceLabel;
+      const labels = references.map(item => item.name);
+      label.title = labels.join('\n');
+      label.textContent += ' · ' + (labels.length <= 3 ? labels.join(' · ') : t('引用 {count} 项', { count: labels.length }));
     }
     item.prepend(label);
     chat.title ||= text.split(/\r?\n/, 1)[0].slice(0, 80);
@@ -692,10 +710,7 @@
     active.include = include.checked;
     reference();
   };
-  userSelection.watch(() => {
-    include.checked = active.include = true;
-    reference();
-  });
+  userSelection.watch(reference);
   input.placeholder = t('给 Agent 发消息…');
   input.addEventListener('input', () => {
     active.draft = input.value;

@@ -114,10 +114,10 @@ function createViewBrowser({ chooseApp, chooseView, register, edit, followLink, 
 
   const selectable = [];
 
-  function markSelection(target) {
-    for (const { button, viewId, features } of selectable) {
-      const active = target?.kind === 'view' && target.viewId === viewId &&
-        (features ? features.some(item => item.featureId === target.featureId) : !target.featureId);
+  function markSelection(has) {
+    for (const { button, target } of selectable) {
+      const active = has(target);
+      button.setAttribute('aria-pressed', String(active));
       if (active) button.dataset.userSelected = 'true';
       else delete button.dataset.userSelected;
     }
@@ -137,11 +137,11 @@ function createViewBrowser({ chooseApp, chooseView, register, edit, followLink, 
 
     // Capture intent before any async navigation. Rendering a match or restoring focus must not select it.
     selectable.length = 0;
-    function selectableView(button, view, features) {
+    function selectableView(button, view, feature) {
       const { viewId } = view;
-      selectable.push({ button, viewId, features });
+      selectable.push({ button, target: { kind: 'view', viewId, featureId: feature?.featureId } });
       const source = view.appId ? view : views.get(viewId);
-      button.addEventListener('click', () => selectView(source, features?.[0]), { capture: true });
+      button.addEventListener('click', () => selectView(source, feature), { capture: true });
     }
 
     function column(key, title, context) {
@@ -272,7 +272,7 @@ function createViewBrowser({ chooseApp, chooseView, register, edit, followLink, 
           t(hmtI18n.viewSearchModes[item.params.searchMode ?? 'auto']),
           t('阈值 {score}%', { score: Math.round(item.params.threshold * 100) })].filter(Boolean).join(' · ');
         const button = row(list, label, summary, () => edit(view.viewId, item.featureId), item.featureId);
-        selectableView(button, view, [item]);
+        selectableView(button, view, item);
       }
       if (!features.length) list.append(textNode('p', t('暂无特征')));
       section(list, t('按钮目标'));
@@ -281,7 +281,7 @@ function createViewBrowser({ chooseApp, chooseView, register, edit, followLink, 
         const states = new Set(variants.map(item => [item.state, templateColorWeightText(item)].filter(Boolean).join(' ')));
         const summary = [...states, target.draft && t('待验证')].filter(Boolean).join(' · ');
         const button = row(list, target.targetId, summary, () => edit(view.viewId, variants[0]?.featureId), target.targetId);
-        selectableView(button, view, variants);
+        selectableView(button, view, variants[0]);
       }
       if (!view.targets.length) list.append(textNode('p', t('暂无按钮')));
       section(list, t('跳转关系'));
@@ -300,7 +300,6 @@ function createViewBrowser({ chooseApp, chooseView, register, edit, followLink, 
       }
       const manage = row(list, t('管理视图'), '', () => edit(view.viewId), 'edit');
       manage.classList.add('view-add');
-      manage.addEventListener('click', () => selectView(view));
     }
 
     track.style.width = 'calc(100% + ' + (fragment.childElementCount - 1) * step + 'px)';

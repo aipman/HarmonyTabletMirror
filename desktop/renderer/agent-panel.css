@@ -106,14 +106,26 @@
 #agent-approval .agent-actions { margin-top: 8px; justify-content: flex-end; }
 #agent-composer { border: 1px solid #43515b; background: #1d252b; }
 #agent-composer:focus-within { border-color: #78c9b2; }
-#agent-reference { margin-bottom: 6px; }
+#agent-reference { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 5px; align-items: start; margin-bottom: 6px; }
 #agent-reference label {
-  display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 3px 7px;
-  border-radius: 6px; color: #c3e1ff; background: #1d3449; font-size: 12px; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 5px; padding-block: 3px;
+  color: #c3e1ff; font-size: 12px; cursor: pointer; white-space: nowrap;
 }
 #agent-include { margin: 0; accent-color: #95cdff; }
-#agent-reference-label { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
-#agent-unsaved { color: #ffd799; font-size: 12px; }
+#agent-reference-items {
+  display: flex; flex-wrap: wrap; gap: 4px; max-height: 52px; overflow: auto; scrollbar-width: thin;
+}
+.agent-reference-item {
+  display: flex; align-items: center; gap: 3px; min-width: 0; max-width: 100%; padding-left: 7px;
+  background: #1d3449; border-radius: 6px; color: #c3e1ff; font-size: 12px;
+}
+.agent-reference-item > span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+#agent-panel .agent-reference-remove {
+  flex: none; padding: 0; min-height: 24px; width: 23px; font-size: 16px; color: inherit; background: transparent; border: 0;
+}
+#agent-panel .agent-reference-remove:hover { background: #345571; color: white; }
+#agent-reference:has(#agent-include:not(:checked)) #agent-reference-items { opacity: .66; }
+#agent-unsaved { grid-column: 1 / -1; color: #ffd799; font-size: 12px; }
 #agent-panel #agent-context { margin-bottom: 6px; color: #ffd799; font-size: 12px; }
 #agent-input {
   display: block; min-width: 0; width: 100%; background: transparent; color: inherit;
@@ -160,6 +172,7 @@
   #agent-composer .agent-actions { margin-top: 2px; }
   #agent-input { height: 1.7em; min-height: 1.7em; }
   #agent-reference { margin-bottom: 0; }
+  #agent-reference-items { max-height: 24px; }
   #agent-panel #agent-context { font-size: 11px; line-height: 1.3; margin-bottom: 3px; }
 }
 @container (max-height: 520px) {

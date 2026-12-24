@@ -57,12 +57,13 @@ function panel(data = [], locale = 'en') {
     },
   };
   const window = { confirm: () => state.confirm, addEventListener(type, fn) { state[type] = fn; } };
-  runInNewContext(['user-selection.js', 'sequence-preview.js', 'sequence-panel.js'].map(read).join('\n'), {
+  const scripts = ['user-selection.js', 'sequence-preview.js', 'sequence-panel.js'].map(read);
+  const references = runInNewContext([...scripts, 'userSelection'].join('\n'), {
     ResizeObserver: class { constructor(fn) { state.resize = fn; } observe() {} },
     tablet, window, document, t: translator(locale), message: error => error.message,
     setTimeout(fn) { state.poll = fn; return 1; }, clearTimeout() {},
   });
-  return { ui, calls, state, data, tablet, screen, stage, selection };
+  return { ui, calls, state, data, tablet, screen, stage, selection, references };
 }
 
 function edit(field, value) {
@@ -390,13 +391,24 @@ test('desktop selection follows explicit step and check clicks, never preview, r
   assert.equal(state.target, undefined);
   await ui.list.children[0].onclick();
   assert.equal(state.target.kind, 'sequence');
+  assert.equal(ui.list.children[0]['aria-pressed'], 'true');
+  await ui.list.children[0].onclick();
+  assert.equal(state.target, null);
+  assert.equal(ui.list.children[0]['aria-pressed'], 'false');
   const step = ui.steps.children[1];
-  step.all.find(button => button.className === 'sequence-select').onclick();
+  const heading = step.all.find(button => button.className === 'sequence-select');
+  heading.onclick();
   assert.deepEqual(state.target, { kind: 'step', sequenceId: 'abc', revision: 3, stepIndex: 1, dirty: false });
   assert.equal(step.dataset.userSelected, 'true');
   ui.next.onclick();
-  assert.equal(state.target.checkIndex, 1);
+  assert.equal(state.target.length, 2);
+  assert.equal(state.target[1].checkIndex, 1);
   assert.match(selection['user-selection-label'].text, /Step 2.*Check 2/);
+  heading.onclick();
+  assert.equal(step.dataset.userSelected, undefined);
+  assert.equal(state.target.checkIndex, 1);
+  const checks = step.all.filter(item => item.className === 'sequence-check');
+  assert.equal(checks[1].dataset.userSelected, 'true');
   const chosen = state.target;
   await state.changed({ sequenceId: 'elsewhere' });
   assert.equal(ui.marker.text, '2 · 2');
@@ -423,14 +435,78 @@ test('draft positions never publish field values, and save rebinds to the new re
   await ui.open.onclick();
   const step = ui.steps.children[0];
   step.all.find(item => item.className === 'sequence-select').onclick();
+  const check = step.all.find(item => item.className === 'sequence-check');
+  check.onfocusin();
+  assert.equal(state.target.checkIndex, undefined);
+  check.onclick({ target: { closest: () => null } });
+  check.onclick({ target: { closest: () => true } });
   edit(step.all.find(field => field.name === 'expected'), 'unsaved value');
-  assert.deepEqual(state.target, { kind: 'step', sequenceId: 'abc', revision: 1, dirty: true, stepIndex: 0, checkIndex: 0 });
+  const dirty = { kind: 'step', sequenceId: 'abc', revision: 1, dirty: true, stepIndex: 0 };
+  assert.deepEqual(state.target, [dirty, { ...dirty, checkIndex: 0 }]);
   step.all.find(item => item.textContent === '↓').onclick();
-  assert.equal(state.target.stepIndex, 1);
-  assert.equal(state.target.dirty, true);
+  assert.deepEqual(state.target.map(item => item.stepIndex), [1, 1]);
+  assert.equal(check.dataset.userSelected, 'true');
   await ui.save.onclick();
-  assert.deepEqual(state.target, { kind: 'step', sequenceId: 'abc', revision: 2, dirty: false, stepIndex: 1 });
+  const saved = { ...dirty, revision: 2, dirty: false, stepIndex: 1 };
+  assert.deepEqual(state.target, [saved, { ...saved, checkIndex: 0 }]);
   data[0].revision++;
   await state.changed({ sequenceId: 'abc', revision: 3 });
   assert.equal(state.target, null);
+});
+
+test('swapping steps and deleting a check or step only changes references to the same editor nodes', async () => {
+  const { ui, state, references } = panel([{ sequenceId: 'abc', name: 'Swap', revision: 1, steps: [
+    { type: 'wait', durationMs: 5 },
+    { type: 'assert_frame', checks: [
+      { kind: 'text', expected: 'Start' }, { kind: 'text', expected: 'End' },
+    ] },
+  ] }]);
+  const region = { kind: 'region', number: 3 };
+  references.select(region, '#3');
+  await ui.open.onclick();
+  const [wait, step] = ui.steps.children;
+  for (const row of [wait, step]) row.all.find(item => item.className === 'sequence-select').onclick();
+  const [start, end] = step.all.filter(item => item.className === 'sequence-check');
+  const click = item => item.onclick({ target: { closest: () => null } });
+  click(start);
+  click(end);
+  click(start);
+  assert.equal(start.dataset.userSelected, undefined);
+  assert.equal(end.dataset.userSelected, 'true');
+  click(start);
+  assert.equal(state.target.length, 5);
+  wait.all.find(item => item.textContent === '↓').onclick();
+  assert.deepEqual(state.target.slice(1).map(item => item.stepIndex), [1, 0, 0, 0]);
+  start.all.find(item => item.textContent === 'Remove check').onclick();
+  assert.equal(state.target.length, 4);
+  assert.equal(state.target.at(-1).checkIndex, 0);
+  assert.equal(end.dataset.userSelected, 'true');
+  step.all.find(item => item.textContent === 'Delete').onclick();
+  assert.deepEqual(state.target, [region, { kind: 'step', sequenceId: 'abc', revision: 1, dirty: true, stepIndex: 0 }]);
+  ui.close.onclick();
+  assert.deepEqual(state.target, region);
+});
+
+test('mixed references survive switching sequences, removing a single chip and unrelated library changes', async () => {
+  const { ui, state, data, references } = panel(['a', 'b'].map(sequenceId => ({
+    sequenceId, name: sequenceId, revision: 1, steps: [{ type: 'wait', durationMs: 5 }],
+  })));
+  const view = { kind: 'view', viewId: 'home' };
+  references.select(view, 'Home');
+  await ui.open.onclick();
+  const chooseStep = () => ui.steps.children[0].all.find(item => item.className === 'sequence-select').onclick();
+  chooseStep();
+  await ui.list.children[1].onclick();
+  chooseStep();
+  assert.deepEqual(state.target.map(target => target.sequenceId), [undefined, 'a', 'b', 'b']);
+  references.remove(state.target[3]);
+  assert.equal(ui.steps.children[0].dataset.userSelected, undefined);
+  assert.equal(ui.list.children[1].dataset.userSelected, 'true');
+  chooseStep();
+  data[0].revision++;
+  await state.changed({ sequenceId: 'a', revision: 2 });
+  assert.deepEqual(state.target.map(target => target.sequenceId), [undefined, 'b', 'b']);
+  ui.close.onclick();
+  await state.changed({ sequenceId: 'b', removed: true });
+  assert.deepEqual(state.target, view);
 });

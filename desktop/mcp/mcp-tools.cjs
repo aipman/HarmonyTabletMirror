@@ -202,8 +202,8 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
       tools: definitions.map(tool => tool.name),
       ...(hasSelection && {
         userSelection: locale === 'en'
-          ? 'When the user refers to a selected item, call get_user_selection first. If selection is null, ask the user to select it on the desktop. stepIndex and checkIndex start at 0. stepNumber and checkNumber start at 1 as shown in the UI. If dirty is true, only identifiers and positions are available. Wait for the user to save, then read the selection again. Before editing, verify the target with get_view_details or get_sequence. For save_sequence, check the revision and preserve the other steps.'
-          : '用户提到选中项时先调用 get_user_selection。selection 为 null 时，请用户在桌面端选中目标。stepIndex 和 checkIndex 从 0 开始，stepNumber 和 checkNumber 对应界面上从 1 开始的编号。dirty 为 true 时只提供标识和位置，等用户保存后重新读取。修改前用 get_view_details 或 get_sequence 核对目标。调用 save_sequence 时核对 revision，保留其他步骤。',
+          ? 'Call get_user_selection first for desktop references. Read selections in order. The legacy selection is only the last valid item or null. Ask the user to select any missing targets. For kind=region, number identifies the box. Its region uses x, y, width and height normalized to the full frame (frameWidth × frameHeight), measured from the top left. Use capture_frame to verify the current screen before acting. A box alone does not authorize a tap. stepIndex and checkIndex start at 0. stepNumber and checkNumber start at 1. For dirty items, wait for the user to save and read again. Verify edits with get_view_details or get_sequence. Check revision and preserve other steps in save_sequence.'
+          : '用户提到选中项时先调用 get_user_selection。按顺序读取 selections，旧字段 selection 只返回最后一个有效项或 null。目标缺失时请用户重新选择。kind=region 时，number 为标记框编号，region 的 x、y、width、height 以整帧（frameWidth × frameHeight）左上角为原点归一化。操作前用 capture_frame 核对当前画面，标记框不代表点击授权。stepIndex 和 checkIndex 从 0 开始，stepNumber 和 checkNumber 从 1 开始。dirty 为 true 时只提供标识和位置，等用户保存后重新读取。修改前用 get_view_details 或 get_sequence 核对目标。调用 save_sequence 时核对 revision，保留其他步骤。',
       }),
       ...(hasVideoOutput && {
         obs: locale === 'en'
@@ -286,11 +286,13 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
   });
 
   if (hasSelection) {
-    add('get_user_selection', '只读查询用户在桌面端选中的视图、序列、步骤或断言检查项，无需连接设备', z.strictObject({}), async () => {
-      const { selection } = await actions.getUserSelection();
+    add('get_user_selection', '只读查询用户选中的视图、序列、步骤、断言检查项和编号标记框，无需连接设备', z.strictObject({}), async () => {
+      const result = await actions.getUserSelection();
+      const selections = result.selections ?? (result.selection ? [result.selection] : []);
+      const selection = selections.at(-1) ?? null;
       const message = !selection ? '桌面端当前没有选中项。'
-        : selection.dirty ? '选中项有未保存的更改，请等用户保存后重新读取。' : '已读取用户选中项。';
-      return reply(message, { selection });
+        : selections.some(item => item.dirty) ? '选中项有未保存的更改，请等用户保存后重新读取。' : '已读取用户选中项。';
+      return reply(message, { selection, selections });
     });
   }
 

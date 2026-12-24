@@ -36,6 +36,7 @@ function panel({ opencode = false, locale = 'zh-CN' } = {}) {
   const calls = [];
   const providers = [{ id: 'codex', installed: true }, { id: 'opencode', installed: opencode }];
   const api = {
+    async setUserSelection(targets) { this.externalSelection = structuredClone(targets); },
     onAgentEvent(handler) { this.emit = handler; },
     async agentStatus() { return { providers, deviceOwner: null }; },
     async agentModels() { return { current: null, models: [] }; },
@@ -60,15 +61,20 @@ function panel({ opencode = false, locale = 'zh-CN' } = {}) {
     async agentClose(sessionId) { calls.push(sessionId); },
   };
   const selection = { kind: 'step', sequenceId: 's', revision: 3, stepIndex: 1 };
+  const document = { getElementById: id => nodes.get(id), createElement: node };
+  const store = runInNewContext(source('user-selection.js') + '\nuserSelection;', {
+    document, tablet: api, t: translator(locale),
+  });
+  store.select(selection, 'Sequence / Step 2');
   const window = { confirm: () => true };
   let nextId = 0;
   runInNewContext(script, {
-    document: { getElementById: id => nodes.get(id), createElement: node },
+    document,
     agentMarkdown: item => item.appendChild({ text: '', appendData(text) { this.text += text; }, finish() {} }),
     crypto: { randomUUID: () => 'session-' + (++nextId) },
     ResizeObserver: class { observe() {} },
     tablet: api, t: translator(locale), message: String, activityName: () => '读取用户选中项',
-    userSelection: { current: () => selection, watch() {} }, window,
+    userSelection: store, window,
   });
   const row = sessionId => get('list').children.find(item => item.dataset.id === sessionId);
   const switchTo = sessionId => row(sessionId).children[0].onclick();
@@ -88,8 +94,35 @@ function panel({ opencode = false, locale = 'zh-CN' } = {}) {
     return calls[0].sessionId;
   };
   const emit = (sessionId, event, provider = 'codex') => api.emit({ sessionId, provider, ...event });
-  return { get, api, calls, selection, row, switchTo, messages, draft, send, start, emit, window };
+  return { get, api, calls, selection, store, row, switchTo, messages, draft, send, start, emit, window };
 }
+
+test('chat references remove individual items without changing an already sent list', async () => {
+  const { get, api, calls, selection, store, messages, start, send, emit } = panel();
+  const id = await start();
+  const view = { kind: 'view', viewId: 'v' };
+  const box = { kind: 'region', number: 7, region: { x: 0.2, y: 0.1, width: 0.3, height: 0.4 },
+    frameWidth: 1080, frameHeight: 1920 };
+  store.toggle(view, '首页');
+  store.toggle(box, '标记框 #7');
+  const list = get('reference-items');
+  assert.deepEqual(list.children.map(item => item.children[0].textContent), ['Sequence / Step 2', '首页', '标记框 #7']);
+  assert.equal(get('reference-label').textContent, '引用 3 项');
+  await send('检查这些位置');
+  assert.match(messages().lastElementChild.children[0].textContent, /首页 · 标记框 #7/);
+  list.children[1].children[1].onclick();
+  assert.deepEqual(api.externalSelection, [selection, box]);
+  assert.deepEqual(structuredClone(calls.at(-1).selection), [selection, view, box]);
+  assert.equal(store.has(view), false);
+  list.children[0].children[1].onclick();
+  assert.deepEqual(api.externalSelection, box);
+  store.toggle(box, '标记框 #7');
+  assert.equal(get('reference').hidden, true);
+  assert.equal(api.externalSelection, null);
+  emit(id, { type: 'state', state: 'ready' });
+  await send('重新检查');
+  assert.equal(calls.at(-1).selection, null);
+});
 
 test('setup enables installed agents only, preserves IME input and lets the user omit a selection', async () => {
   const { get, calls, selection, messages, emit, send } = panel();
@@ -222,7 +255,7 @@ test('provider switching keeps text, warns of shared context and does not silent
   assert.equal(calls.at(-1).sessionId, sessionId);
   assert.equal(calls.at(-1).text, 'follow up');
   assert.equal(picker.disabled, true);
-  assert.equal(messages().lastElementChild.children[0].textContent, 'To OpenCode');
+  assert.equal(messages().lastElementChild.children[0].textContent, 'To OpenCode · Sequence / Step 2');
   emit(sessionId, { type: 'state', state: 'ready' }, 'opencode');
   get('settings').onclick();
   await get('opencode-disconnect').onclick();

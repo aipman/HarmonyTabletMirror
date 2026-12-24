@@ -26,7 +26,8 @@ const details = document.querySelector('#details');
 const keyboardHint = document.querySelector('#keyboard-hint');
 const keepAwake = document.querySelector('#keep-awake');
 const keepAwakeNote = document.querySelector('#keep-awake-note');
-const keys = Array.from(document.querySelectorAll('[data-key]'));
+const keys = Array.from(document.querySelectorAll('#device-toolbar [data-key]'));
+for (const key of keys) key.title = key.getAttribute('aria-label');
 const image = canvas.getContext('2d', { alpha: false });
 
 let session = null;
@@ -406,7 +407,8 @@ function draw(current, frame) {
     const rgba = frame instanceof ImageData;
     const width = rgba ? frame.width : frame.displayWidth;
     const height = rgba ? frame.height : frame.displayHeight;
-    if (canvas.width !== width || canvas.height !== height) {
+    const resized = canvas.width !== width || canvas.height !== height;
+    if (resized) {
       canvas.width = width;
       canvas.height = height;
     }
@@ -414,7 +416,8 @@ function draw(current, frame) {
     else image.drawImage(frame, 0, 0, width, height);
     current.frameNumber = (current.frameNumber ?? 0) + 1;
     current.frameCapturedAt = Date.now();
-    if (!current.firstFrame) {
+    const first = !current.firstFrame;
+    if (first) {
       current.firstFrame = true;
       clearTimeout(current.firstFrameTimeout);
       canvas.hidden = false;
@@ -424,10 +427,10 @@ function draw(current, frame) {
       status.textContent = connectedStatus(current);
       updateKeyboardFocus();
       buttons();
-      window.dispatchEvent(new Event('preview-changed'));
     }
     details.textContent = (rgba ? 'RGBA' : 'H.264') + ' · ' + width + ' × ' + height;
     resize();
+    if (first || resized) window.dispatchEvent(new Event('preview-changed'));
   } finally {
     frame.close?.();
   }
@@ -611,7 +614,7 @@ function pointerDistance(start, end) {
 }
 
 canvas.addEventListener('pointerdown', event => {
-  if (pointer || !session?.firstFrame || session.stopping || session.inputPending || event.button !== 0) return;
+  if (stage.dataset.marking || pointer || !session?.firstFrame || session.stopping || session.inputPending || event.button !== 0) return;
   canvas.focus({ preventScroll: true });
   canvas.setPointerCapture(event.pointerId);
   const last = point(event);
@@ -639,13 +642,14 @@ for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
 function updateKeyboardFocus() {
   const current = session;
   if (!current?.firstFrame || current.stopping) return;
-  const focused = document.activeElement === canvas && document.hasFocus();
+  const focused = !stage.dataset.marking && document.activeElement === canvas && document.hasFocus();
   tablet.keyboardFocus(current.id, focused);
   keyboardHint.hidden = false;
-  keyboardHint.textContent = t(focused ? '键盘控制中 · Ctrl + Esc 退出' : '点击画面使用键盘');
+  keyboardHint.textContent = t(stage.dataset.marking ? '拖动框选 · 点击标记切换引用 · Esc 退出'
+    : focused ? '键盘控制中 · Ctrl + Esc 退出' : '点击画面使用键盘');
 }
 function forwardKeyboard(event) {
-  if (!session?.firstFrame || session.stopping || !document.hasFocus()) return;
+  if (stage.dataset.marking || !session?.firstFrame || session.stopping || !document.hasFocus()) return;
   event.preventDefault();
   tablet.keyboardInput(session.id, {
     type: event.type, code: event.code, control: event.ctrlKey, repeat: event.repeat,

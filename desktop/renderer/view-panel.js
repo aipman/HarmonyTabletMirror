@@ -133,11 +133,10 @@
 
   function renderTree(focusLast = false) {
     browser.render({ apps, appId: trail[0]?.view.appId ?? value('app'), trail, matches: recognizedViews, partial, focusLast });
-    browser.markSelection(userSelection.current());
+    browser.markSelection(userSelection.has);
   }
 
   function chooseApp(appId) {
-    userSelection.clear('view');
     element('app').value = appId;
     trail = [];
     refreshGroups('');
@@ -153,8 +152,7 @@
     }
   }
 
-  function selectView(view, item) {
-    if (!view) return;
+  function viewReference(view, item) {
     const app = view.appId === '@device' ? t('设备视图') : view.appId;
     const target = { kind: 'view', viewId: view.viewId };
     const label = [app, view.name];
@@ -162,14 +160,21 @@
       target.featureId = item.featureId;
       label.push(item.targetId, '#' + (view.features.indexOf(item) + 1) + ' ' + viewFeatureLabel(item.kind));
     }
-    userSelection.select(target, label.filter(Boolean).join(' / '));
+    return { target, name: label.filter(Boolean).join(' / ') };
   }
 
-  function markEditor(target) {
-    const active = target?.kind === 'view' && selected()?.viewId === target.viewId;
-    if (active && !target.featureId) element('selection').dataset.userSelected = 'true';
+  function selectView(view, item) {
+    if (!view) return;
+    const entry = viewReference(view, item);
+    userSelection.toggle(entry.target, entry.name);
+  }
+
+  function markEditor() {
+    const viewId = selected()?.viewId;
+    const featureId = value('feature');
+    if (viewId && userSelection.has({ kind: 'view', viewId })) element('selection').dataset.userSelected = 'true';
     else delete element('selection').dataset.userSelected;
-    if (active && target.featureId && target.featureId === value('feature')) element('feature').dataset.userSelected = 'true';
+    if (viewId && featureId && userSelection.has({ kind: 'view', viewId, featureId })) element('feature').dataset.userSelected = 'true';
     else delete element('feature').dataset.userSelected;
   }
 
@@ -200,9 +205,9 @@
       await showView(viewId, { parents: existing < 0 ? ancestors : ancestors.slice(0, existing) });
     }),
   });
-  userSelection.watch(target => {
-    browser.markSelection(target);
-    markEditor(target);
+  userSelection.watch(() => {
+    browser.markSelection(userSelection.has);
+    markEditor();
   });
 
   function choices(id, label, values, preferred = value(id)) {
@@ -371,9 +376,9 @@
     const appIds = new Set(['@device', ...apps.map(app => app.appId)]);
     element('apps').replaceChildren(...[...appIds].map(id => option(id === '@device' ? t('设备视图') : id, id)));
     if (!value('app') && apps.length && !panel.open) element('app').value = apps[0].appId;
-    const ids = new Set(apps.flatMap(app => app.views.map(view => view.viewId)));
-    if (preferred && ids.has(preferred)) {
-      if (trail.some(item => !ids.has(item.view.viewId))) trail = [];
+    const views = new Map(apps.flatMap(app => app.views.map(view => [view.viewId, { ...view, appId: app.appId }])));
+    if (preferred && views.has(preferred)) {
+      if (trail.some(item => !views.has(item.view.viewId))) trail = [];
       await showView(preferred, { groupId, reloadPath: true });
     } else {
       trail = [];
@@ -381,15 +386,24 @@
       renderDetails();
       renderTree();
     }
-    // Only reconcile the user's current reference. An automatic refresh must never adopt the visible view.
-    const target = userSelection.current();
-    if (target?.kind !== 'view') return;
-    if (!ids.has(target.viewId)) return userSelection.clear('view');
-    const view = trail.find(entry => entry.view.viewId === target.viewId)?.view;
-    if (!view) return;
-    const item = view.features.find(entry => entry.featureId === target.featureId);
-    if (target.featureId && !item) return userSelection.clear('view');
-    selectView(view, item);
+
+    // Library summaries suffice for view labels. Load each off-screen parent
+    // once when its selected features need validation.
+    for (const { view } of trail) views.set(view.viewId, view);
+    const references = userSelection.items().filter(target => target.kind === 'view');
+    const parents = new Set(references.filter(target => target.featureId && views.has(target.viewId) &&
+      !views.get(target.viewId).features).map(target => target.viewId));
+    await Promise.all([...parents].map(async viewId => {
+      const { view } = await call('getViewDetails', { viewId });
+      views.set(viewId, view);
+    }));
+    userSelection.map(target => {
+      if (!references.includes(target)) return;
+      const view = views.get(target.viewId);
+      if (!view) return null;
+      const item = target.featureId && view.features.find(entry => entry.featureId === target.featureId);
+      return target.featureId && !item ? null : viewReference(view, item);
+    });
   }
 
   function refreshFeatures(preferred) {
@@ -402,7 +416,7 @@
     ].filter(Boolean).join(' · '), item.featureId)));
     if (items.some(item => item.featureId === preferred)) element('feature').value = preferred;
     loadFeature();
-    markEditor(userSelection.current());
+    markEditor();
   }
 
   function loadFeature() {
@@ -574,7 +588,8 @@
   element('kind').addEventListener('change', updateKind);
   element('feature').addEventListener('change', () => {
     loadFeature();
-    selectView(selected(), feature());
+    if (feature()) selectView(selected(), feature());
+    else markEditor();
   });
   element('link-destination').addEventListener('change', () => linkChecks(true));
   element('link-target').addEventListener('change', () => { element('link-state').value = ''; linkChecks(); });

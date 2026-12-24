@@ -1,36 +1,100 @@
 'use strict';
 
-// The tree, step editor and assertion preview share one explicit desktop selection.
-// Send only references over IPC. Labels are local UI text and may change on refresh.
+// References are shared across panels. Editing a selected item updates its
+// metadata in place without changing the order in which the user picked it.
 const userSelection = (() => {
   const badge = document.getElementById('user-selection');
   const label = document.getElementById('user-selection-label');
   const clearButton = document.getElementById('user-selection-clear');
   const listeners = new Set();
-  let active = null;
+  const limit = 128;
+  let active = new Map();
+  let syncRevision = 0;
 
-  function select(target, name) {
-    badge.hidden = !target;
-    label.textContent = target ? t('已选 · {name}', { name }) : '';
-    label.title = target ? name + ' · ' + t('Agent 可通过 MCP 读取此选择') : '';
-    if (JSON.stringify(target) === JSON.stringify(active)) return;
-    active = target;
-    tablet.setUserSelection(target).catch(() => {
-      if (active !== target) return;
-      active = null;
-      badge.hidden = false;
-      label.textContent = t('选择同步失败，请重选');
-      label.title = '';
-      for (const listener of listeners) listener(null);
-    });
-    for (const listener of listeners) listener(target);
+  function key(target) {
+    if (target.kind === 'region') return 'region/' + target.number;
+    return JSON.stringify(target.kind === 'view'
+      ? ['view', target.viewId, target.featureId]
+      : [target.kind, target.sequenceId, target.stepIndex, target.checkIndex]);
   }
 
+  const entries = () => [...active.values()];
+  const items = () => entries().map(item => item.target);
+  const current = () => entries().at(-1)?.target ?? null;
+  const has = target => active.has(key(target));
+
+  function notify() {
+    const last = current();
+    for (const listener of listeners) listener(last);
+  }
+
+  function commit(next) {
+    if (next.size > limit) {
+      badge.hidden = false;
+      label.textContent = t('最多选择 {count} 项，请先取消部分选择', { count: limit });
+      return false;
+    }
+    if (JSON.stringify([...next.values()]) === JSON.stringify(entries())) return true;
+    const previous = active;
+    active = next;
+    const list = entries();
+    const name = list.at(-1)?.name;
+    badge.hidden = !list.length;
+    label.textContent = !list.length ? '' : list.length === 1 ? t('已选 · {name}', { name })
+      : t('已选 {count} 项 · {name}', { count: list.length, name });
+    label.title = list.length ? [...list.map(item => item.name), t('Agent 可通过 MCP 读取此选择')].join('\n') : '';
+    const selection = items();
+    const oldTargets = [...previous.values()].map(item => item.target);
+    if (JSON.stringify(selection) !== JSON.stringify(oldTargets)) {
+      const revision = ++syncRevision;
+      // Keep the original single-target IPC shape for legacy clients.
+      tablet.setUserSelection(selection.length > 1 ? selection : selection[0] ?? null).catch(() => {
+        if (revision !== syncRevision) return;
+        active = new Map();
+        badge.hidden = false;
+        label.textContent = t('选择同步失败，请重选');
+        label.title = '';
+        void tablet.setUserSelection(null).catch(() => {});
+        notify();
+      });
+    }
+    notify();
+    return true;
+  }
+
+  function select(target, name) {
+    if (!target) return clear();
+    return commit(new Map(active).set(key(target), { target, name }));
+  }
+
+  function remove(target) {
+    const next = new Map(active);
+    next.delete(key(target));
+    return commit(next);
+  }
+
+  function toggle(target, name) {
+    return has(target) ? remove(target) : select(target, name);
+  }
+
+  function map(update) {
+    const next = new Map();
+    for (const item of active.values()) {
+      const changed = update(item.target, item.name);
+      if (changed === null) continue;
+      const entry = changed ?? item;
+      next.set(key(entry.target), entry);
+    }
+    return commit(next);
+  }
+
+  const prune = predicate => map((target, name) => predicate(target, name) ? null : undefined);
   function clear(kind) {
-    if (!kind || active?.kind === kind) select(null);
+    if (!active.size) badge.hidden = true;
+    return prune(target => !kind || target.kind === kind);
   }
 
   clearButton.title = t('清除当前选择');
   clearButton.addEventListener('click', () => clear());
-  return { select, clear, current: () => active, watch: listener => listeners.add(listener) };
+  return { select, remove, toggle, has, map, prune, clear, current, items, entries, watch: listener => listeners.add(listener) };
 })();

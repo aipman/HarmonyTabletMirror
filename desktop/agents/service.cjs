@@ -2,6 +2,7 @@
 
 const { z } = require('zod');
 const { translator } = require('../shared/i18n.js');
+const { selectionLimit } = require('../core/user-selection.cjs');
 const { findCli } = require('./cli.cjs');
 const { createDeviceAccess } = require('./device-access.cjs');
 const { createConnection } = require('./connection.cjs');
@@ -11,6 +12,7 @@ const providers = {
   opencode: { name: 'OpenCode', ...require('./opencode.cjs') },
 };
 const sessionKey = z.string().uuid();
+const reference = z.object({}).passthrough();
 const optionId = z.string().min(1).max(512).regex(/^[^\x00-\x1f\x7f]+$/).refine(id => !!id.trim());
 const message = z.strictObject({
   sessionId: sessionKey,
@@ -18,7 +20,8 @@ const message = z.strictObject({
   modelId: optionId.optional(),
   effort: optionId.optional(),
   text: z.string().trim().min(1).max(16000),
-  selection: z.object({}).passthrough().nullable().default(null),
+  // The turn's private selection store validates and snapshots each target.
+  selection: reference.or(z.array(reference).max(selectionLimit)).nullable().default(null),
 });
 
 function createAgentService(options) {
@@ -117,6 +120,9 @@ function createAgentService(options) {
     let connection = session.links.get(provider);
     try {
       if (!connection) {
+        // A new conversation starts its own CLI asynchronously. Snapshot the
+        // nested region coordinates now, before the caller can change them.
+        if (input?.selection) input.selection = structuredClone(input.selection);
         setState(session, provider, 'connecting');
         connection = attach(session, provider);
         try {

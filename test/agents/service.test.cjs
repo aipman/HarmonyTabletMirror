@@ -172,6 +172,58 @@ test('selection is fixed per turn, rechecks revision and can be omitted even wit
   assert.equal(await selection(), null);
 });
 
+test('a turn pins multiple numbered regions and step references independently of the live desktop', async t => {
+  const { service, peers, mirror, updates } = fixture(t);
+  await service.connect(target);
+  const [peer] = peers;
+  const data = { name: 'Private name', steps: [{ type: 'wait', durationMs: 10 }] };
+  const { sequenceId, revision } = await mirror.sequence('saveSequence', data);
+  const step = { kind: 'step', sequenceId, revision, stepIndex: 0 };
+  const first = { kind: 'region', number: 3, frameWidth: 1080, frameHeight: 1920,
+    region: { x: 0.1, y: 0.2, width: 0.3, height: 0.4 } };
+  const second = { ...first, number: 5, region: { ...first.region, x: 0.5 } };
+  const refs = [step, first, second, step];
+  await assert.rejects(service.send({ ...target, text: 'bad', selection: [...refs, { ...step, draft: data }] }));
+  assert.equal(peer.prompt, undefined);
+  await service.send({ ...target, text: '比较这两个框', selection: refs });
+  mirror.setUserSelection({ kind: 'view', viewId: 'unrelated' });
+  first.region.x = 0.6;
+  refs.length = 0;
+  assert.match(peer.prompt, /capture_frame/);
+  assert.doesNotMatch(peer.prompt, /durationMs|Private name|unrelated/);
+  const ids = JSON.parse(peer.prompt.split('Vibe Testing selection: ')[1].split('\n')[0]);
+  assert.deepEqual(ids.map(item => item.number ?? item.kind), [3, 5, 'step']);
+  const read = async () => (await peer.call('get_user_selection')).structuredContent;
+  const result = await read();
+  assert.equal(result.selection.step.durationMs, 10);
+  assert.equal(result.selections[0].region.x, 0.1);
+  assert.equal(result.selections[1].number, 5);
+  await mirror.sequence('saveSequence', { ...data, sequenceId, revision });
+  const changed = await read();
+  assert.deepEqual(changed.selections.map(item => item.number), [3, 5]);
+  assert.equal(changed.selection.number, 5);
+  const ready = once(updates, 'state');
+  peer.finish();
+  await ready;
+  mirror.setUserSelection(second);
+  await service.send({ ...target, text: '无引用', selection: [] });
+  assert.deepEqual((await read()).selections, []);
+  assert.doesNotMatch(peer.prompt, /"region"|frameWidth/);
+});
+
+test('a new conversation snapshots rectangle coordinates before the CLI handshake', async t => {
+  const { service, peers } = fixture(t);
+  await service.connect(target);
+  const box = { kind: 'region', number: 1, frameWidth: 400, frameHeight: 800,
+    region: { x: 0.2, y: 0.2, width: 0.3, height: 0.4 } };
+  const send = service.send({ ...target, sessionId: randomUUID(), text: 'box', selection: [box] });
+  box.region.x = 0.5;
+  await send;
+  const { structuredContent } = await peers[1].call('get_user_selection');
+  assert.equal(structuredContent.selection.region.x, 0.2);
+  assert.match(peers[1].prompt, /"x":0.2/);
+});
+
 test('approval is single-use and cancellation aborts the owning background run only', async t => {
   const { service, peers, updates, mirror } = fixture(t);
   await service.connect(target);

@@ -87,10 +87,11 @@ test('desktop selection is optional and is not inferred from device activity', a
 for (const locale of ['zh-CN', 'en']) {
   test(`reads live desktop selections without a device and explains draft handling in ${locale}`, async () => {
     let selection = null;
+    let selections;
     let reads = 0;
     const tools = createMcpTools({
       listPlugins: () => ({ activeDevice: null }),
-      async getUserSelection() { reads++; return { selection }; },
+      async getUserSelection() { reads++; return { selection, selections }; },
     }, {}, locale);
     const byName = new Map(tools.map(tool => [tool.name, tool]));
     const tool = byName.get('get_user_selection');
@@ -100,15 +101,18 @@ for (const locale of ['zh-CN', 'en']) {
     assert.equal(byName.has('set_user_selection'), false);
     assert.deepEqual(tool.inputSchema.parse(help.examples[tool.name]), {});
     assert.equal(tool.inputSchema.safeParse({ viewId: 'other' }).success, false);
-    for (const term of ['get_user_selection', 'stepIndex', 'checkNumber', 'dirty', 'get_sequence', 'revision']) {
+    for (const term of ['get_user_selection', 'selections', 'region', 'number', 'frameWidth', 'capture_frame',
+      'stepIndex', 'checkNumber', 'dirty', 'get_sequence', 'revision']) {
       assert.ok(help.userSelection.includes(term), term);
     }
     const empty = await tool.handler();
     assert.equal(empty.structuredContent.ok, true);
     assert.equal(empty.structuredContent.selection, null);
+    assert.deepEqual(empty.structuredContent.selections, []);
     selection = { kind: 'view', viewId: 'home', featureId: 'caption', view: { name: 'Home' } };
     const view = await tool.handler();
     assert.deepEqual(view.structuredContent.selection, selection);
+    assert.deepEqual(view.structuredContent.selections, [selection]);
     selection = {
       kind: 'step', sequenceId: 'all', revision: 2, stepIndex: 0, stepNumber: 1, checkIndex: 1, checkNumber: 2,
     };
@@ -120,10 +124,18 @@ for (const locale of ['zh-CN', 'en']) {
     const draft = await tool.handler();
     assert.deepEqual(draft.structuredContent.selection, selection);
     assert.match(draft.structuredContent.message, locale === 'zh-CN' ? /保存/ : /save/);
+    const box = { kind: 'region', number: 4, region: { x: 0.2, y: 0.3, width: 0.4, height: 0.5 },
+      frameWidth: 100, frameHeight: 200 };
+    selections = [selection, box];
+    const mixed = await tool.handler();
+    assert.deepEqual(mixed.structuredContent.selection, box);
+    assert.deepEqual(mixed.structuredContent.selections, selections);
+    assert.deepEqual(JSON.parse(mixed.content[0].text).selections, selections);
+    assert.match(mixed.structuredContent.message, locale === 'zh-CN' ? /保存/ : /save/);
     for (const text of [tool.description, help.userSelection, empty.structuredContent.message, view.structuredContent.message]) {
       assert.equal(/\p{Script=Han}/u.test(text), locale === 'zh-CN', text);
     }
-    assert.equal(reads, 4);
+    assert.equal(reads, 5);
   });
 
   test(`downloaded ${locale} skill covers published tools and uses valid automation examples`, async () => {

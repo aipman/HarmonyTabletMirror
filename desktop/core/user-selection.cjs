@@ -2,7 +2,9 @@
 
 const { z } = require('zod');
 const { visionError } = require('../contracts/errors.cjs');
+const { region } = require('../contracts/view-contract.cjs');
 
+const selectionLimit = 128;
 const id = z.string().trim().min(1).max(120);
 const sequenceRef = {
   sequenceId: id.optional(),
@@ -10,6 +12,10 @@ const sequenceRef = {
   dirty: z.boolean().default(false),
 };
 const target = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('region'), number: z.number().int().positive(), region,
+    frameWidth: z.number().int().positive(), frameHeight: z.number().int().positive(),
+  }),
   z.strictObject({ kind: z.literal('view'), viewId: id, featureId: id.optional() }),
   z.strictObject({ kind: z.literal('sequence'), ...sequenceRef }),
   z.strictObject({
@@ -17,8 +23,15 @@ const target = z.discriminatedUnion('kind', [
     stepIndex: z.number().int().min(0).max(127),
     checkIndex: z.number().int().min(0).max(15).optional(),
   }),
-]).refine(item => item.kind === 'view' || (item.sequenceId && item.revision) ||
+]).refine(item => item.kind === 'view' || item.kind === 'region' || (item.sequenceId && item.revision) ||
   (item.dirty && !item.sequenceId && !item.revision));
+const targets = z.array(target).max(selectionLimit);
+
+function identity(item) {
+  if (item.kind === 'region') return item.number;
+  if (item.kind === 'view') return JSON.stringify([item.kind, item.viewId, item.featureId]);
+  return JSON.stringify([item.kind, item.sequenceId, item.stepIndex, item.checkIndex]);
+}
 
 function stepSummary(steps, index) {
   const step = steps[index];
@@ -27,24 +40,33 @@ function stepSummary(steps, index) {
   return { stepIndex: index, stepNumber: index + 1, type, label, viewId, linkId };
 }
 
-// Only an explicit desktop action sets this in-memory pointer. Resolve public data on
-// demand so MCP cannot receive a template blob, a stale step or an editor's draft.
+// Resolve only validated references on demand. Never include an editor's draft,
+// a template blob or an image of the desktop in the selection.
 function createUserSelection({ view, sequence }) {
-  let current = null;
+  let current = new Map();
 
   function setUserSelection(input) {
-    if (input === null) {
-      current = null;
-      return;
-    }
-    const parsed = target.safeParse(input);
+    const parsed = targets.safeParse(input === null ? [] : Array.isArray(input) ? input : [input]);
     if (!parsed.success) throw visionError('INVALID_ARGUMENT', '选中项参数无效');
-    current = { ...parsed.data, selectedAt: Date.now() };
+    const next = new Map();
+    for (const item of parsed.data) {
+      const key = identity(item);
+      next.delete(key);
+      next.set(key, { ...item, selectedAt: current.get(key)?.selectedAt ?? Date.now() });
+    }
+    current = next;
+    // The agent prompt receives these identifiers, never the caller's raw object.
+    return Array.from(next.values(), ({ selectedAt, ...ref }) => {
+      if (ref.kind === 'region') ref.region = { ...ref.region };
+      return ref;
+    });
   }
 
-  async function resolve(item) {
+  async function resolve(item, read) {
+    if (item.kind === 'region') return { ...item, region: { ...item.region } };
     if (item.kind === 'view') {
-      const { view: details, links } = await view('getViewDetails', { viewId: item.viewId });
+      const { view: details, links } = await read('view:' + item.viewId,
+        () => view('getViewDetails', { viewId: item.viewId }));
       if (!item.featureId) return { ...item, view: details, links };
       const { features, targets, ...summary } = details;
       const feature = features.find(entry => entry.featureId === item.featureId);
@@ -59,7 +81,7 @@ function createUserSelection({ view, sequence }) {
     };
     // Unsaved insertions, deletions or moves make positions unsafe to resolve.
     if (item.dirty) return ref;
-    const data = await sequence('getSequence', { sequenceId });
+    const data = await read('sequence:' + sequenceId, () => sequence('getSequence', { sequenceId }));
     if (data.revision !== revision) return null;
     const { name, description, steps } = data;
     const result = { ...ref, sequenceName: name, description, stepCount: steps.length };
@@ -70,7 +92,7 @@ function createUserSelection({ view, sequence }) {
     if (checkIndex !== undefined) result.check = step.checks[checkIndex];
     result.previousStep = stepSummary(steps, stepIndex - 1);
     result.nextStep = stepSummary(steps, stepIndex + 1);
-    const { lastRun } = await sequence('sequenceStatus', {});
+    const { lastRun } = await read('status', () => sequence('sequenceStatus', {}));
     if (lastRun?.sequenceId === sequenceId && lastRun.revision === revision) {
       const executed = lastRun.steps?.find(entry => entry.index === stepIndex);
       if (executed) {
@@ -85,21 +107,31 @@ function createUserSelection({ view, sequence }) {
   }
 
   async function getUserSelection() {
-    const item = current;
-    if (!item) return { selection: null };
-    let selection = null;
-    try {
-      selection = await resolve(item);
-    } catch (error) {
-      if (!['VIEW_NOT_FOUND', 'SEQUENCE_NOT_FOUND'].includes(error.code)) throw error;
+    const snapshot = current;
+    // Share one read per view, sequence and execution status within this call.
+    const cache = new Map();
+    function read(key, load) {
+      if (!cache.has(key)) cache.set(key, load());
+      return cache.get(key);
     }
-    // A different click or a window reload may have arrived while reading the store.
-    if (item !== current) return { selection: null };
-    if (!selection) current = null;
-    return { selection };
+    const entries = [...snapshot];
+    const results = await Promise.all(entries.map(async ([, item]) => {
+      try {
+        return await resolve(item, read);
+      } catch (error) {
+        if (['VIEW_NOT_FOUND', 'SEQUENCE_NOT_FOUND'].includes(error.code)) return null;
+        throw error;
+      }
+    }));
+    if (snapshot !== current) return { selection: null, selections: [] };
+    results.forEach((result, index) => {
+      if (!result) snapshot.delete(entries[index][0]);
+    });
+    const selections = results.filter(Boolean);
+    return { selection: selections.at(-1) ?? null, selections };
   }
 
   return { setUserSelection, getUserSelection };
 }
 
-module.exports = { createUserSelection };
+module.exports = { createUserSelection, selectionLimit };

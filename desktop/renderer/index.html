@@ -20,6 +20,7 @@
   <script defer src="video-output-panel.js"></script>
   <script defer src="plugin-panel.js"></script>
   <script defer src="user-selection.js"></script>
+  <script defer src="region-tool.js"></script>
   <script defer src="../../node_modules/markdown-it/dist/browser/markdown-it.umd.min.js"></script>
   <script defer src="agent-markdown.js"></script>
   <script defer src="agent-panel.js"></script>
@@ -114,21 +115,40 @@
         <div id="sequence-outline"><span id="sequence-marker"></span></div>
       </div>
       <div id="recognition-outline" aria-hidden="true" hidden><span></span></div>
+      <div id="region-layer" role="group" aria-label="画面标记框" data-i18n-aria hidden></div>
     </section>
     <canvas id="audio-waveform" role="img" aria-label="设备音频波形，左、右声道最近 6 秒，最新声音在右侧" data-i18n-aria hidden></canvas>
-    <nav aria-label="设备按键" data-i18n-aria>
-      <button type="button" data-key="back" disabled data-i18n>返回</button>
-      <button type="button" data-key="home" disabled data-i18n>主页</button>
-      <button type="button" data-key="recent" disabled data-i18n>最近任务</button>
-      <span class="divider" aria-hidden="true"></span>
-      <button type="button" data-key="volumeDown" disabled data-i18n>音量 −</button>
-      <button type="button" data-key="volumeUp" disabled data-i18n>音量 +</button>
-      <button type="button" data-key="power" disabled data-i18n>电源</button>
-      <div id="video-output-monitor" hidden>
-        <label><span data-i18n>电脑播放音量</span><input id="video-output-volume" type="range" min="0" max="100" value="100" disabled></label>
-        <output id="video-output-level" for="video-output-volume">100%</output>
-        <label><input type="checkbox" id="video-output-muted" disabled><span data-i18n>电脑静音</span></label>
+    <nav id="device-toolbar" aria-label="设备按键" data-i18n-aria>
+      <div class="device-keys" role="group" aria-label="系统导航" data-i18n-aria>
+        <button type="button" data-key="back" disabled aria-label="返回" data-i18n-aria>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+        </button>
+        <button type="button" data-key="home" disabled aria-label="主页" data-i18n-aria>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10l9-7 9 7v10H15v-7H9v7H3Z"/></svg>
+        </button>
+        <button type="button" data-key="recent" disabled aria-label="最近任务" data-i18n-aria>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="3" y="7" width="14" height="13" rx="2.5"/><path d="M7 4h11a3 3 0 0 1 3 3v9"/>
+          </svg>
+        </button>
       </div>
+      <div class="device-keys" role="group" aria-label="音量与电源" data-i18n-aria>
+        <button type="button" data-key="volumeDown" disabled aria-label="音量 −" data-i18n-aria>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3Z M16 12h6"/></svg>
+        </button>
+        <button type="button" data-key="volumeUp" disabled aria-label="音量 +" data-i18n-aria>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3Z M16 12h6m-3-3v6"/></svg>
+        </button>
+        <button type="button" data-key="power" disabled aria-label="电源" data-i18n-aria>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v9M7 5.5a8.5 8.5 0 1 0 10 0"/></svg>
+        </button>
+      </div>
+      <button type="button" id="region-tool" aria-label="框选画面区域" data-i18n-aria aria-pressed="false" aria-controls="region-layer" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="3" y="3" width="16" height="16" rx="2" stroke-dasharray="4 3"/>
+          <path d="M11 11l11 4-4.8 2.2L15 22Z" fill="currentColor" stroke-width="1.25"/>
+        </svg>
+      </button>
       <div class="display-modes" role="group" aria-label="画面显示方式" data-i18n-aria>
         <button type="button" id="display-original" aria-label="原始大小（1:1）" data-i18n-aria aria-pressed="false">1:1</button>
         <button type="button" id="display-fit" aria-label="等比适应完整画面" data-i18n-aria aria-pressed="true">
@@ -138,6 +158,11 @@
             <rect x="7" y="8" width="10" height="8" rx="1"/>
           </svg>
         </button>
+      </div>
+      <div id="video-output-monitor" hidden>
+        <label><span data-i18n>电脑播放音量</span><input id="video-output-volume" type="range" min="0" max="100" value="100" disabled></label>
+        <output id="video-output-level" for="video-output-volume">100%</output>
+        <label><input type="checkbox" id="video-output-muted" disabled><span data-i18n>电脑静音</span></label>
       </div>
     </nav>
     <div id="sequence-splitter" role="separator" tabindex="0" aria-orientation="vertical" hidden
@@ -262,7 +287,7 @@
         <div id="agent-history" tabindex="0" role="log" aria-label="Agent 对话" data-i18n-aria>
           <div id="agent-welcome">
             <h3 data-i18n>想在设备上做什么？</h3>
-            <p data-i18n>可直接提问，也可先选中视图或步骤。发送前可取消引用。</p>
+            <p data-i18n>可直接提问，也可框选画面、点选视图和步骤，一次引用多项。再次点击或用引用旁的 × 移除。</p>
             <button type="button" id="agent-example" data-i18n>检查当前设备的连接状态</button>
           </div>
           <div id="agent-messages"></div>
@@ -278,7 +303,8 @@
         <div id="agent-composer">
           <div id="agent-reference" hidden>
             <label><input type="checkbox" id="agent-include" checked><span id="agent-reference-label"></span></label>
-            <p id="agent-unsaved" hidden data-i18n>未保存，仅提供标识和位置。保存后可读取详情。</p>
+            <div id="agent-reference-items"></div>
+          <p id="agent-unsaved" hidden data-i18n>未保存，仅提供标识和位置。保存后可读取详情。</p>
           </div>
           <p id="agent-context" role="status" hidden data-i18n>发送时会将本对话最近几轮的文字一并发给所选 Agent。新对话不带历史。</p>
           <textarea id="agent-input" aria-label="发送给 Agent 的消息" data-i18n-aria rows="2" maxlength="16000"></textarea>
