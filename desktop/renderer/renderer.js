@@ -614,7 +614,8 @@ function pointerDistance(start, end) {
 }
 
 canvas.addEventListener('pointerdown', event => {
-  if (stage.dataset.marking || pointer || !session?.firstFrame || session.stopping || session.inputPending || event.button !== 0) return;
+  if (event.defaultPrevented || event.ctrlKey || stage.dataset.marking || pointer || !session?.firstFrame ||
+    session.stopping || session.inputPending || event.button !== 0) return;
   canvas.focus({ preventScroll: true });
   canvas.setPointerCapture(event.pointerId);
   const last = point(event);
@@ -639,18 +640,35 @@ canvas.addEventListener('pointermove', event => {
 for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
   canvas.addEventListener(type, releaseTouch);
 }
+let pendingControl;
 function updateKeyboardFocus() {
   const current = session;
   if (!current?.firstFrame || current.stopping) return;
   const focused = !stage.dataset.marking && document.activeElement === canvas && document.hasFocus();
+  if (!focused) pendingControl = undefined;
   tablet.keyboardFocus(current.id, focused);
   keyboardHint.hidden = false;
-  keyboardHint.textContent = t(stage.dataset.marking ? '拖动框选 · 点击标记切换引用 · Esc 退出'
+  keyboardHint.textContent = t(stage.dataset.marking ? '拖动框选 · Ctrl + 点击切换引用 · Esc 退出'
     : focused ? '键盘控制中 · Ctrl + Esc 退出' : '点击画面使用键盘');
 }
 function forwardKeyboard(event) {
   if (stage.dataset.marking || !session?.firstFrame || session.stopping || !document.hasFocus()) return;
   event.preventDefault();
+  // A bare Control may be the start of a desktop reference gesture. Only
+  // forward the modifier once another device key actually needs it.
+  if (event.key === 'Control') {
+    if (event.type === 'keydown') {
+      if (!event.repeat) pendingControl = event.code;
+      return;
+    }
+    if (pendingControl) {
+      pendingControl = undefined;
+      return;
+    }
+  } else if (pendingControl && event.type === 'keydown' && event.ctrlKey) {
+    tablet.keyboardInput(session.id, { type: 'keydown', code: pendingControl, control: true, repeat: false });
+    pendingControl = undefined;
+  }
   tablet.keyboardInput(session.id, {
     type: event.type, code: event.code, control: event.ctrlKey, repeat: event.repeat,
   });

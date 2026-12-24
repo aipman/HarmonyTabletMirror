@@ -56,6 +56,7 @@
     if (!drag) return;
     const { id, draft } = drag;
     drag = null;
+    delete layer.dataset.drawing;
     draft.remove();
     if (layer.hasPointerCapture(id)) layer.releasePointerCapture(id);
   }
@@ -71,7 +72,7 @@
     }
     canvas.tabIndex = enabled ? -1 : 0;
     tool.setAttribute('aria-pressed', String(enabled));
-    tool.title = t(enabled ? '退出框选，恢复设备操作（Esc）' : '框选画面区域并引用给 Agent');
+    tool.title = t(enabled ? '退出框选，恢复设备操作（Esc）' : '框选画面区域并引用给 Agent，也可按住 Ctrl 拖动');
     if (ready()) updateKeyboardFocus();
   }
 
@@ -95,7 +96,7 @@
       const selected = userSelection.has(target);
       node.dataset.selected = String(selected);
       button.setAttribute('aria-pressed', String(selected));
-      button.title = t(selected ? '取消引用标记框 #{number}' : '引用标记框 #{number}', target);
+      button.title = t(selected ? 'Ctrl + 点击取消引用标记框 #{number}' : 'Ctrl + 点击引用标记框 #{number}', target);
     }
   }
 
@@ -114,10 +115,13 @@
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'region-number';
+    button.dataset.referenceTarget = 'true';
     button.textContent = '#' + number;
     button.setAttribute('aria-label', name);
     const toggle = () => userSelection.toggle(target, name);
-    button.onclick = toggle;
+    button.onclick = event => {
+      if (isReferenceClick(event)) toggle();
+    };
     const remove = document.createElement('button');
     remove.type = 'button';
     remove.className = 'region-remove';
@@ -147,17 +151,25 @@
     return { x: Math.min(start.x, end.x), y: Math.min(start.y, end.y), width, height };
   }
 
-  layer.addEventListener('pointerdown', event => {
-    if (!stage.dataset.marking || drag || !ready() || event.button !== 0 || event.target.closest('button')) return;
+  function beginDrag(event) {
+    const selecting = isReferenceClick(event);
+    if ((!stage.dataset.marking && !selecting) || drag || !ready() || event.button !== 0 || event.target.closest('button')) return;
     event.preventDefault();
+    canvas.blur();
+    // Latch the gesture to its pointer, never to the keyboard state. The
+    // overlay keeps capture even if Control is released before the mouse.
+    layer.dataset.drawing = 'true';
     layer.setPointerCapture(event.pointerId);
     const draft = document.createElement('div');
     draft.className = 'region-draft';
     draft.hidden = true;
     const box = boxes.get(Number(event.target.closest('.region-box')?.dataset.number));
-    drag = { id: event.pointerId, start: point(event), draft, box };
+    drag = { id: event.pointerId, start: point(event), draft, box: selecting ? box : null };
     layer.append(draft);
-  });
+  }
+  layer.addEventListener('pointerdown', beginDrag);
+  // Control may already be held when the pointer enters this window.
+  canvas.addEventListener('pointerdown', beginDrag, true);
   layer.addEventListener('pointermove', event => {
     if (drag?.id !== event.pointerId) return;
     if (!(event.buttons & 1) || !ready()) return cancelDrag();
@@ -179,7 +191,7 @@
   }
   window.addEventListener('blur', cancelDrag);
   window.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && stage.dataset.marking && !event.isComposing) setMode(false);
+    if (event.key === 'Escape' && (drag || stage.dataset.marking) && !event.isComposing) setMode(false);
   });
   tool.onclick = () => { if (ready()) setMode(!stage.dataset.marking); };
   userSelection.watch(markSelected);

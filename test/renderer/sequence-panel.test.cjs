@@ -7,6 +7,8 @@ const { runInNewContext } = require('node:vm');
 const { translator } = require('../../desktop/shared/i18n.js');
 
 const read = name => readFileSync(require.resolve('../../desktop/renderer/' + name), 'utf8');
+const ctrlClick = item => item.onclick({ ctrlKey: true });
+const checkTitle = check => check.all.find(item => item.tagName === 'strong');
 
 function node(tagName) {
   return {
@@ -61,6 +63,7 @@ function panel(data = [], locale = 'en') {
   const references = runInNewContext([...scripts, 'userSelection'].join('\n'), {
     ResizeObserver: class { constructor(fn) { state.resize = fn; } observe() {} },
     tablet, window, document, t: translator(locale), message: error => error.message,
+    isReferenceClick: event => !!event?.ctrlKey,
     setTimeout(fn) { state.poll = fn; return 1; }, clearTimeout() {},
   });
   return { ui, calls, state, data, tablet, screen, stage, selection, references };
@@ -379,7 +382,7 @@ test('search selects a saved sequence and failed results locate the original che
   assert.equal(ui.overlay.hidden, true);
 });
 
-test('desktop selection follows explicit step and check clicks, never preview, refresh or playback', async () => {
+test('only Control-click selects a sequence, step or check, independently of preview, refresh or playback', async () => {
   const { ui, selection, state } = panel([{ sequenceId: 'abc', name: 'Order', revision: 3, steps: [
     { type: 'wait', durationMs: 10 },
     { type: 'assert_frame', checks: [
@@ -390,21 +393,40 @@ test('desktop selection follows explicit step and check clicks, never preview, r
   assert.equal(ui.inspector.hidden, false);
   assert.equal(state.target, undefined);
   await ui.list.children[0].onclick();
+  assert.equal(state.target, undefined);
+  ctrlClick(ui.picker);
+  assert.equal(ui.catalog.hidden, true);
+  assert.equal(ui.picker['aria-pressed'], 'true');
   assert.equal(state.target.kind, 'sequence');
   assert.equal(ui.list.children[0]['aria-pressed'], 'true');
-  await ui.list.children[0].onclick();
+  ctrlClick(ui.list.children[0]);
   assert.equal(state.target, null);
   assert.equal(ui.list.children[0]['aria-pressed'], 'false');
   const step = ui.steps.children[1];
   const heading = step.all.find(button => button.className === 'sequence-select');
   heading.onclick();
+  assert.equal(heading['aria-expanded'], 'true');
+  assert.equal(state.target, null);
+  ctrlClick(heading);
+  assert.equal(heading['aria-expanded'], 'true');
   assert.deepEqual(state.target, { kind: 'step', sequenceId: 'abc', revision: 3, stepIndex: 1, dirty: false });
   assert.equal(step.dataset.userSelected, 'true');
   ui.next.onclick();
+  assert.equal(state.target.checkIndex, undefined);
+  ctrlClick(ui.locate);
+  assert.equal(ui.marker.text, '2 · 2');
+  assert.equal(ui.locate['aria-pressed'], 'true');
+  ui.prev.onclick();
+  assert.equal(ui.locate['aria-pressed'], 'false');
+  ui.next.onclick();
+  assert.equal(ui.locate['aria-pressed'], 'true');
   assert.equal(state.target.length, 2);
   assert.equal(state.target[1].checkIndex, 1);
   assert.match(selection['user-selection-label'].text, /Step 2.*Check 2/);
   heading.onclick();
+  assert.equal(state.target.length, 2);
+  ctrlClick(step.all.find(item => item.className === 'sequence-index'));
+  assert.equal(heading['aria-expanded'], 'false');
   assert.equal(step.dataset.userSelected, undefined);
   assert.equal(state.target.checkIndex, 1);
   const checks = step.all.filter(item => item.className === 'sequence-check');
@@ -434,12 +456,12 @@ test('draft positions never publish field values, and save rebinds to the new re
   ] }]);
   await ui.open.onclick();
   const step = ui.steps.children[0];
-  step.all.find(item => item.className === 'sequence-select').onclick();
+  ctrlClick(step.all.find(item => item.className === 'sequence-select'));
   const check = step.all.find(item => item.className === 'sequence-check');
   check.onfocusin();
+  checkTitle(check).onclick();
   assert.equal(state.target.checkIndex, undefined);
-  check.onclick({ target: { closest: () => null } });
-  check.onclick({ target: { closest: () => true } });
+  ctrlClick(checkTitle(check));
   edit(step.all.find(field => field.name === 'expected'), 'unsaved value');
   const dirty = { kind: 'step', sequenceId: 'abc', revision: 1, dirty: true, stepIndex: 0 };
   assert.deepEqual(state.target, [dirty, { ...dirty, checkIndex: 0 }]);
@@ -465,9 +487,9 @@ test('swapping steps and deleting a check or step only changes references to the
   references.select(region, '#3');
   await ui.open.onclick();
   const [wait, step] = ui.steps.children;
-  for (const row of [wait, step]) row.all.find(item => item.className === 'sequence-select').onclick();
+  for (const row of [wait, step]) ctrlClick(row.all.find(item => item.className === 'sequence-select'));
   const [start, end] = step.all.filter(item => item.className === 'sequence-check');
-  const click = item => item.onclick({ target: { closest: () => null } });
+  const click = item => ctrlClick(checkTitle(item));
   click(start);
   click(end);
   click(start);
@@ -494,8 +516,10 @@ test('mixed references survive switching sequences, removing a single chip and u
   const view = { kind: 'view', viewId: 'home' };
   references.select(view, 'Home');
   await ui.open.onclick();
-  const chooseStep = () => ui.steps.children[0].all.find(item => item.className === 'sequence-select').onclick();
+  const chooseStep = () => ctrlClick(ui.steps.children[0].all.find(item => item.className === 'sequence-select'));
   chooseStep();
+  ctrlClick(ui.list.children[1]);
+  assert.equal(ui.name.value, 'a');
   await ui.list.children[1].onclick();
   chooseStep();
   assert.deepEqual(state.target.map(target => target.sequenceId), [undefined, 'a', 'b', 'b']);
@@ -509,4 +533,26 @@ test('mixed references survive switching sequences, removing a single chip and u
   ui.close.onclick();
   await state.changed({ sequenceId: 'b', removed: true });
   assert.deepEqual(state.target, view);
+});
+
+test('Control-click on a different sequence preserves the current draft and leaves the catalog open', async () => {
+  const { ui, state, calls } = panel(['a', 'b'].map(sequenceId => ({
+    sequenceId, name: sequenceId, revision: 5, steps: [{ type: 'wait', durationMs: 30 }],
+  })));
+  await ui.open.onclick();
+  edit(ui.name, 'unsaved');
+  state.confirm = false;
+  ui.picker.onclick();
+  const other = ui.list.children[1];
+  const before = calls.length;
+  ctrlClick(other);
+  assert.deepEqual(state.target, { kind: 'sequence', sequenceId: 'b', revision: 5, dirty: false });
+  assert.equal(ui.catalog.hidden, false);
+  assert.equal(ui.name.value, 'unsaved');
+  assert.equal(calls.length, before);
+  ctrlClick(ui.list.children[0]);
+  assert.deepEqual(state.target.at(-1), { kind: 'sequence', sequenceId: 'a', revision: 5, dirty: true });
+  ctrlClick(other);
+  assert.equal(state.target.sequenceId, 'a');
+  assert.equal(ui.name.value, 'unsaved');
 });

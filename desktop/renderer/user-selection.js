@@ -10,6 +10,7 @@ const userSelection = (() => {
   const limit = 128;
   let active = new Map();
   let syncRevision = 0;
+  let nextId = 1;
 
   function key(target) {
     if (target.kind === 'region') return 'region/' + target.number;
@@ -23,12 +24,12 @@ const userSelection = (() => {
   const current = () => entries().at(-1)?.target ?? null;
   const has = target => active.has(key(target));
 
-  function notify() {
+  function notify(added) {
     const last = current();
-    for (const listener of listeners) listener(last);
+    for (const listener of listeners) listener(last, added);
   }
 
-  function commit(next) {
+  function commit(next, added) {
     if (next.size > limit) {
       badge.hidden = false;
       label.textContent = t('最多选择 {count} 项，请先取消部分选择', { count: limit });
@@ -58,13 +59,18 @@ const userSelection = (() => {
         notify();
       });
     }
-    notify();
+    notify(added);
     return true;
   }
 
   function select(target, name) {
     if (!target) return clear();
-    return commit(new Map(active).set(key(target), { target, name }));
+    const identity = key(target);
+    const existing = active.get(identity);
+    // An editor can reorder steps and rename items while their references
+    // are embedded in multiple drafts. IDs stay local to the renderer.
+    const entry = { id: existing?.id ?? nextId++, target, name };
+    return commit(new Map(active).set(identity, entry), existing ? undefined : target);
   }
 
   function remove(target) {
@@ -82,7 +88,7 @@ const userSelection = (() => {
     for (const item of active.values()) {
       const changed = update(item.target, item.name);
       if (changed === null) continue;
-      const entry = changed ?? item;
+      const entry = changed ? { id: item.id, target: changed.target, name: changed.name } : item;
       next.set(key(entry.target), entry);
     }
     return commit(next);

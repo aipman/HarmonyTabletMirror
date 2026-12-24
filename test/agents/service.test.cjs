@@ -216,12 +216,19 @@ test('a new conversation snapshots rectangle coordinates before the CLI handshak
   await service.connect(target);
   const box = { kind: 'region', number: 1, frameWidth: 400, frameHeight: 800,
     region: { x: 0.2, y: 0.2, width: 0.3, height: 0.4 } };
-  const send = service.send({ ...target, sessionId: randomUUID(), text: 'box', selection: [box] });
+  const selectionLabels = ['标记框 #1'];
+  const text = '我认为【标记框 #1】更适合作为图像识别的目标';
+  assert.throws(() => service.send({ ...target, text, selection: box, selectionLabels: [] }));
+  const send = service.send({ ...target, sessionId: randomUUID(), text, selection: [box], selectionLabels });
   box.region.x = 0.5;
+  selectionLabels[0] = 'different';
   await send;
   const { structuredContent } = await peers[1].call('get_user_selection');
   assert.equal(structuredContent.selection.region.x, 0.2);
   assert.match(peers[1].prompt, /"x":0.2/);
+  assert.match(peers[1].prompt, /"label":"标记框 #1"/);
+  assert.ok(peers[1].prompt.endsWith(text));
+  assert.equal(structuredContent.selection.label, undefined);
 });
 
 test('approval is single-use and cancellation aborts the owning background run only', async t => {

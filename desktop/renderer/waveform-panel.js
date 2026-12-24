@@ -2,14 +2,16 @@
 
 (() => {
   const surface = document.getElementById('audio-waveform');
+  const toggle = document.getElementById('audio-waveform-toggle');
   const context = surface.getContext('2d', { alpha: false });
+  let expanded = true;
   let source;
   let history;
   let timer;
   let lastPacket;
 
   function paint() {
-    if (!history || !surface.clientWidth || !surface.clientHeight) return;
+    if (surface.hidden || !history || !surface.clientWidth || !surface.clientHeight) return;
     const ratio = window.devicePixelRatio || 1;
     const width = Math.round(surface.clientWidth * ratio);
     const height = Math.round(surface.clientHeight * ratio);
@@ -45,17 +47,45 @@
     track(right, 'R', Math.round(height * 0.75), '#7bc8ff');
   }
 
+  function animate() {
+    if (timer || surface.hidden || lastPacket == null || performance.now() - lastPacket > 6050) return;
+    timer = setInterval(() => {
+      paint();
+      if (performance.now() - lastPacket > 6050) {
+        clearInterval(timer);
+        timer = null;
+      }
+    }, 1000 / 30);
+  }
+
+  function updateVisibility() {
+    clearInterval(timer);
+    timer = null;
+    toggle.hidden = !source;
+    surface.hidden = !source || !expanded;
+    toggle.setAttribute('aria-expanded', String(!surface.hidden));
+    toggle.title = t(surface.hidden ? '展开音频轨道' : '折叠音频轨道');
+    toggle.setAttribute('aria-label', toggle.title);
+    if (surface.hidden) {
+      surface.width = 0;
+    } else {
+      paint();
+      animate();
+    }
+  }
+
   function sync() {
     const next = session?.firstFrame && session.screen?.audio && !session.previewPaused && !session.stopping ? session.screen : null;
     if (next === source) return;
     source = next;
-    clearInterval(timer);
-    timer = null;
-    surface.hidden = !source;
+    lastPacket = null;
     history = source ? createAudioWaveform() : null;
-    if (source) paint();
-    else surface.width = 0;
+    updateVisibility();
   }
+  toggle.addEventListener('click', () => {
+    expanded = !expanded;
+    updateVisibility();
+  });
   new ResizeObserver(paint).observe(surface);
   window.addEventListener('preview-changed', sync);
   tablet.audio?.(({ attempt, packet }) => {
@@ -64,13 +94,6 @@
     if (!history) return;
     lastPacket = performance.now();
     history.push(packet, lastPacket);
-    if (timer) return;
-    timer = setInterval(() => {
-      paint();
-      if (performance.now() - lastPacket > 6050) {
-        clearInterval(timer);
-        timer = null;
-      }
-    }, 1000 / 30);
+    animate();
   });
 })();

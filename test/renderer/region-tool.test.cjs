@@ -29,7 +29,7 @@ function preview() {
   const window = node();
   const session = { id: 1, firstFrame: true };
   const stage = node();
-  const canvas = { width: 800, height: 1200, clientWidth: 400, clientHeight: 600, offsetLeft: 10, offsetTop: 0,
+  const canvas = { ...node('canvas'), width: 800, height: 1200, clientWidth: 400, clientHeight: 600, offsetLeft: 10, offsetTop: 0,
     offsetWidth: 400, offsetHeight: 600, blur() {} };
   const store = runInNewContext(source('user-selection.js') + '\n' + source('region-tool.js') + '\nuserSelection;', {
     window, session, stage, canvas, t: translator('zh-CN'),
@@ -37,12 +37,13 @@ function preview() {
     document: { createElement: node, getElementById: get },
     ResizeObserver: class { observe() {} },
     releaseTouch() {}, updateKeyboardFocus() {},
+    isReferenceClick: event => event.ctrlKey,
     point: ({ x, y }) => ({ x, y }),
     pointerDistance: (a, b) => Math.hypot((b.x - a.x) * canvas.clientWidth, (b.y - a.y) * canvas.clientHeight),
   });
   const layer = get('region-layer');
-  function pointer(type, x, y, target = layer) {
-    layer[type]({ target, x, y, button: 0, buttons: 1, pointerId: 9, preventDefault() {} });
+  function pointer(type, x, y, target = layer, ctrlKey = false) {
+    layer[type]({ target, x, y, ctrlKey, button: 0, buttons: 1, pointerId: 9, preventDefault() {} });
   }
   function draw() {
     pointer('pointerdown', 0.75, 0.5);
@@ -65,10 +66,15 @@ test('reverse drags create numbered full-frame references, with independent togg
   const [one, two] = layer.children;
   assert.notDeepEqual(one.children[0].style, two.children[0].style);
   const [number, remove] = one.children[0].children;
-  number.onclick();
+  number.onclick({ ctrlKey: false });
+  assert.equal(one.dataset.selected, 'true');
+  number.onclick({ ctrlKey: true });
   assert.equal(one.dataset.selected, 'false');
   assert.equal(store.current().number, 2);
   pointer('pointerdown', 0.4, 0.3, one);
+  pointer('pointerup', 0.4, 0.3);
+  assert.equal(store.has(first), false);
+  pointer('pointerdown', 0.4, 0.3, one, true);
   pointer('pointerup', 0.4, 0.3);
   assert.equal(store.current(), first);
   remove.onclick();
@@ -76,6 +82,20 @@ test('reverse drags create numbered full-frame references, with independent togg
   assert.equal(layer.children.length, 1);
   draw();
   assert.equal(store.current().number, 3);
+});
+
+test('Control marks one region even when released mid-drag and leaves the toolbar mode off', () => {
+  const { store, layer, tool, pointer, draw } = preview();
+  pointer('pointerdown', 0.1, 0.2, layer, true);
+  pointer('pointermove', 0.2, 0.3);
+  assert.equal(layer.dataset.drawing, 'true');
+  pointer('pointerup', 0.6, 0.8);
+  assert.equal(store.items().length, 1);
+  assert.equal(store.current().region.width, 0.5);
+  assert.equal(tool['aria-pressed'], 'false');
+  assert.equal(layer.dataset.drawing, undefined);
+  draw();
+  assert.equal(store.items().length, 1);
 });
 
 test('tiny drags and interrupted gestures leave no draft or new reference, Escape restores device mode', () => {

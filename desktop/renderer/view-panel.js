@@ -172,6 +172,10 @@
   function markEditor() {
     const viewId = selected()?.viewId;
     const featureId = value('feature');
+    if (viewId) element('selection').dataset.referenceTarget = 'true';
+    else delete element('selection').dataset.referenceTarget;
+    if (viewId && featureId) element('feature').dataset.referenceTarget = 'true';
+    else delete element('feature').dataset.referenceTarget;
     if (viewId && userSelection.has({ kind: 'view', viewId })) element('selection').dataset.userSelected = 'true';
     else delete element('selection').dataset.userSelected;
     if (viewId && featureId && userSelection.has({ kind: 'view', viewId, featureId })) element('feature').dataset.userSelected = 'true';
@@ -588,9 +592,17 @@
   element('kind').addEventListener('change', updateKind);
   element('feature').addEventListener('change', () => {
     loadFeature();
-    if (feature()) selectView(selected(), feature());
-    else markEditor();
+    markEditor();
   });
+  for (const id of ['selection', 'feature']) {
+    const node = element(id);
+    node.addEventListener('click', event => {
+      if (!node.dataset.referenceTarget || !isReferenceClick(event)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      selectView(selected(), id === 'feature' ? feature() : undefined);
+    });
+  }
   element('link-destination').addEventListener('change', () => linkChecks(true));
   element('link-target').addEventListener('change', () => { element('link-state').value = ''; linkChecks(); });
   element('link-expect').addEventListener('change', () => { element('link-expect-state').value = ''; linkChecks(); });

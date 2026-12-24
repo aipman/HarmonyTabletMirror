@@ -22,7 +22,9 @@ const message = z.strictObject({
   text: z.string().trim().min(1).max(16000),
   // The turn's private selection store validates and snapshots each target.
   selection: reference.or(z.array(reference).max(selectionLimit)).nullable().default(null),
-});
+  selectionLabels: z.array(z.string().min(1).max(512)).max(selectionLimit).optional(),
+}).refine(({ selection, selectionLabels }) => !selectionLabels ||
+  selectionLabels.length === (Array.isArray(selection) ? selection.length : Number(!!selection)));
 
 function createAgentService(options) {
   const { locale, emit, locate = findCli } = options;

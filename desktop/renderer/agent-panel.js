@@ -28,6 +28,13 @@
   let settings = true;
   let setupError = '';
   let currentRequest;
+  const editor = createAgentInput(input, {
+    send,
+    changed(draft) {
+      active.draft = draft;
+      el('send').disabled = !canSend();
+    },
+  });
 
   const connected = id => providers.some(tool => tool.id === id && tool.connected);
   const busy = chat => chat.state !== 'ready' || chat.pending || chat.closing;
@@ -73,7 +80,7 @@
 
   function remember() {
     if (!active) return;
-    active.draft = input.value;
+    active.draft = editor.snapshot();
     active.include = include.checked;
     if (visible(active)) active.scroll = atBottom() ? null : history.scrollTop;
   }
@@ -92,7 +99,7 @@
     settings = false;
     el('list').hidden = true;
     el('messages').replaceChildren(chat.messages);
-    input.value = chat.draft;
+    chat.draft = editor.restore(chat.draft);
     include.checked = chat.include;
     reference();
     void loadModels(chat);
@@ -362,7 +369,7 @@
       el('allow').disabled = el('deny').disabled = request.pending || !!active.closing;
     }
     currentRequest = request;
-    input.disabled = !!active.closing;
+    input.inert = !!active.closing;
     el('cancel').hidden = !busy(active);
     el('send').hidden = busy(active);
     el('cancel').disabled = active.closing || !['connecting', 'running'].includes(active.state);
@@ -479,19 +486,26 @@
     }
   }
 
-  function reference() {
+  function reference(added) {
     const entries = userSelection.entries();
+    editor.sync(entries, visible(active) && include.checked ? added : undefined);
+    for (const chat of sessions.values()) if (chat !== active) chat.draft = editor.prune(chat.draft);
     el('reference').hidden = !entries.length;
     el('reference-label').textContent = t('引用 {count} 项', { count: entries.length });
     el('unsaved').hidden = !include.checked || !entries.some(item => item.target.dirty);
     const list = el('reference-items');
     const appended = entries.length > list.childElementCount;
     const scrollTop = list.scrollTop;
-    list.replaceChildren(...entries.map(({ target, name }) => {
+    list.replaceChildren(...entries.map(entry => {
+      const { target, name } = entry;
       const item = document.createElement('span');
       item.className = 'agent-reference-item';
-      const label = document.createElement('span');
-      label.textContent = label.title = name;
+      const label = document.createElement('button');
+      label.type = 'button';
+      label.className = 'agent-reference-insert';
+      label.disabled = !include.checked;
+      label.textContent = name;
+      editor.bind(label, entry);
       const remove = document.createElement('button');
       remove.type = 'button';
       remove.className = 'agent-reference-remove';
@@ -506,9 +520,11 @@
   }
 
   function canSend() {
+    const text = editor.text(editor.snapshot(), include.checked).trim();
+    el('limit').hidden = text.length <= 16000;
     const list = active.models.get(active.provider);
     return !busy(active) && connected(active.provider) && !list?.missing && !list?.preparing &&
-      !list?.prepareFailed && !reasoning(list).missing && !disconnecting.has(active.provider) && !!input.value.trim();
+      !list?.prepareFailed && !reasoning(list).missing && !disconnecting.has(active.provider) && !!text && el('limit').hidden;
   }
 
   async function send() {
@@ -518,9 +534,10 @@
     const list = chat.models.get(provider);
     const { model, choice: effort, selected } = reasoning(list);
     const modelId = list?.choice || (effort ? model?.id : undefined);
-    const draft = input.value;
-    const text = draft.trim();
+    const draft = editor.snapshot();
+    const text = editor.text(draft, include.checked).trim();
     const references = include.checked ? userSelection.entries() : [];
+    const labels = references.map(item => item.name);
     const selection = references.length > 1 ? references.map(item => item.target) : references[0]?.target ?? null;
     const item = append(chat, 'user', text);
     const label = document.createElement('small');
@@ -528,7 +545,6 @@
     if (modelId) label.textContent += ' · ' + modelId;
     if (selected) label.textContent += ' · ' + t('推理强度 · {level}', { level: effortName(selected) });
     if (selection) {
-      const labels = references.map(item => item.name);
       label.title = labels.join('\n');
       label.textContent += ' · ' + (labels.length <= 3 ? labels.join(' · ') : t('引用 {count} 项', { count: labels.length }));
     }
@@ -545,7 +561,8 @@
     input.focus();
     try {
       await tablet.agentSend({
-        sessionId: chat.id, provider, text, selection, ...(modelId && { modelId }), ...(effort && { effort }),
+        sessionId: chat.id, provider, text, selection, ...(selection && { selectionLabels: labels }),
+        ...(modelId && { modelId }), ...(effort && { effort }),
       });
     } catch (failure) {
       item.remove();
@@ -553,8 +570,8 @@
       chat.lastProvider = lastProvider;
       chat.hasHistory = hasHistory;
       chat.state = 'ready';
-      if (!chat.draft) chat.draft = draft;
-      if (chat === active && !input.value) input.value = chat.draft;
+      if (!chat.draft) chat.draft = editor.prune(draft);
+      if (chat === active && !input.value) chat.draft = editor.restore(chat.draft);
       if (!chat.cancelled) fail(chat, failure);
     } finally {
       chat.pending = false;
@@ -710,20 +727,11 @@
     active.include = include.checked;
     reference();
   };
-  userSelection.watch(reference);
-  input.placeholder = t('给 Agent 发消息…');
-  input.addEventListener('input', () => {
-    active.draft = input.value;
-    el('send').disabled = !canSend();
-  });
-  input.addEventListener('keydown', event => {
-    if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229 || event.shiftKey) return;
-    event.preventDefault();
-    if (!event.repeat) void send();
-  });
+  userSelection.watch((_, added) => reference(added));
 
   active = createSession();
   el('messages').append(active.messages);
+  reference();
   render();
   // Keep the latest reply visible when a notice or a narrower panel reduces the viewport.
   history.addEventListener('scroll', () => {

@@ -8,7 +8,7 @@ const { setImmediate: tick } = require('node:timers/promises');
 const { translator } = require('../../desktop/shared/i18n.js');
 
 const source = file => readFileSync(require.resolve('../../desktop/renderer/' + file), 'utf8');
-const script = source('agent-panel.js');
+const script = source('agent-input.js') + '\n' + source('agent-panel.js');
 
 function panel({ opencode = false, locale = 'zh-CN' } = {}) {
   const nodes = new Map();
@@ -16,8 +16,12 @@ function panel({ opencode = false, locale = 'zh-CN' } = {}) {
     return {
       hidden: false, disabled: false, checked: true, value: '', textContent: '', dataset: {}, children: [],
       setAttribute(name, value) { this[name] = value; },
+      toggleAttribute(name, state) { if (state) this[name] = ''; else delete this[name]; },
+      get childNodes() { return this.children; },
+      contains(item) { return item === this || this.children.includes(item); },
+      querySelectorAll(selector) { return this.children.filter(child => '.' + child.className === selector); },
       scrollIntoView() {}, focus() {},
-      remove() { this.parent.children = this.parent.children.filter(child => child !== this); },
+      remove() { if (this.parent) this.parent.children = this.parent.children.filter(child => child !== this); },
       addEventListener(name, listener) { this[name] = listener; },
       replaceChildren(...children) { this.children = []; this.append(...children); },
       append(...children) { for (const child of children) child.parent = this; this.children.push(...children); },
@@ -61,7 +65,28 @@ function panel({ opencode = false, locale = 'zh-CN' } = {}) {
     async agentClose(sessionId) { calls.push(sessionId); },
   };
   const selection = { kind: 'step', sequenceId: 's', revision: 3, stepIndex: 1 };
-  const document = { getElementById: id => nodes.get(id), createElement: node };
+  const cursor = {
+    get rangeCount() { return this.range ? 1 : 0; },
+    getRangeAt() { return this.range; },
+    addRange(range) { this.range = range; },
+    removeAllRanges() { this.range = null; },
+  };
+  const document = {
+    getElementById: id => nodes.get(id), createElement: node, addEventListener() {},
+    getSelection: () => cursor,
+    createTextNode: data => ({ nodeType: 3, data }),
+    createRange: () => ({
+      collapsed: true,
+      get commonAncestorContainer() { return this.startContainer; },
+      setStart(container, offset) { this.startContainer = container; this.startOffset = offset; },
+      setStartBefore(item) { this.setStart(item.parent, item.parent.children.indexOf(item)); },
+      setStartAfter(item) { this.setStart(item.parent, item.parent.children.indexOf(item) + 1); },
+      selectNodeContents(item) { this.setStart(item, item.children.length); },
+      collapse() {},
+      cloneRange() { return { ...this }; },
+      insertNode(item) { item.parent = this.startContainer; item.parent.children.splice(this.startOffset, 0, item); },
+    }),
+  };
   const store = runInNewContext(source('user-selection.js') + '\nuserSelection;', {
     document, tablet: api, t: translator(locale),
   });
@@ -94,7 +119,7 @@ function panel({ opencode = false, locale = 'zh-CN' } = {}) {
     return calls[0].sessionId;
   };
   const emit = (sessionId, event, provider = 'codex') => api.emit({ sessionId, provider, ...event });
-  return { get, api, calls, selection, store, row, switchTo, messages, draft, send, start, emit, window };
+  return { get, api, calls, selection, store, row, switchTo, messages, draft, send, start, emit, window, document };
 }
 
 test('chat references remove individual items without changing an already sent list', async () => {
@@ -122,6 +147,134 @@ test('chat references remove individual items without changing an already sent l
   emit(id, { type: 'state', state: 'ready' });
   await send('重新检查');
   assert.equal(calls.at(-1).selection, null);
+});
+
+test('inline labels follow their reference through edits, independent of their position in the sentence', async () => {
+  const { get, calls, start, store, selection, document } = panel();
+  await start();
+  const input = get('input');
+  input.append(document.createTextNode('我认为'), document.createTextNode('更适合作为图像识别的目标'));
+  const cursor = document.createRange();
+  cursor.setStart(input, 1);
+  document.getSelection().addRange(cursor);
+  const box = { kind: 'region', number: 1, region: { x: 0.2, y: 0.4, width: 0.1, height: 0.2 },
+    frameWidth: 1080, frameHeight: 1920 };
+  store.select(box, '标记框 #1');
+  assert.equal(input.value, '我认为【标记框 #1】更适合作为图像识别的目标');
+  const first = get('reference-items').children[0].children[0];
+  assert.equal(first.draggable, true);
+  first.onclick();
+  const reordered = { ...selection, stepIndex: 2 };
+  store.map(target => target === selection ? { target: reordered, name: '第 3 步' } : undefined);
+  await get('send').onclick();
+  assert.equal(calls.at(-1).text, '我认为【标记框 #1】【第 3 步】更适合作为图像识别的目标');
+  assert.deepEqual(structuredClone(calls.at(-1).selectionLabels), ['第 3 步', '标记框 #1']);
+  assert.deepEqual(structuredClone(calls.at(-1).selection), [reordered, box]);
+  assert.equal(input.value, '');
+  assert.equal(get('reference-items').children.length, 2);
+});
+
+test('deletion arms the adjacent chip, arrows cancel, and held or composing keys never remove it', async () => {
+  const { get, start, store, document, selection } = panel();
+  await start();
+  const input = get('input');
+  const press = (key, options) => input.keydown({ key, preventDefault() {}, ...options });
+  get('reference-items').children[0].children[0].onclick();
+  const token = input.children[0];
+  press('Backspace', { isComposing: true });
+  assert.equal(token.dataset.selected, undefined);
+  press('Backspace');
+  assert.equal(token.dataset.selected, 'true');
+  press('Backspace', { repeat: true });
+  assert.equal(store.has(selection), true);
+  press('ArrowLeft');
+  assert.equal(document.getSelection().range.startOffset, 0);
+  assert.equal(token.dataset.selected, undefined);
+  press('Delete');
+  assert.equal(token.dataset.selected, 'true');
+  press('ArrowRight');
+  assert.equal(document.getSelection().range.startOffset, 1);
+  press('Backspace');
+  press('Backspace');
+  assert.equal(store.has(selection), false);
+  assert.equal(input.value, '');
+  assert.equal(get('reference').hidden, true);
+});
+
+test('drag from the tray to a caret and move the same atom without duplicating its reference', async () => {
+  const { get, start, store, document } = panel();
+  await start();
+  const input = get('input');
+  input.append(document.createTextNode('甲'), document.createTextNode('乙'));
+  const button = get('reference-items').children[0].children[0];
+  function drag(source, offset) {
+    document.caretPositionFromPoint = () => ({ offsetNode: input, offset });
+    const data = new Map();
+    const event = {
+      target: { closest: () => null }, preventDefault() {},
+      dataTransfer: {
+        setData: (key, value) => data.set(key, value), getData: key => data.get(key),
+        get types() { return [...data.keys()]; },
+      },
+    };
+    source.ondragstart(event);
+    input.dragover(event);
+    input.drop(event);
+    source.ondragend();
+    assert.equal(get('reference-items').children[0].children[0], button);
+    assert.equal(store.items().length, 1);
+  }
+  drag(button, 1);
+  assert.equal(input.value, '甲【Sequence / Step 2】乙');
+  drag(input.children[1], 0);
+  assert.equal(input.value, '【Sequence / Step 2】甲乙');
+  input.children[0].remove();
+  input.input();
+  assert.equal(store.items().length, 0);
+  assert.equal(input.value, '甲乙');
+});
+
+test('drafts preserve inline IDs across sessions and never resurrect a revoked reference', async () => {
+  const { get, start, switchTo, store, draft, selection } = panel();
+  const first = await start();
+  draft('检查');
+  get('reference-items').children[0].children[0].onclick();
+  get('new').onclick();
+  const second = get('list').children[0].dataset.id;
+  assert.equal(get('input').value, '');
+  switchTo(first);
+  assert.equal(get('input').value, '检查【Sequence / Step 2】');
+  switchTo(second);
+  store.remove(selection);
+  store.select(selection, '已重新选中的步骤');
+  switchTo(first);
+  assert.equal(get('input').value, '检查');
+});
+
+test('excluding attachments sends only literal text, even when pasted labels look the same', async () => {
+  const { get, calls, start, draft } = panel();
+  await start();
+  draft('【Sequence / Step 2】');
+  get('reference-items').children[0].children[0].onclick();
+  get('include').checked = false;
+  get('include').onchange();
+  await get('send').onclick();
+  assert.equal(calls.at(-1).text, '【Sequence / Step 2】');
+  assert.equal(calls.at(-1).selection, null);
+  assert.equal(calls.at(-1).selectionLabels, undefined);
+});
+
+test('the message limit includes reference labels and does not silently truncate the prompt', async () => {
+  const { get, start, draft } = panel();
+  await start();
+  draft('a'.repeat(16000));
+  assert.equal(get('send').disabled, false);
+  get('reference-items').children[0].children[0].onclick();
+  assert.equal(get('send').disabled, true);
+  assert.equal(get('limit').hidden, false);
+  get('reference-items').children[0].children[1].onclick();
+  assert.equal(get('send').disabled, false);
+  assert.equal(get('limit').hidden, true);
 });
 
 test('setup enables installed agents only, preserves IME input and lets the user omit a selection', async () => {

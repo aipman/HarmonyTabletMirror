@@ -19,10 +19,12 @@
   <script defer src="mcp-panel.js"></script>
   <script defer src="video-output-panel.js"></script>
   <script defer src="plugin-panel.js"></script>
+  <script defer src="reference-mode.js"></script>
   <script defer src="user-selection.js"></script>
   <script defer src="region-tool.js"></script>
   <script defer src="../../node_modules/markdown-it/dist/browser/markdown-it.umd.min.js"></script>
   <script defer src="agent-markdown.js"></script>
+  <script defer src="agent-input.js"></script>
   <script defer src="agent-panel.js"></script>
   <script defer src="sequence-preview.js"></script>
   <script defer src="sequence-panel.js"></script>
@@ -84,6 +86,21 @@
           <div id="view-track"><div id="view-columns"></div></div>
         </div>
       </div>
+      <section id="view-details" aria-label="视图详情" data-i18n-aria>
+        <p id="view-details-empty" data-i18n>选择上方视图，查看识别条件和视图内容。</p>
+        <div id="view-details-heading" hidden></div>
+        <div id="view-details-body" hidden>
+          <p id="view-details-description"></p>
+          <details id="view-conditions" open>
+            <summary><span data-i18n>识别条件</span><span id="view-condition-count"></span></summary>
+            <div id="view-condition-list"></div>
+          </details>
+          <details id="view-contents" open>
+            <summary><span data-i18n>视图内容</span><span id="view-content-count"></span></summary>
+            <div id="view-content-list"></div>
+          </details>
+        </div>
+      </section>
       <p id="view-sidebar-status" role="status"></p>
       <details class="activity-panel" open>
         <summary data-i18n>操作日志</summary>
@@ -159,6 +176,14 @@
           </svg>
         </button>
       </div>
+      <button type="button" id="audio-waveform-toggle" aria-controls="audio-waveform" aria-expanded="false" hidden>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+          stroke-linecap="round" aria-hidden="true">
+          <path d="M2 10v4m4-8v12m4-15v18m4-13v8m4-11v14m4-9v4"/>
+        </svg>
+        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5"
+          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 8 4-4 4 4"/></svg>
+      </button>
       <div id="video-output-monitor" hidden>
         <label><span data-i18n>电脑播放音量</span><input id="video-output-volume" type="range" min="0" max="100" value="100" disabled></label>
         <output id="video-output-level" for="video-output-volume">100%</output>
@@ -287,7 +312,7 @@
         <div id="agent-history" tabindex="0" role="log" aria-label="Agent 对话" data-i18n-aria>
           <div id="agent-welcome">
             <h3 data-i18n>想在设备上做什么？</h3>
-            <p data-i18n>可直接提问，也可框选画面、点选视图和步骤，一次引用多项。再次点击或用引用旁的 × 移除。</p>
+            <p data-i18n>按住 Ctrl 点击视图或步骤，或按住 Ctrl 在画面上拖动框选。可将引用拖到消息中，连续按两次退格键移除。</p>
             <button type="button" id="agent-example" data-i18n>检查当前设备的连接状态</button>
           </div>
           <div id="agent-messages"></div>
@@ -307,7 +332,9 @@
           <p id="agent-unsaved" hidden data-i18n>未保存，仅提供标识和位置。保存后可读取详情。</p>
           </div>
           <p id="agent-context" role="status" hidden data-i18n>发送时会将本对话最近几轮的文字一并发给所选 Agent。新对话不带历史。</p>
-          <textarea id="agent-input" aria-label="发送给 Agent 的消息" data-i18n-aria rows="2" maxlength="16000"></textarea>
+          <div id="agent-input" role="textbox" aria-multiline="true" aria-label="发送给 Agent 的消息"
+            data-i18n-aria contenteditable="plaintext-only"></div>
+          <small id="agent-limit" role="status" hidden data-i18n>消息最多 16000 个字符</small>
           <div class="agent-actions">
             <select id="agent-provider" aria-label="选择 Agent" data-i18n-aria></select>
             <select id="agent-model" aria-label="选择模型" data-i18n-aria disabled></select>

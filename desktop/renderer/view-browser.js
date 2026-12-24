@@ -15,6 +15,10 @@ function createViewBrowser({ chooseApp, chooseView, register, edit, followLink, 
   const matchButton = document.getElementById('view-matches');
   const previous = document.getElementById('view-previous');
   const next = document.getElementById('view-next');
+  const detailsHeading = document.getElementById('view-details-heading');
+  const detailsBody = document.getElementById('view-details-body');
+  const conditions = document.getElementById('view-condition-list');
+  const contents = document.getElementById('view-content-list');
   const devicePicker = document.getElementById('device');
   const english = hmtI18n.translator('en');
   const step = 180;
@@ -141,7 +145,14 @@ function createViewBrowser({ chooseApp, chooseView, register, edit, followLink, 
       const { viewId } = view;
       selectable.push({ button, target: { kind: 'view', viewId, featureId: feature?.featureId } });
       const source = view.appId ? view : views.get(viewId);
-      button.addEventListener('click', () => selectView(source, feature), { capture: true });
+      button.dataset.referenceTarget = 'true';
+      button.title = [button.title, t('按住 Control 或 Ctrl 点击可引用到对话')].filter(Boolean).join('\n');
+      button.addEventListener('click', event => {
+        if (!isReferenceClick(event)) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        selectView(source, feature);
+      }, { capture: true });
     }
 
     function column(key, title, context) {
@@ -194,10 +205,10 @@ function createViewBrowser({ chooseApp, chooseView, register, edit, followLink, 
 
     function viewEntry(list, view, subtitle) {
       const button = row(list, view.name, subtitle, () => chooseView(view.viewId), view.viewId);
-      selectableView(button, view);
       button.dataset.viewId = view.viewId;
       if (current?.viewId === view.viewId) button.setAttribute('aria-current', 'true');
       if (view.description) button.title = view.description;
+      selectableView(button, view);
       highlight(button, view);
     }
 
@@ -251,57 +262,132 @@ function createViewBrowser({ chooseApp, chooseView, register, edit, followLink, 
         if (!items.length) list.append(textNode('p', t('此分组暂无视图')));
         for (const view of items) {
           const type = view.viewType === 'loading' ? t('加载页') : view.viewType === 'logo' ? t('Logo 页') : '';
-          viewEntry(list, view, type || view.description);
+          viewEntry(list, view, type);
         }
       }
       row(list, t('登记视图'), '', () => register(app.appId, ''), 'add').classList.add('view-add');
     }
 
+    function linkedView(list, index, other, title, subtitle) {
+      const button = row(list, title, subtitle, () => followLink(index, other.viewId), other.viewId);
+      button.dataset.linkedView = other.viewId;
+      selectableView(button, other);
+      highlight(button, other);
+      if (other.viewId === trail[index + 1]?.view.viewId) button.setAttribute('aria-current', 'true');
+    }
+
+    // The upper pane represents relationships, not individual actions. Multiple
+    // buttons leading to the same destination share one entry in that direction.
     for (const [index, { view, links }] of trail.entries()) {
+      const outgoing = new Map();
+      const incoming = new Map();
+      for (const link of links) {
+        const forward = link.fromViewId === view.viewId;
+        const other = views.get(forward ? link.toViewId : link.fromViewId);
+        if (other && other.viewId !== view.viewId) (forward ? outgoing : incoming).set(other.viewId, other);
+      }
+      if (!outgoing.size && !incoming.size) continue;
       const list = column('view/' + view.viewId, view.name, view.appId === '@device' ? t('设备视图') : view.appId);
       selectableView(list.previousElementSibling, view);
       highlight(list.previousElementSibling, view);
-      if (view.description) list.append(textNode('p', view.description));
-      section(list, t('视图特征'));
-      const features = view.features.filter(item => !item.targetId);
-      for (const item of features) {
-        const roles = { required: '必要', support: '辅助', draft: '待验证' };
-        const label = viewFeatureLabel(item.kind);
-        const summary = [item.variantOf && t('替代外观'), t(roles[item.role]), item.params.expectedText || item.params.color,
-          templateColorWeightText(item),
-          t(hmtI18n.viewSearchModes[item.params.searchMode ?? 'auto']),
-          t('阈值 {score}%', { score: Math.round(item.params.threshold * 100) })].filter(Boolean).join(' · ');
-        const button = row(list, label, summary, () => edit(view.viewId, item.featureId), item.featureId);
+      for (const [label, neighbors] of [[t('前往'), outgoing], [t('来自'), incoming]]) {
+        if (!neighbors.size) continue;
+        section(list, label);
+        for (const other of neighbors.values()) {
+          const source = other.appId === '@device' ? t('设备视图') : other.appId;
+          linkedView(list, index, other, other.name, view.appId === other.appId ? '' : source);
+        }
+      }
+    }
+
+    function renderDetails(view) {
+      const oldTop = detailsBody.dataset.viewId === view?.viewId ? detailsBody.scrollTop : 0;
+      detailsBody.hidden = detailsHeading.hidden = !view;
+      document.getElementById('view-details-empty').hidden = !!view;
+      detailsHeading.replaceChildren();
+      conditions.replaceChildren();
+      contents.replaceChildren();
+      detailsBody.dataset.viewId = view?.viewId ?? '';
+      if (!view) return;
+
+      const title = textNode('button', view.name);
+      title.type = 'button';
+      title.id = 'view-details-title';
+      title.title = [view.appId === '@device' ? t('设备视图') : view.appId, view.name].join(' / ');
+      title.addEventListener('click', () => edit(view.viewId));
+      selectableView(title, view);
+      highlight(title, view);
+      const manage = textNode('button', t('管理视图'));
+      manage.type = 'button';
+      manage.addEventListener('click', () => edit(view.viewId));
+      detailsHeading.append(title, manage);
+      document.getElementById('view-details-description').textContent = view.description ?? '';
+
+      // Variant appearances belong to one condition. Features bound to a
+      // target locate that target and never participate in view recognition.
+      const groups = new Map();
+      const drafts = [];
+      const targets = new Map();
+      for (const item of view.features) {
+        if (!item.targetId && item.role === 'draft') {
+          drafts.push(item);
+          continue;
+        }
+        const map = item.targetId ? targets : groups;
+        const key = item.targetId ?? item.variantOf ?? item.featureId;
+        if (!map.has(key)) map.set(key, []);
+        map.get(key).push(item);
+      }
+      const roles = { required: '必要', support: '辅助', draft: '待验证' };
+      function showCondition(item) {
+        const params = item.params;
+        const summary = [item.variantOf && t('替代外观'), params.expectedText || params.color,
+          templateColorWeightText(item), t(hmtI18n.viewSearchModes[params.searchMode ?? 'auto']),
+          Number.isFinite(params.threshold) && t('阈值 {score}%', { score: Math.round(params.threshold * 100) })]
+          .filter(Boolean).join(' · ');
+        const button = row(conditions, viewFeatureLabel(item.kind), summary,
+          () => edit(view.viewId, item.featureId), item.featureId);
+        button.dataset.role = item.role;
+        button.dataset.roleLabel = t(roles[item.role]);
+        if (item.variantOf) button.dataset.variantOf = item.variantOf;
         selectableView(button, view, item);
       }
-      if (!features.length) list.append(textNode('p', t('暂无特征')));
-      section(list, t('按钮目标'));
-      for (const target of view.targets) {
-        const variants = view.features.filter(item => item.targetId === target.targetId);
-        const states = new Set(variants.map(item => [item.state, templateColorWeightText(item)].filter(Boolean).join(' ')));
-        const summary = [...states, target.draft && t('待验证')].filter(Boolean).join(' · ');
-        const button = row(list, target.targetId, summary, () => edit(view.viewId, variants[0]?.featureId), target.targetId);
-        selectableView(button, view, variants[0]);
+      document.getElementById('view-condition-count').textContent = groups.size;
+      for (const group of groups.values()) group.forEach(showCondition);
+      if (!groups.size && !drafts.length) conditions.append(textNode('p', t('暂无特征')));
+      if (drafts.length) {
+        section(conditions, t('待验证，暂不参与识别'));
+        drafts.forEach(showCondition);
       }
-      if (!view.targets.length) list.append(textNode('p', t('暂无按钮')));
-      section(list, t('跳转关系'));
+
+      const links = trail.at(-1).links;
+      document.getElementById('view-content-count').textContent = targets.size + links.length;
+      if (targets.size) section(contents, t('按钮目标'));
+      for (const [targetId, variants] of targets) {
+        for (const item of variants) {
+          const label = [targetId, item.state].filter(Boolean).join(' · ');
+          const summary = [viewFeatureLabel(item.kind), item.variantOf && t('替代外观'), templateColorWeightText(item),
+            item.role === 'draft' && t('待验证')].filter(Boolean).join(' · ');
+          const button = row(contents, label, summary, () => edit(view.viewId, item.featureId), item.featureId);
+          button.dataset.targetId = targetId;
+          selectableView(button, view, item);
+        }
+      }
+      if (links.length) section(contents, t('跳转关系'));
       for (const link of links) {
         const outgoing = link.fromViewId === view.viewId;
         const other = views.get(outgoing ? link.toViewId : link.fromViewId);
         if (!other) continue;
         const title = t(outgoing ? '前往 {name}' : '来自 {name}', { name: other.name });
         const scope = other.appId === '@device' ? t('设备视图') : other.appId;
-        const button = row(list, title, [scope, link.action, link.targetId, link.fromState].filter(Boolean).join(' · '),
-          () => followLink(index, other.viewId), other.viewId);
-        button.dataset.linkedView = other.viewId;
-        selectableView(button, other);
-        highlight(button, other);
-        if (other.viewId === trail[index + 1]?.view.viewId) button.setAttribute('aria-current', 'true');
+        const action = [other.appId !== view.appId && scope, link.action, link.targetId, link.fromState].filter(Boolean).join(' · ');
+        linkedView(contents, trail.length - 1, other, title, action);
       }
-      const manage = row(list, t('管理视图'), '', () => edit(view.viewId), 'edit');
-      manage.classList.add('view-add');
+      if (!links.length && !targets.size) contents.append(textNode('p', [t('暂无按钮'), t('暂无跳转')].join(' · ')));
+      detailsBody.scrollTop = oldTop;
     }
 
+    renderDetails(current);
     track.style.width = 'calc(100% + ' + (fragment.childElementCount - 1) * step + 'px)';
     columns.replaceChildren(fragment);
     tree.scrollLeft = oldPosition;

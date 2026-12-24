@@ -64,11 +64,16 @@ function createSequencePreview(el, readRegion, expand, selectCheck) {
     inspector.hidden = overlay.hidden = true;
   }
 
+  function markSelection() {
+    el('locate').setAttribute('aria-pressed', String(!!check?.item.dataset.userSelected));
+  }
+
   function show(row, index = 0, reveal = false) {
     clear();
     if (!row?.checks?.[index] || el('panel').hidden) return;
     current = row;
     check = row.checks[index];
+    markSelection();
     current.item.dataset.preview = check.item.dataset.preview = 'true';
     inspector.hidden = false;
     const label = t('第 {index} 步', { index: row.number.textContent }) + ' · ' +
@@ -103,15 +108,15 @@ function createSequencePreview(el, readRegion, expand, selectCheck) {
   function cycle(direction) {
     const checks = current.checks;
     show(current, (checks.indexOf(check) + direction + checks.length) % checks.length, true);
-    selectCheck(current, check);
     if (!current.fields.hidden) check.item.scrollIntoView({ block: 'nearest' });
   }
   el('prev').addEventListener('click', () => cycle(-1));
   el('next').addEventListener('click', () => cycle(1));
   el('clear').addEventListener('click', clear);
-  el('locate').addEventListener('click', () => {
+  el('locate').dataset.referenceTarget = 'true';
+  el('locate').addEventListener('click', event => {
+    if (isReferenceClick(event)) return selectCheck(current, check);
     const index = current.checks.indexOf(check);
-    selectCheck(current, check);
     expand(current, true, index);
     check.item.scrollIntoView({ block: 'nearest' });
   });
@@ -119,5 +124,5 @@ function createSequencePreview(el, readRegion, expand, selectCheck) {
   observer.observe(screen);
   observer.observe(stage);
   window.addEventListener('preview-changed', layout);
-  return { show, clear, refresh, active: row => current === row };
+  return { show, clear, refresh, markSelection, active: row => current === row };
 }

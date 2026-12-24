@@ -47,7 +47,7 @@
   function markSelection() {
     markCatalog();
     const sequenceId = selected?.sequenceId;
-    mark(el('picker'), userSelection.has({ kind: 'sequence', sequenceId }));
+    mark(el('picker'), userSelection.has({ kind: 'sequence', sequenceId }), el('picker'));
     rows.forEach((row, stepIndex) => {
       const step = { kind: 'step', sequenceId, stepIndex };
       mark(row.item, userSelection.has(step), row.heading);
@@ -55,6 +55,7 @@
         mark(check.item, userSelection.has({ ...step, checkIndex }), check.number);
       });
     });
+    preview.markSelection();
   }
   userSelection.watch(markSelection);
 
@@ -105,10 +106,17 @@
     return item;
   }
 
-  function button(text, task) {
+  function bindReference(item, task, toggle) {
+    item.dataset.referenceTarget = 'true';
+    item.title = t('按住 Control 或 Ctrl 点击可引用到对话');
+    item.addEventListener('click', event => isReferenceClick(event) ? toggle() : task());
+  }
+
+  function button(text, task, toggle) {
     const item = node('button', text);
     item.type = 'button';
-    item.addEventListener('click', task);
+    if (toggle) bindReference(item, task, toggle);
+    else item.addEventListener('click', task);
     return item;
   }
 
@@ -352,18 +360,12 @@
         preview.show(step, Math.min(index, checks.length - 1));
       });
       row.item.addEventListener('focusin', locate);
-      row.item.addEventListener('click', event => {
-        if (checks.includes(row) && !event.target.closest('button, label, input, select, textarea, summary')) {
-          selectItem(step, row);
-          locate();
-        }
-      });
+      bindReference(row.number, locate, () => selectItem(step, row));
       row.number.setAttribute('role', 'button');
       row.number.tabIndex = 0;
       row.number.addEventListener('keydown', event => {
         if (event.key !== 'Enter' && event.key !== ' ') return;
         event.preventDefault();
-        selectItem(step, row);
         locate();
       });
       checks.push(row);
@@ -398,10 +400,10 @@
     fields.className = 'sequence-fields';
     const number = node('span');
     number.className = 'sequence-index';
-    const heading = button(t(types[type]), () => {
-      selectItem(row);
-      expand(row, fields.hidden);
-    });
+    const toggleFields = () => expand(row, fields.hidden);
+    const toggleReference = () => selectItem(row);
+    const heading = button(t(types[type]), toggleFields, toggleReference);
+    bindReference(number, toggleFields, toggleReference);
     heading.className = 'sequence-select';
     const summary = node('small');
     heading.append(summary);
@@ -410,9 +412,6 @@
     const row = { item, number, heading, fields, outcome, read };
     const edit = rebind => { describe(); change(rebind); };
     const { inputs, field, read: readFields } = formFields(fields, () => edit());
-    item.addEventListener('click', event => {
-      if (!event.target.closest('button, label, input, select, textarea, summary, .sequence-check')) selectItem(row);
-    });
     let checks;
     const move = direction => {
       const rebind = captureSelection();
@@ -529,15 +528,17 @@
   function showList() {
     const query = el('search').value.trim().toLowerCase();
     el('picker').textContent = selected?.name || t('选择序列');
-    el('picker').title = el('picker').textContent;
+    el('picker').title = el('picker').textContent + '\n' + t('按住 Control 或 Ctrl 点击可引用到对话');
     const entries = catalog.filter(entry => entry.name.toLowerCase().includes(query)).map(entry => {
       const item = button(entry.name, action(async () => {
         if (!discard()) return;
-        const target = { kind: 'sequence', sequenceId: entry.sequenceId };
-        const before = userSelection.has(target);
         await select(entry.sequenceId);
-        if (userSelection.has(target) === before) selectItem();
-      }));
+      }), () => {
+        // Referencing another sequence must not replace the active editor or discard a draft.
+        if (entry.sequenceId === selected?.sequenceId) return selectItem();
+        const { sequenceId, revision } = entry;
+        userSelection.toggle({ kind: 'sequence', sequenceId, revision, dirty: false }, entry.name);
+      });
       item.dataset.sequenceId = entry.sequenceId;
       item.append(node('small', t('{count} 步', { count: entry.stepCount })));
       item.setAttribute('aria-current', String(entry.sequenceId === selected?.sequenceId));
@@ -749,7 +750,9 @@
 
   el('search').placeholder = t('搜索序列');
   el('search').addEventListener('input', showList);
-  el('picker').addEventListener('click', () => picker(el('catalog').hidden));
+  bindReference(el('picker'), () => picker(el('catalog').hidden), () => {
+    if (selected || dirty) selectItem();
+  });
   el('open').addEventListener('click', async () => {
     if (!panel.hidden) return close();
     panel.hidden = el('splitter').hidden = false;
