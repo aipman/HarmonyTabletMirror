@@ -8,6 +8,11 @@
   const include = el('include');
   const picker = el('provider');
   const modelPicker = el('model');
+  const effortPicker = el('effort');
+  const levels = new Map([
+    ['default', '默认'], ['none', '无'], ['minimal', '极低'], ['low', '低'], ['medium', '中'],
+    ['high', '高'], ['xhigh', '极高'], ['max', '最高'],
+  ]);
   let displayedModels;
   const names = { codex: 'Codex', opencode: 'OpenCode' };
   const states = {
@@ -164,25 +169,82 @@
       ? t('本对话正在使用设备') : t('仍可提问，设备正由「{title}」使用', { title: title(owner) });
   }
 
-  async function loadModels(chat, refresh = false) {
+  async function loadModels(chat, refresh = false, modelId) {
     const { provider } = chat;
     if (chat.state !== 'ready' || chat.closing || !connected(provider)) return;
     const previous = chat.models.get(provider);
-    if (previous && !refresh) return;
-    const pending = { ...previous, loading: true, error: '' };
+    if (previous?.preparing || (previous && !refresh)) return;
+    const choice = modelId || previous?.choice;
+    const effortChoices = previous?.effortChoices || new Map();
+    const pending = { ...previous, choice, loading: true, preparing: !!modelId, error: '' };
     chat.models.set(provider, pending);
-    if (chat === active) renderModels();
+    if (chat === active) render();
     try {
-      const { current, models } = await tablet.agentModels({ sessionId: chat.id, provider });
+      const result = await tablet.agentModels({ sessionId: chat.id, provider, ...(modelId && { modelId }) });
       if (chat.models.get(provider) !== pending) return;
-      const choice = pending.choice;
-      const missing = !!choice && !models.some(item => item.id === choice);
-      chat.models.set(provider, { current, models, choice, missing });
+      if (modelId && result.current !== modelId) throw new Error(t('模型不可用，请重新选择'));
+      const missing = !!choice && !result.models.some(item => item.id === choice);
+      chat.models.set(provider, { ...result, choice, missing, effortChoices });
     } catch (failure) {
       if (chat.models.get(provider) !== pending) return;
-      chat.models.set(provider, { ...previous, loading: false, error: message(failure) });
+      chat.models.set(provider, {
+        ...previous, choice, effortChoices, loading: false, error: message(failure), prepareFailed: !!modelId,
+      });
     }
     if (chat === active && chat.provider === provider) render();
+  }
+
+  function reasoning(list) {
+    const id = list?.choice || list?.current;
+    const model = list?.models?.find(item => item.id === id);
+    const efforts = model?.efforts || [];
+    const choice = list?.effortChoices?.get(id);
+    const selected = efforts.find(item => item.id === choice);
+    return { model, efforts, choice, selected, missing: !!choice && !selected };
+  }
+
+  function effortName(item) {
+    if (item.id === 'ultra' && item.description?.includes('automatic task delegation')) return t('Ultra · 自动委派');
+    if (item.id === 'ultra') return 'Ultra';
+    if (item.id === 'persistent') return 'Persistent';
+    return levels.has(item.id) ? t(levels.get(item.id)) : item.name;
+  }
+
+  function renderEfforts(list) {
+    const { model, efforts, choice, missing } = reasoning(list);
+    const options = [];
+    function add(id, text, disabled = false, description = '') {
+      const option = document.createElement('option');
+      option.value = id;
+      option.textContent = text;
+      option.title = description;
+      option.disabled = disabled;
+      options.push(option);
+    }
+    let value = choice || '';
+    if (list?.preparing || list?.prepareFailed || (!missing && !efforts.length)) {
+      const empty = !model && list?.models?.length ? '先选模型' : '未提供';
+      add('', t(list?.loading ? '读取中…' : list?.prepareFailed ? '请重新选择' : empty));
+      value = '';
+    } else {
+      if (missing) add(choice, t('请重新选择'), true);
+      if (list.dynamicEfforts && efforts.length) {
+        // ACP offers "default" as a real option alongside provider-specific variants.
+        if (!choice) value = efforts.find(item => item.id === list.currentEffort)?.id || '';
+        if (!value) add('', t('默认'), true);
+      } else {
+        const initial = efforts.find(item => item.id === list.initialEffort) ||
+          (list.current && efforts.find(item => item.id === model?.defaultEffort));
+        add('', initial ? t('默认') + ' · ' + effortName(initial) : t('默认'));
+      }
+      for (const item of efforts) add(item.id, effortName(item), false, item.description);
+    }
+    effortPicker.replaceChildren(...options);
+    effortPicker.value = value;
+    const selected = options.find(option => option.value === value);
+    if (missing) effortPicker.title = t('当前模型不支持该推理强度，请重新选择');
+    else if (!efforts.length && model && !list?.loading) effortPicker.title = t('此模型未提供可调节的推理强度');
+    else effortPicker.title = [t('推理强度 · {level}', { level: selected.textContent }), selected.title].filter(Boolean).join('\n');
   }
 
   function renderModels() {
@@ -216,12 +278,16 @@
         options.unshift(unavailable);
       }
       modelPicker.replaceChildren(...options);
+      renderEfforts(list);
     }
     const selected = models.find(item => item.id === (choice || current));
     modelPicker.value = choice || selected?.id || '';
     modelPicker.title = selected && selected.name !== selected.id ? selected.name + ' · ' + selected.id
       : choice || current || t('默认模型');
     modelPicker.disabled = busy(active) || !!loading || (!missing && !models.length);
+    const effort = reasoning(list);
+    effortPicker.disabled = busy(active) || !!loading || !!list?.prepareFailed ||
+      (!effort.missing && !effort.efforts.length);
     const retry = el('model-retry');
     retry.hidden = !list || !!loading || busy(active) || (!error && !!models.length);
     retry.title = error || t('未获取到模型列表，可使用默认模型发送');
@@ -256,7 +322,7 @@
       }));
     }
     picker.value = selected;
-    picker.disabled = busy(active) || !available.length;
+    picker.disabled = busy(active) || !!active.models.get(active.provider)?.preparing || !available.length;
     renderModels();
     el('context').hidden = busy(active) || !selected || !active.hasHistory || active.lastProvider === selected;
   }
@@ -279,7 +345,8 @@
     el('settings').setAttribute('aria-expanded', String(settings));
     el('refresh').disabled = checking;
     el('return').hidden = !hasChats;
-    el('error').textContent = settings ? setupError : active.error;
+    const list = active.models.get(active.provider);
+    el('error').textContent = settings ? setupError : active.error || (list?.prepareFailed ? list.error : '');
     el('error').hidden = !el('error').textContent;
     el('welcome').hidden = !!active.messages.childElementCount;
     renderSessions();
@@ -422,15 +489,18 @@
   }
 
   function canSend() {
-    return !busy(active) && connected(active.provider) && !active.models.get(active.provider)?.missing &&
-      !disconnecting.has(active.provider) && !!input.value.trim();
+    const list = active.models.get(active.provider);
+    return !busy(active) && connected(active.provider) && !list?.missing && !list?.preparing &&
+      !list?.prepareFailed && !reasoning(list).missing && !disconnecting.has(active.provider) && !!input.value.trim();
   }
 
   async function send() {
     if (!canSend()) return;
     const chat = active;
     const { provider, lastProvider, hasHistory } = chat;
-    const modelId = chat.models.get(provider)?.choice;
+    const list = chat.models.get(provider);
+    const { model, choice: effort, selected } = reasoning(list);
+    const modelId = list?.choice || (effort ? model?.id : undefined);
     const draft = input.value;
     const text = draft.trim();
     const selection = include.checked ? userSelection.current() : null;
@@ -438,6 +508,7 @@
     const label = document.createElement('small');
     label.textContent = t('发送给 {agent}', { agent: names[provider] });
     if (modelId) label.textContent += ' · ' + modelId;
+    if (selected) label.textContent += ' · ' + t('推理强度 · {level}', { level: effortName(selected) });
     if (selection) {
       reference();
       const referenceLabel = el('reference-label').textContent;
@@ -455,7 +526,9 @@
     history.scrollTop = history.scrollHeight;
     input.focus();
     try {
-      await tablet.agentSend({ sessionId: chat.id, provider, text, selection, ...(modelId && { modelId }) });
+      await tablet.agentSend({
+        sessionId: chat.id, provider, text, selection, ...(modelId && { modelId }), ...(effort && { effort }),
+      });
     } catch (failure) {
       item.remove();
       if (!chat.messages.childElementCount) chat.title = '';
@@ -586,10 +659,25 @@
   modelPicker.onchange = () => {
     const list = active.models.get(active.provider);
     if (modelPicker.disabled || !list) return;
-    active.models.set(active.provider, { ...list, choice: modelPicker.value || undefined, missing: false });
+    const choice = modelPicker.value || undefined;
+    if (choice && list.dynamicEfforts) return loadModels(active, true, choice);
+    active.models.set(active.provider, { ...list, choice, missing: false, prepareFailed: false });
     render();
   };
-  el('model-retry').onclick = () => loadModels(active, true);
+  effortPicker.onchange = () => {
+    const list = active.models.get(active.provider);
+    if (effortPicker.disabled || !list) return;
+    const { model } = reasoning(list);
+    if (!model) return;
+    if (effortPicker.value) list.effortChoices.set(model.id, effortPicker.value);
+    else list.effortChoices.delete(model.id);
+    active.models.set(active.provider, { ...list });
+    render();
+  };
+  el('model-retry').onclick = () => {
+    const list = active.models.get(active.provider);
+    return loadModels(active, true, list?.prepareFailed ? list.choice : undefined);
+  };
   el('allow').onclick = event => approve(event, true);
   el('deny').onclick = event => approve(event, false);
   el('cancel').onclick = cancel;

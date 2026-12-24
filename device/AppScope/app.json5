@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "com.vibetesting.capture",
     "vendor": "local",
-    "versionCode": 29,
-    "versionName": "1.0.28",
+    "versionCode": 30,
+    "versionName": "1.0.29",
     "icon": "$media:app_icon",
     "label": "$string:app_name"
   }

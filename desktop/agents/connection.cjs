@@ -47,6 +47,7 @@ function createConnection({
   let rpc;
   let adapter;
   let modelRequest;
+  let selectingModel = false;
   let catalog;
   let opening;
   let started = false;
@@ -151,25 +152,53 @@ function createConnection({
     }
   }
 
-  async function models() {
-    if (signal.aborted || !started) throw new Error(t('请等待 Agent 就绪'));
-    if (modelRequest) return modelRequest;
+  function cleanCatalog(result) {
     const valid = value => typeof value === 'string' && value.trim() && value.length <= 512 &&
       !/[\x00-\x1f\x7f]/.test(value) && value === redact(value, server.token);
-    modelRequest = adapter.models().then(result => {
+    const option = ({ id, name, description }) => ({
+      id, name: valid(name) ? name : id, ...(valid(description) && { description }),
+    });
+    const models = result.models.filter(item => valid(item.id)).map(item => {
+      const model = option(item);
+      const efforts = item.efforts?.filter(entry => valid(entry.id)).map(option);
+      if (efforts?.length) {
+        model.efforts = efforts;
+        if (efforts.some(entry => entry.id === item.defaultEffort)) model.defaultEffort = item.defaultEffort;
+      }
+      return model;
+    });
+    const clean = { current: valid(result.current) ? result.current : null, models };
+    if (result.dynamicEfforts) clean.dynamicEfforts = true;
+    if (valid(result.currentEffort)) clean.currentEffort = result.currentEffort;
+    if (valid(result.initialEffort)) clean.initialEffort = result.initialEffort;
+    return clean;
+  }
+
+  async function models(modelId) {
+    if (signal.aborted || !started) throw new Error(t('请等待 Agent 就绪'));
+    if (modelId && (turn || modelRequest)) throw new Error(t('请先结束当前操作'));
+    if (modelRequest) return modelRequest;
+    selectingModel = !!modelId;
+    modelRequest = (async () => {
+      if (modelId) {
+        catalog ??= cleanCatalog(await adapter.models());
+        signal.throwIfAborted();
+        if (!catalog.dynamicEfforts || !catalog.models.some(item => item.id === modelId)) {
+          throw new Error('模型不可用，请重新选择');
+        }
+      }
+      const result = await adapter.models(modelId);
       signal.throwIfAborted();
-      const models = result.models.filter(item => valid(item.id))
-        .map(({ id, name }) => ({ id, name: valid(name) ? name : id }));
-      catalog = { current: valid(result.current) ? result.current : null, models };
+      catalog = cleanCatalog(result);
       return catalog;
-    }).catch(error => {
+    })().catch(error => {
       throw new Error(redact(t(error.message), server.token).slice(0, 600));
-    }).finally(() => { modelRequest = null; });
+    }).finally(() => { modelRequest = null; selectingModel = false; });
     return modelRequest;
   }
 
   function send(input, history, complete) {
-    if (turn || signal.aborted || !started) throw new Error(t('请等待 Agent 就绪'));
+    if (turn || selectingModel || signal.aborted || !started) throw new Error(t('请等待 Agent 就绪'));
     const cancel = new AbortController();
     const context = turnContext(input, mirror, locale, AbortSignal.any([cancel.signal, signal]));
     let reply = '';
@@ -187,14 +216,16 @@ function createConnection({
     void (async () => {
       try {
         // A new conversation may have picked a model before its CLI was started.
-        if (input.modelId) {
+        if (input.modelId || input.effort) {
           const available = catalog || await models();
           current.signal.throwIfAborted();
-          if (!available.models.some(model => model.id === input.modelId)) {
-            throw new Error('模型不可用，请重新选择');
+          const model = available.models.find(item => item.id === (input.modelId || available.current));
+          if (!model) throw new Error('模型不可用，请重新选择');
+          if (input.effort && !model.efforts?.some(item => item.id === input.effort)) {
+            throw new Error('当前模型不支持该推理强度，请重新选择');
           }
         }
-        await adapter.send(carry + context.prompt, input.modelId);
+        await adapter.send(carry + context.prompt, input.modelId, input.effort);
       } catch (error) {
         if (!current.signal.aborted) {
           cancel.abort();

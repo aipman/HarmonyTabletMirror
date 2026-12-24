@@ -425,3 +425,114 @@ test('a late model list cannot overwrite another agent or survive disconnect', a
   await get('codex').onclick();
   assert.ok(!get('model').children.some(item => item.value === 'old'));
 });
+
+test('reasoning belongs to a single conversation, agent and model and never changes the user prompt', async () => {
+  const { get, api, calls, emit, start, send, switchTo, messages } = panel({ opencode: true });
+  const efforts = ['low', 'high'].map(id => ({ id, name: id }));
+  api.agentModels = async () => ({
+    current: 'full', initialEffort: 'low',
+    models: [
+      { id: 'full', name: 'Full', efforts, defaultEffort: 'high' },
+      { id: 'small', name: 'Small', efforts: [efforts[0]], defaultEffort: 'low' },
+      { id: 'plain', name: 'Plain' },
+    ],
+  });
+  const first = await start();
+  const field = get('effort');
+  assert.equal(field.value, '');
+  assert.equal(field.children[0].textContent, '默认 · 低');
+  field.value = 'high';
+  field.onchange();
+  await send('original');
+  assert.equal(calls.at(-1).modelId, 'full');
+  assert.equal(calls.at(-1).effort, 'high');
+  assert.equal(calls.at(-1).text, 'original');
+  assert.match(messages().lastElementChild.children[0].textContent, /推理强度 · 高/);
+  assert.ok(field.disabled);
+  emit(first, { type: 'state', state: 'ready' });
+  await tick();
+  get('model').value = 'small';
+  get('model').onchange();
+  assert.deepEqual(field.children.map(item => item.value), ['', 'low']);
+  get('model').value = 'plain';
+  get('model').onchange();
+  assert.equal(field.disabled, true);
+  get('model').value = 'full';
+  get('model').onchange();
+  assert.equal(field.value, 'high');
+  await get('opencode').onclick();
+  assert.equal(field.value, '');
+  get('provider').value = 'codex';
+  get('provider').onchange();
+  assert.equal(field.value, 'high');
+  get('new').onclick();
+  await tick();
+  assert.equal(field.value, '');
+  switchTo(first);
+  assert.equal(field.value, 'high');
+  field.value = '';
+  field.onchange();
+  await send('reset');
+  assert.ok(!Object.hasOwn(calls.at(-1), 'effort'));
+});
+
+test('OpenCode waits for model-specific reasoning choices and blocks unconfirmed requests', async () => {
+  const { get, api, calls, start, draft } = panel({ opencode: true, locale: 'en' });
+  await start();
+  const waiting = Promise.withResolvers();
+  const makeList = (current, currentEffort) => ({
+    dynamicEfforts: true, current, currentEffort,
+    models: [{ id: 'fast', name: 'Fast' }, { id: 'pro', name: 'Pro', ...(current === 'pro' && {
+      efforts: [{ id: 'deep', name: 'Deep mode' }, { id: 'default', name: 'Default' }],
+    }) }],
+  });
+  api.agentModels = ({ modelId }) => modelId ? waiting.promise : Promise.resolve(makeList('fast'));
+  await get('opencode').onclick();
+  const model = get('model');
+  const field = get('effort');
+  assert.equal(field.disabled, true);
+  draft('before first message');
+  model.value = 'pro';
+  const pending = model.onchange();
+  assert.ok(field.disabled && get('send').disabled);
+  waiting.resolve(makeList('fast'));
+  await pending;
+  assert.ok(get('send').disabled);
+  assert.equal(get('model-retry').hidden, false);
+  api.agentModels = async ({ modelId }) => makeList(modelId, 'default');
+  await get('model-retry').onclick();
+  assert.equal(field.value, 'default');
+  assert.equal(field.children[0].textContent, 'Deep mode');
+  field.value = 'deep';
+  field.onchange();
+  model.value = 'fast';
+  await model.onchange();
+  assert.equal(field.disabled, true);
+  model.value = 'pro';
+  await model.onchange();
+  assert.equal(field.value, 'deep');
+  await get('send').onclick();
+  assert.equal(calls.at(-1).effort, 'deep');
+  assert.equal(calls.at(-1).modelId, 'pro');
+  assert.equal(calls.at(-1).text, 'before first message');
+});
+
+test('a removed reasoning level requires re-selection before sending again', async () => {
+  const { get, api, emit, start, send, draft } = panel();
+  api.agentModels = async () => ({ current: 'm', models: [{ id: 'm', name: 'M', efforts: [{ id: 'high', name: 'High' }] }] });
+  const id = await start();
+  const effort = get('effort');
+  effort.value = 'high';
+  effort.onchange();
+  await send('one');
+  api.agentModels = async () => ({ current: 'm', models: [{ id: 'm', name: 'M' }] });
+  emit(id, { type: 'state', state: 'ready' });
+  await tick();
+  draft('another');
+  assert.equal(get('send').disabled, true);
+  assert.equal(effort.disabled, false);
+  assert.equal(effort.children[0].disabled, true);
+  effort.value = '';
+  effort.onchange();
+  assert.equal(get('send').disabled, false);
+});

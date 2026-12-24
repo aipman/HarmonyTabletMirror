@@ -131,6 +131,99 @@ test('Codex prefers the confirmed model and leaves the previous model on a rejec
   assert.equal((await rejected.adapter.models()).current, 'previous');
 });
 
+function reasoningFixture(overrides = {}) {
+  return fixture({
+    threadInfo: { model: 'full' },
+    list: () => ({ data: [
+      {
+        model: 'full', defaultReasoningEffort: 'medium',
+        supportedReasoningEfforts: [
+          { reasoningEffort: 'medium' }, { reasoningEffort: 'high', description: options.token },
+          { reasoningEffort: 'ultra', description: 'Delegates tasks automatically' },
+          { reasoningEffort: 'high' }, { reasoningEffort: '' }, { reasoningEffort: 1 }, null,
+          { reasoningEffort: options.token }, { reasoningEffort: 'high\ninvalid' },
+        ],
+      },
+      { model: 'fast', defaultReasoningEffort: 'low', supportedReasoningEfforts: [{ reasoningEffort: 'low' }] },
+      { model: 'legacy' },
+    ] }),
+    started: { turn: { id: 'one', status: 'completed' } },
+    ...overrides,
+  });
+}
+
+test('Codex reads effort levels per model without inventing options or overriding CLI defaults', async () => {
+  const { adapter, calls } = reasoningFixture();
+  await adapter.start();
+  const catalog = await adapter.models();
+  assert.equal(catalog.currentEffort, 'medium');
+  assert.equal(catalog.initialEffort, undefined);
+  assert.deepEqual(catalog.models[0].efforts, [
+    { id: 'medium', name: 'medium' }, { id: 'high', name: 'high' },
+    { id: 'ultra', name: 'ultra', description: 'Delegates tasks automatically' },
+  ]);
+  assert.equal(catalog.models[0].defaultEffort, 'medium');
+  assert.deepEqual(catalog.models[2], { id: 'legacy', name: 'legacy' });
+  await adapter.send('default');
+  assert.equal(Object.hasOwn(calls.at(-1).params, 'effort'), false);
+  await adapter.send('no levels', 'legacy');
+  assert.equal(Object.hasOwn(calls.at(-1).params, 'effort'), false);
+  const before = calls.length;
+  await assert.rejects(adapter.send('invalid', 'fast', 'high'), /不支持该推理强度/);
+  assert.equal(calls.length, before);
+});
+
+test('Codex restores each model default after a sticky override and refuses an ambiguous reset', async () => {
+  const { adapter, calls } = reasoningFixture();
+  await adapter.start();
+  await adapter.models();
+  await adapter.send('specific', undefined, 'ultra');
+  assert.deepEqual(calls.at(-1).params, { threadId: 'thread', input: [{ type: 'text', text: 'specific' }], effort: 'ultra' });
+  assert.equal((await adapter.models()).currentEffort, 'ultra');
+  const before = calls.length;
+  await assert.rejects(adapter.send('unsupported reset', 'legacy'), /无法恢复默认/);
+  assert.equal(calls.length, before);
+  await adapter.send('switch', 'fast');
+  assert.equal(calls.at(-1).params.effort, 'low');
+  await adapter.send('switch back', 'full');
+  assert.equal(calls.at(-1).params.effort, 'medium');
+  assert.equal((await adapter.models()).currentEffort, 'medium');
+});
+
+test('Codex uses the target default if it cannot handle the configured effort, then restores the preference', async () => {
+  const { adapter, calls } = reasoningFixture({ threadInfo: { model: 'full', reasoningEffort: 'ultra' } });
+  await adapter.start();
+  await adapter.models();
+  await adapter.send('initial', 'full');
+  assert.equal(Object.hasOwn(calls.at(-1).params, 'effort'), false);
+  await adapter.send('switch', 'fast');
+  assert.equal(calls.at(-1).params.effort, 'low');
+  await adapter.send('return', 'full');
+  assert.equal(calls.at(-1).params.effort, 'ultra');
+  await adapter.send('unchanged');
+  assert.equal(Object.hasOwn(calls.at(-1).params, 'effort'), false);
+});
+
+test('Codex restores the initial CLI effort after cancellation and ignores rejected changes', async () => {
+  const threadInfo = { model: 'full', reasoningEffort: 'high' };
+  const { adapter, calls, end } = reasoningFixture({ threadInfo, started: undefined });
+  await adapter.start();
+  assert.equal((await adapter.models()).initialEffort, 'high');
+  const first = adapter.send('run', 'full', 'medium');
+  await adapter.cancel();
+  end('interrupted');
+  await assert.rejects(first, { name: 'AbortError' });
+  const next = adapter.send('reset');
+  assert.equal(calls.at(-1).params.effort, 'high');
+  end('completed', 'two');
+  await next;
+  const rejected = reasoningFixture({ threadInfo, started: { turn: { id: 'failed', status: 'failed' } } });
+  await rejected.adapter.start();
+  await rejected.adapter.models();
+  await assert.rejects(rejected.adapter.send('fail', 'full', 'ultra'));
+  assert.equal((await rejected.adapter.models()).currentEffort, 'high');
+});
+
 test('Codex streams only user-visible messages and tool names and reuses the thread', async () => {
   const { adapter, calls, events, rpc, end } = fixture();
   await adapter.start();

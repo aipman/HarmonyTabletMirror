@@ -108,11 +108,122 @@ function configOptions(currentValue) {
   ];
 }
 
+function withEffort(model, currentValue = 'low', ids = ['low', 'deep', 'default']) {
+  return { configOptions: [
+    ...configOptions(model),
+    { type: 'select', id: 'speed', category: 'speed', currentValue: 'fast', options: [{ value: 'fast' }] },
+    { type: 'select', id: 'thinking', category: 'thought_level', currentValue,
+      options: [{ group: 'levels', name: 'Levels', options: ids.map(value => ({ value, name: value.toUpperCase() })) }] },
+  ] };
+}
+
+test('OpenCode discovers model-specific reasoning levels before the first prompt and can restore default', async () => {
+  const session = { sessionId, configOptions: configOptions('a/model') };
+  const { adapter, requests, rpc } = fixture({ session, select: ({ configId, value }) =>
+    configId === 'picker' ? withEffort(value) : withEffort('b/model', value) });
+  await adapter.start();
+  assert.equal((await adapter.models()).dynamicEfforts, true);
+  const result = await adapter.models('b/model');
+  assert.equal(result.current, 'b/model');
+  assert.equal(result.currentEffort, 'low');
+  assert.equal(result.models[0].efforts, undefined);
+  assert.equal(result.models[1].defaultEffort, 'default');
+  assert.deepEqual(result.models[1].efforts, [
+    { id: 'low', name: 'LOW' }, { id: 'deep', name: 'DEEP' }, { id: 'default', name: 'DEFAULT' },
+  ]);
+  assert.deepEqual(requests.slice(2).map(r => r.params.value), ['b/model']);
+  for (const effort of ['deep', 'default']) {
+    const sent = adapter.send('question', 'b/model', effort);
+    assert.deepEqual(requests.at(-1).params, { sessionId, configId: 'thinking', value: effort });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(requests.at(-1).method, 'session/prompt');
+    assert.deepEqual(requests.at(-1).params.prompt, [{ type: 'text', text: 'question' }]);
+    rpc.finish();
+    await sent;
+    assert.equal((await adapter.models()).currentEffort, effort);
+  }
+  rpc.update({ sessionUpdate: 'config_option_update', configOptions: configOptions('a/model') });
+  assert.equal((await adapter.models()).currentEffort, undefined);
+  await assert.rejects(adapter.send('question', 'a/model', 'deep'), /强度不可用/);
+});
+
+test('OpenCode selects model before effort and keeps the original level if ACP offers no default', async () => {
+  const session = { sessionId, ...withEffort('a/model') };
+  const { adapter, requests, rpc } = fixture({ session, select: ({ configId, value }) =>
+    withEffort('b/model', configId === 'picker' ? 'off' : value, ['off', 'on']) });
+  await adapter.start();
+  const sent = adapter.send('question', 'b/model', 'on');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(requests.slice(2, 4).map(r => r.params.value), ['b/model', 'on']);
+  rpc.finish();
+  await sent;
+  const result = await adapter.models();
+  assert.equal(result.currentEffort, 'on');
+  assert.equal(result.models[1].defaultEffort, 'off');
+  await assert.rejects(adapter.send('question', 'b/model', 'deep'), /强度不可用/);
+});
+
+test('OpenCode handles an uncategorized effort selector and never treats speed or mode as reasoning', async () => {
+  const session = { sessionId, ...withEffort('a/model') };
+  const selector = session.configOptions.at(-1);
+  delete selector.category;
+  selector.id = 'effort';
+  const { adapter, requests, rpc } = fixture({ session });
+  await adapter.start();
+  const sent = adapter.send('hello', undefined, 'low');
+  assert.equal(requests.at(-1).method, 'session/prompt');
+  rpc.finish();
+  await sent;
+  selector.category = 'speed';
+  rpc.update({ sessionUpdate: 'config_option_update', configOptions: session.configOptions });
+  const result = await adapter.models();
+  assert.equal(result.currentEffort, undefined);
+  assert.ok(result.models.every(model => !model.efforts));
+  await assert.rejects(adapter.send('question', undefined, 'low'), /强度不可用/);
+});
+
+test('OpenCode never prompts on refused, unconfirmed or conflicted reasoning choices', async () => {
+  const session = { sessionId, ...withEffort('a/model') };
+  for (const select of [() => ({}), () => session, () => withEffort('b/model', 'deep'),
+    () => withEffort('a/model', 'deep', ['low']), () => { throw new Error('refused'); }]) {
+    const { adapter, requests } = fixture({ session, select });
+    await adapter.start();
+    await assert.rejects(adapter.send('question', 'a/model', 'deep'), /未确认|refused/);
+    assert.deepEqual(requests.slice(2).map(r => r.method), ['session/set_config_option']);
+  }
+  const { adapter, requests, rpc } = fixture({ session, select: () => withEffort('a/model', 'deep') });
+  await adapter.start();
+  const sent = adapter.send('question', 'a/model', 'deep');
+  rpc.update({ sessionUpdate: 'config_option_update', ...withEffort('a/model', 'low') });
+  await assert.rejects(sent, /未确认/);
+  assert.equal((await adapter.models()).currentEffort, 'low');
+  assert.equal(requests.at(-1).method, 'session/set_config_option');
+});
+
+test('OpenCode prevents concurrent model preparation and honors cancellation during effort configuration', async () => {
+  const session = { sessionId, ...withEffort('a/model') };
+  const pending = Promise.withResolvers();
+  const { adapter, requests, notifications } = fixture({ session, select: ({ configId, value }) =>
+    configId === 'picker' ? withEffort(value) : pending.promise });
+  await adapter.start();
+  const preparing = adapter.models('b/model');
+  await assert.rejects(adapter.send('question', 'a/model'), /正在处理/);
+  await preparing;
+  const sent = adapter.send('question', 'b/model', 'deep');
+  await assert.rejects(adapter.models('a/model'), /正在处理/);
+  await adapter.cancel();
+  pending.resolve(withEffort('b/model', 'deep'));
+  await assert.rejects(sent, { name: 'AbortError' });
+  assert.equal(requests.at(-1).method, 'session/set_config_option');
+  assert.deepEqual(notifications, []);
+});
+
 test('OpenCode switches by provider-qualified ID before prompting and tracks config updates while idle', async () => {
   const session = { sessionId, configOptions: configOptions('a/model') };
   const { adapter, requests, rpc } = fixture({ session, select: ({ value }) => ({ configOptions: configOptions(value) }) });
   await adapter.start();
   assert.deepEqual(await adapter.models(), {
+    dynamicEfforts: true,
     current: 'a/model', models: [{ id: 'a/model', name: 'A / Model' }, { id: 'b/model', name: 'B / Model' }],
   });
   const sent = adapter.send('hello', 'b/model');
@@ -160,7 +271,9 @@ test('OpenCode stops if config updates conflict with a pending model switch', as
     }],
   });
   await assert.rejects(sent, /未确认/);
-  assert.deepEqual(await adapter.models(), { current: 'c/model', models: [{ id: 'c/model', name: 'C' }] });
+  assert.deepEqual(await adapter.models(), {
+    dynamicEfforts: true, current: 'c/model', models: [{ id: 'c/model', name: 'C' }],
+  });
   assert.equal(requests.at(-1).method, 'session/set_config_option');
 });
 

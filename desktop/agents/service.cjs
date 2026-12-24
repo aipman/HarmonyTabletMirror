@@ -11,10 +11,12 @@ const providers = {
   opencode: { name: 'OpenCode', ...require('./opencode.cjs') },
 };
 const sessionKey = z.string().uuid();
+const optionId = z.string().min(1).max(512).regex(/^[^\x00-\x1f\x7f]+$/).refine(id => !!id.trim());
 const message = z.strictObject({
   sessionId: sessionKey,
   provider: z.string(),
-  modelId: z.string().min(1).max(512).regex(/^[^\x00-\x1f\x7f]+$/).optional(),
+  modelId: optionId.optional(),
+  effort: optionId.optional(),
   text: z.string().trim().min(1).max(16000),
   selection: z.object({}).passthrough().nullable().default(null),
 });
@@ -153,23 +155,34 @@ function createAgentService(options) {
     }
   }
 
-  async function models({ sessionId, provider }) {
+  async function models({ sessionId, provider, modelId }) {
     if (!sessionKey.safeParse(sessionId).success) throw new Error(t('会话标识无效'));
     checkProvider(provider);
     if (!connected.has(provider)) throw new Error(t('请先接入所选 Agent'));
-    // A blank conversation has no process yet. Share only the list, never
-    // another conversation's selected model or thread.
+    // ACP exposes effort choices only for its selected model. An explicit
+    // selection must run on this conversation's own private connection.
+    if (modelId !== undefined) {
+      if (!optionId.safeParse(modelId).success) throw new Error(t('模型不可用，请重新选择'));
+      if (!sessions.get(sessionId)?.links.has(provider)) await dispatch({ sessionId, provider });
+      const session = sessions.get(sessionId);
+      if (!session?.links.has(provider)) throw new Error(t('会话已关闭'));
+      if (session.active) throw new Error(t('请先结束当前操作'));
+    }
     const own = sessions.get(sessionId);
     if (!own?.links.has(provider) && modelChoices.has(provider)) {
-      return { current: null, models: modelChoices.get(provider) };
+      return modelChoices.get(provider);
     }
     const source = own?.links.has(provider) ? own : [...sessions.values()].find(s => s.links.has(provider));
     if (!source) return { current: null, models: [] };
     const connection = source.links.get(provider);
-    const result = await connection.models();
+    const result = await connection.models(modelId);
     if (!current(source) || source.links.get(provider) !== connection) throw new Error(t('会话已关闭'));
-    if (result.models.length) modelChoices.set(provider, result.models);
-    return source === own ? result : { current: null, models: result.models };
+    // Do not leak session preferences into a blank conversation.
+    const choices = result.dynamicEfforts
+      ? { current: null, dynamicEfforts: true, models: result.models.map(({ id, name }) => ({ id, name })) }
+      : { current: null, models: result.models };
+    if (result.models.length) modelChoices.set(provider, choices);
+    return source === own ? result : choices;
   }
 
   function send(input) {

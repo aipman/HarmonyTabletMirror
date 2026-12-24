@@ -42,15 +42,19 @@ function createAdapter({ rpc, cwd, url, token, emit, approve }) {
   let threadId;
   let modelProvider;
   let currentModel = null;
+  let catalog = new Map();
+  let initialEffort;
+  let threadEffort;
   let tools;
   let active;
   let closed;
   const redact = text => token ? text.replaceAll(token, '[redacted]') : text;
+  const validLevel = id => typeof id === 'string' && id.trim() && !/[\x00-\x1f\x7f]/.test(id) && safeText(id, token) === id;
 
   async function start() {
     await rpc.request('initialize', { clientInfo: { name, title: productName, version } });
     rpc.notify('initialized', {});
-    const { thread, sandbox, model, modelProvider: provider } = await rpc.request('thread/start', {
+    const { thread, sandbox, model, modelProvider: provider, reasoningEffort } = await rpc.request('thread/start', {
       cwd, ephemeral: true, sandbox: 'read-only', approvalPolicy: 'on-request', approvalsReviewer: 'user',
     });
     if (!thread?.id) throw new Error('Codex 未返回会话 ID');
@@ -59,7 +63,12 @@ function createAdapter({ rpc, cwd, url, token, emit, approve }) {
     threadId = thread.id;
     modelProvider = provider;
     currentModel = typeof model === 'string' && model.trim() ? model : null;
+    const configured = reasoningEffort ?? thread.reasoningEffort;
+    if (validLevel(configured)) initialEffort = threadEffort = configured;
   }
+
+  const supports = (model, effort) => model?.efforts?.some(option => option.id === effort);
+  const defaultFor = model => supports(model, initialEffort) ? initialEffort : model?.defaultEffort;
 
   async function models() {
     if (closed) throw closed;
@@ -76,14 +85,34 @@ function createAdapter({ rpc, cwd, url, token, emit, approve }) {
         const id = entry?.model ?? entry?.id;
         if (entry?.hidden || typeof id !== 'string' || !id.trim() || choices.has(id)) continue;
         const name = typeof entry.displayName === 'string' && entry.displayName.trim() ? entry.displayName : id;
-        choices.set(id, { id, name });
+        const model = { id, name };
+        const levels = new Map();
+        for (const item of Array.isArray(entry.supportedReasoningEfforts) ? entry.supportedReasoningEfforts : []) {
+          const level = item?.reasoningEffort;
+          if (!validLevel(level) || levels.has(level)) continue;
+          const option = { id: level, name: level };
+          const description = item.description;
+          if (typeof description === 'string' && description.trim() && safeText(description, token, 512) === description) {
+            option.description = description;
+          }
+          levels.set(level, option);
+        }
+        if (levels.size) model.efforts = [...levels.values()];
+        if (levels.has(entry.defaultReasoningEffort)) model.defaultEffort = entry.defaultReasoningEffort;
+        choices.set(id, model);
       }
       if (!nextCursor) break;
       if (typeof nextCursor !== 'string' || cursors.has(nextCursor)) throw new Error('Codex 模型列表无效');
       cursors.add(nextCursor);
       params.cursor = nextCursor;
     }
-    return { current: currentModel, models: [...choices.values()] };
+    catalog = choices;
+    const model = catalog.get(currentModel);
+    const currentEffort = supports(model, threadEffort) ? threadEffort : defaultFor(model);
+    return {
+      current: currentModel, models: [...catalog.values()],
+      ...(initialEffort && { initialEffort }), ...(currentEffort && { currentEffort }),
+    };
   }
 
   function finish(turn, error) {
@@ -111,6 +140,7 @@ function createAdapter({ rpc, cwd, url, token, emit, approve }) {
     // value when a later message has no model of its own.
     if (typeof model === 'string' && model.trim()) turn.model = model;
     if (turn.model) currentModel = turn.model;
+    if (turn.effort) threadEffort = turn.effort;
   }
 
   function itemEvent(turn, item, done) {
@@ -185,13 +215,26 @@ function createAdapter({ rpc, cwd, url, token, emit, approve }) {
     return { decision: accepted === true && current() ? 'accept' : 'decline' };
   });
 
-  async function send(text, modelId) {
+  async function send(text, modelId, effort) {
     if (closed) throw closed;
     if (!threadId || active) throw new Error('Codex 会话尚未就绪或正在执行');
     return new Promise((resolve, reject) => {
       const params = { threadId, input: [{ type: 'text', text }] };
       if (typeof modelId === 'string' && modelId.trim()) params.model = modelId;
-      const turn = { resolve, reject, streamed: new Set(), files: new Map(), model: params.model };
+      const model = catalog.get(params.model || currentModel);
+      const overridden = threadEffort !== initialEffort;
+      const switching = params.model && params.model !== currentModel;
+      if (effort) {
+        if (!supports(model, effort)) throw new Error('当前模型不支持该推理强度，请重新选择');
+        params.effort = effort;
+      } else if (threadEffort && (overridden || switching)) {
+        // Codex keeps the previous effort across model changes, even for
+        // effort: null. Restore the initial CLI preference or this model's default.
+        const fallback = defaultFor(model);
+        if (!fallback && overridden) throw new Error('Codex 无法恢复默认推理强度，请选择具体档位或新建会话');
+        if (fallback && fallback !== threadEffort) params.effort = fallback;
+      }
+      const turn = { resolve, reject, streamed: new Set(), files: new Map(), model: params.model, effort: params.effort };
       active = turn;
       turn.started = rpc.request('turn/start', params)
         .then(({ turn: result, model }) => {

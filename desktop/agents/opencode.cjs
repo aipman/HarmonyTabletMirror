@@ -23,24 +23,43 @@ function handleError(error) {
   throw error;
 }
 
-function modelOptions({ configOptions, models } = {}) {
-  // Older ACP servers use session.models instead of a select config option.
-  const selector = Array.isArray(configOptions) && configOptions.find(option =>
-    option?.type === 'select' && typeof option.id === 'string' && option.id &&
-    (option.category === 'model' || (!option.category && option.id === 'model')));
-  const current = selector ? selector.currentValue : models?.currentModelId;
-  const options = selector ? selector.options : models?.availableModels;
+function selector(options, category, fallbackId = category) {
+  return Array.isArray(options) && options.find(option =>
+    option?.type === 'select' && typeof option.id === 'string' && option.id.trim() &&
+    (option.category === category || (!option.category && [category, fallbackId].includes(option.id))));
+}
+
+function choicesFor(options, legacy = false) {
   const choices = new Map();
   for (const item of Array.isArray(options) ? options : []) {
     for (const option of Array.isArray(item?.options) ? item.options : [item]) {
-      const id = selector ? option?.value : option?.modelId;
+      const id = legacy ? option?.modelId : option?.value;
       if (typeof id !== 'string' || !id.trim() || choices.has(id)) continue;
       const name = typeof option.name === 'string' && option.name.trim() ? option.name : id;
       choices.set(id, { id, name });
     }
   }
+  return choices;
+}
+
+function modelOptions({ configOptions, models } = {}, defaults) {
+  // Older ACP servers use session.models instead of a select config option.
+  const model = selector(configOptions, 'model');
+  const current = model ? model.currentValue : models?.currentModelId;
+  const choices = model ? choicesFor(model.options) : choicesFor(models?.availableModels, true);
+  // ACP reports reasoning settings only for the currently selected model.
+  const effort = model && selector(configOptions, 'thought_level', 'effort');
+  const levels = choicesFor(effort?.options);
+  const active = choices.get(current);
+  const currentEffort = active && levels.has(effort?.currentValue) ? effort.currentValue : undefined;
+  if (active && levels.size) {
+    active.efforts = [...levels.values()];
+    if (levels.has('default')) defaults.set(current, 'default');
+    else if (!levels.has(defaults.get(current)) && currentEffort) defaults.set(current, currentEffort);
+    if (levels.has(defaults.get(current))) active.defaultEffort = defaults.get(current);
+  }
   return {
-    configId: selector?.id,
+    configId: model?.id, effortId: effort?.id, currentEffort,
     current: typeof current === 'string' && current.trim() ? current : null,
     models: [...choices.values()],
   };
@@ -50,6 +69,8 @@ function createAdapter({ rpc, cwd, url, token, emit, approve }) {
   let sessionId;
   let turn;
   let selection;
+  let preparing = false;
+  const defaults = new Map();
 
   async function start() {
     const info = await rpc.request('initialize', {
@@ -70,31 +91,53 @@ function createAdapter({ rpc, cwd, url, token, emit, approve }) {
     }).catch(handleError);
     if (typeof session?.sessionId !== 'string' || !session.sessionId) throw new Error('OpenCode 未返回会话 ID');
     sessionId = session.sessionId;
-    selection = modelOptions(session);
+    selection = modelOptions(session, defaults);
   }
 
-  async function models() {
+  async function models(modelId) {
     if (!sessionId) throw new Error('OpenCode 会话尚未就绪');
-    return { current: selection.current, models: selection.models };
+    if (modelId) {
+      if (turn || preparing) throw new Error('OpenCode 正在处理上一条消息');
+      if (modelId !== selection.current) {
+        preparing = true;
+        try {
+          await selectModel(modelId);
+          if (!sessionId) throw new Error('OpenCode 会话尚未就绪');
+        } finally {
+          preparing = false;
+        }
+      }
+    }
+    return {
+      current: selection.current, models: selection.models,
+      ...(selection.configId && { dynamicEfforts: true }),
+      ...(selection.currentEffort && { currentEffort: selection.currentEffort }),
+    };
+  }
+
+  async function configure(configId, value) {
+    const previous = selection;
+    const result = await rpc.request('session/set_config_option', { sessionId, configId, value }).catch(handleError);
+    // A config_option_update may already have changed the active model or level.
+    const confirmed = modelOptions(result || {}, defaults);
+    if (selection === previous) {
+      selection = confirmed.configId ? confirmed : { ...previous, current: null, currentEffort: undefined };
+    }
+    return confirmed;
   }
 
   async function selectModel(modelId) {
     if (!selection.models.some(entry => entry.id === modelId)) throw new Error('OpenCode 模型不可用，请重新选择');
-    const previous = selection;
+    let confirmedId = modelId;
     if (selection.configId) {
-      const result = await rpc.request('session/set_config_option', {
-        sessionId, configId: selection.configId, value: modelId,
-      }).catch(handleError);
-      // A config_option_update may already have changed the active model.
-      const confirmed = modelOptions(result || {});
-      if (selection === previous) {
-        selection = confirmed.configId ? confirmed : { ...previous, current: null };
-      }
-      return confirmed.current === modelId;
+      const confirmed = await configure(selection.configId, modelId);
+      confirmedId = confirmed.current;
+    } else {
+      const previous = selection;
+      await rpc.request('session/set_model', { sessionId, modelId }).catch(handleError);
+      if (selection === previous) selection.current = modelId;
     }
-    await rpc.request('session/set_model', { sessionId, modelId }).catch(handleError);
-    if (selection === previous) selection.current = modelId;
-    return true;
+    if (confirmedId !== modelId || selection.current !== modelId) throw new Error('OpenCode 未确认模型切换，消息未发送');
   }
 
   rpc.onRequest(async (method, params) => {
@@ -130,7 +173,7 @@ function createAdapter({ rpc, cwd, url, token, emit, approve }) {
     if (method !== 'session/update' || !sessionId || params?.sessionId !== sessionId) return;
     const update = params.update;
     if (update?.sessionUpdate === 'config_option_update') {
-      selection = modelOptions(update);
+      selection = modelOptions(update, defaults);
       return;
     }
     if (!turn?.prompting || turn.cancelled) return;
@@ -154,17 +197,35 @@ function createAdapter({ rpc, cwd, url, token, emit, approve }) {
     turn?.done.resolve();
   });
 
-  async function send(text, modelId) {
+  function ensureActive() {
+    if (turn.cancelled) throw Object.assign(new Error('已取消'), { name: 'AbortError', code: 'CANCELLED' });
     if (!sessionId) throw new Error('OpenCode 会话尚未就绪');
-    if (turn) throw new Error('OpenCode 正在处理上一条消息');
+  }
+
+  async function send(text, modelId, effort) {
+    if (!sessionId) throw new Error('OpenCode 会话尚未就绪');
+    if (turn || preparing) throw new Error('OpenCode 正在处理上一条消息');
     turn = { tools: new Map(), done: Promise.withResolvers(), cancelled: false, prompting: false };
     try {
       if (typeof modelId === 'string' && modelId.trim() && modelId !== selection.current) {
-        const confirmed = await selectModel(modelId);
-        if (!confirmed || selection.current !== modelId) throw new Error('OpenCode 未确认模型切换，消息未发送');
+        await selectModel(modelId);
+        ensureActive();
       }
-      if (turn.cancelled) throw Object.assign(new Error('已取消'), { name: 'AbortError', code: 'CANCELLED' });
-      if (!sessionId) throw new Error('OpenCode 会话尚未就绪');
+      if (effort != null) {
+        const expected = modelId || selection.current;
+        const model = selection.models.find(entry => entry.id === expected);
+        if (!selection.effortId || !model?.efforts?.some(item => item.id === effort)) {
+          throw new Error('OpenCode 推理强度不可用，请重新选择');
+        }
+        if (selection.currentEffort !== effort) {
+          const confirmed = await configure(selection.effortId, effort);
+          ensureActive();
+          if (confirmed.current !== expected || confirmed.currentEffort !== effort ||
+              selection.current !== expected || selection.currentEffort !== effort) {
+            throw new Error('OpenCode 未确认推理强度，消息未发送');
+          }
+        }
+      }
       turn.prompting = true;
       const reply = await rpc.request('session/prompt', { sessionId, prompt: [{ type: 'text', text }] }, 0).catch(handleError);
       if (turn.cancelled || reply?.stopReason === 'cancelled') {

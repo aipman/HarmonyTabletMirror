@@ -14,7 +14,7 @@ const state = service => service.status().sessions.find(s => s.sessionId === tar
 
 // Only the local CLI peer is simulated. Use a real, authenticated HTTP
 // transport and the same in-memory stores and handlers as the desktop app.
-function fixture(t, { listTools = true, codex = false } = {}) {
+function fixture(t, { listTools = true, codex = false, reasoning = false } = {}) {
   const mirror = createMirrorApi({
     currentSession: () => ({ screen: {}, id: 'mock', screenId: '1', attempt: 1, viewSessionId: 'test' }),
     withInput: run => run({}),
@@ -49,19 +49,40 @@ function fixture(t, { listTools = true, codex = false } = {}) {
           if (listTools) await client.listTools();
           peer.exit = () => closeHandlers.forEach(fn => fn(new Error('peer exited')));
           updates.emit('new');
+          if (reasoning && !isCodex) {
+            peer.model = 'lite';
+            peer.effort = 'default';
+            peer.config = () => [
+              { id: 'model', category: 'model', type: 'select', currentValue: peer.model,
+                options: [{ value: 'lite' }, { value: 'reason' }] },
+              ...(peer.model === 'reason' ? [
+                { id: 'effort', category: 'thought_level', type: 'select', currentValue: peer.effort,
+                  options: [{ value: 'default' }, { value: 'deep', name: peer.token }, { value: peer.token }] },
+              ] : []),
+            ];
+            return { sessionId: 'test', configOptions: peer.config() };
+          }
           return isCodex ? { thread: { id: 'thread' } } : { sessionId: 'test' };
+        }
+        if (method === 'session/set_config_option') {
+          peer[params.configId] = params.value;
+          return { configOptions: peer.config() };
         }
         if (method === 'mcpServerStatus/list') return { data: [{ name: 'vibe_testing', tools: { help: {} } }] };
         if (method === 'model/list') {
           peer.listed = (peer.listed || 0) + 1;
           return { data: [
-            { model: 'fast', displayName: 'Fast' },
+            { model: 'fast', displayName: 'Fast', ...(reasoning && {
+              supportedReasoningEfforts: ['low', 'high', peer.token, 'Bearer secret'].map(reasoningEffort => ({ reasoningEffort })),
+              defaultReasoningEffort: 'low',
+            }) },
             { model: 'other', displayName: peer.token },
             { model: peer.token }, { model: 'Bearer secret' }, { model: 'bad\nvalue' },
           ] };
         }
         if (method === 'turn/start') {
           peer.model = params.model;
+          peer.effort = params.effort;
           peer.prompt = params.input[0].text;
           const turn = { id: randomUUID(), status: 'inProgress' };
           peer.update('turn/started', { threadId: 'thread', turn });
@@ -303,6 +324,52 @@ test('blank conversations share only safe model choices and validate the model w
   assert.equal(peers[1].listed, 1);
   assert.equal(peers[1].model, 'other');
   assert.equal(peers[0].model, 'fast');
+});
+
+test('a Codex reasoning choice uses the local CLI catalog, never the prompt or another thread', async t => {
+  const { service, peers, events } = fixture(t, { codex: true, reasoning: true });
+  const first = { ...target, provider: 'codex' };
+  const other = { ...first, sessionId: randomUUID() };
+  await service.connect(first);
+  const { models } = await service.models(first);
+  assert.deepEqual(models[0].efforts.map(item => item.id), ['low', 'high']);
+  assert.equal(models[0].defaultEffort, 'low');
+  assert.deepEqual(await service.models(other), { current: null, models });
+  assert.throws(() => service.send({ ...first, text: 'invalid', effort: 'high\nlow' }), /消息或引用无效/);
+  await service.send({ ...first, text: 'invalid', modelId: 'other', effort: 'high' });
+  assert.ok(events.some(event => event.type === 'error' && /推理强度/.test(event.text)));
+  assert.equal(peers[0].prompt, undefined);
+  await service.send({ ...other, text: 'ready', modelId: 'fast', effort: 'high' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(peers[1].effort, 'high');
+  assert.doesNotMatch(peers[1].prompt, /high/);
+  assert.equal(peers[0].effort, undefined);
+});
+
+test('ACP effort discovery for a new conversation never changes the original session', async t => {
+  const { service, peers } = fixture(t, { reasoning: true });
+  await service.connect(target);
+  const other = { ...target, sessionId: randomUUID() };
+  const loaded = await service.models(target);
+  assert.ok(loaded.dynamicEfforts);
+  assert.equal((await service.models(other)).current, null);
+  assert.equal(peers.length, 1);
+  const preview = await service.models({ ...other, modelId: 'reason' });
+  assert.equal(peers.length, 2);
+  assert.equal(peers[0].model, 'lite');
+  assert.equal(peers[1].prompt, undefined);
+  assert.deepEqual(preview.models[1].efforts, [{ id: 'default', name: 'default' }, { id: 'deep', name: 'deep' }]);
+  assert.equal(preview.currentEffort, 'default');
+  const blank = await service.models({ ...target, sessionId: randomUUID() });
+  assert.ok(blank.dynamicEfforts);
+  assert.equal(blank.currentEffort, undefined);
+  assert.equal(blank.models[1].efforts, undefined);
+  await service.send({ ...other, text: 'question', modelId: 'reason', effort: 'deep' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(peers[1].effort, 'deep');
+  assert.doesNotMatch(peers[1].prompt, /deep/);
+  await assert.rejects(service.models({ ...other, modelId: 'lite' }), /请先结束当前操作/);
+  assert.equal(peers[0].effort, 'default');
 });
 
 test('invalid or stale model IDs never dispatch the prompt with a different model', async t => {
