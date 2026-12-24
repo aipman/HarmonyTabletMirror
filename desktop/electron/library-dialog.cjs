@@ -34,7 +34,7 @@ async function showLibraryDialog({ dialog, window, t, userData, library }, metho
   signalCheck(signal);
   const all = scope === 'all';
   const options = {
-    filters: [{ name: t('帧控台 SQLite 数据库'), extensions: ['sqlite'] }],
+    filters: [{ name: t('氛围测试 SQLite 数据库'), extensions: ['sqlite'] }],
     message: t(all
       ? '包含视图库和已保存的步骤序列。'
       : '包含已保存的步骤序列和关联视图。未指定目标视图的识别步骤会带上全部候选视图。'),
@@ -42,7 +42,7 @@ async function showLibraryDialog({ dialog, window, t, userData, library }, metho
   const result = exporting
     ? await dialog.showSaveDialog(window, {
       ...options, title: t(all ? '导出视图和步骤' : '导出步骤及关联视图'),
-      defaultPath: all ? 'FramePilot-library.sqlite' : 'FramePilot-sequences.sqlite',
+      defaultPath: all ? 'VibeTesting-library.sqlite' : 'VibeTesting-sequences.sqlite',
       // macOS and Windows confirm replacement natively. Linux opts in.
       properties: ['createDirectory', 'showOverwriteConfirmation'],
     })

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(harmony_tablet_capture LANGUAGES CXX)
+project(vibe_testing_capture LANGUAGES CXX)
 
 add_library(capture SHARED capture.cpp)
 target_compile_features(capture PRIVATE cxx_std_17)

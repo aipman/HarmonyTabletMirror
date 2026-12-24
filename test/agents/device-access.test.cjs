@@ -6,7 +6,7 @@ const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
 const { StreamableHTTPClientTransport } = require('@modelcontextprotocol/sdk/client/streamableHttp.js');
 const { createMirrorApi } = require('../../desktop/core/mirror-api.cjs');
 const { createDeviceAccess } = require('../../desktop/agents/device-access.cjs');
-const { openBridge } = require('../../desktop/agents/framepilot.cjs');
+const { openBridge } = require('../../desktop/agents/mcp-bridge.cjs');
 
 test('device access drains all requests and ignores repeated or stale turn completion', () => {
   const changes = [];

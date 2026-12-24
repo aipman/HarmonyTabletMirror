@@ -7,7 +7,7 @@ const { listUsbDevices } = require('./transport.cjs');
 const { readZipEntry } = require('./host-tools.cjs');
 
 const exec = promisify(execFile);
-const captureBundle = 'com.harmonytabletmirror.capture';
+const captureBundle = 'com.vibetesting.capture';
 
 async function installHap(hdc, id, file, {
   run = exec, list = listUsbDevices, captureOnly = false,
@@ -31,7 +31,7 @@ async function installHap(hdc, id, file, {
     throw new Error('HAP 缺少应用包名或模块信息');
   }
   if (captureOnly && (descriptor.app.bundleName !== captureBundle || descriptor.module.name !== 'entry')) {
-    throw new Error('请选择本工具箱对应的投屏采集应用 HAP');
+    throw new Error('请选择氛围测试采集端的已签名 HAP（com.vibetesting.capture）');
   }
   if (!(await list(hdc)).some(device => device.id === id)) {
     throw new Error('设备已断开 USB 或尚未授权');
@@ -93,8 +93,8 @@ async function installAndLaunchCapture(hdc, id, file, {
     const response = cause.stderr?.trim() || cause.stdout?.trim() || cause.message || '';
     const locked = /\b10106102\b|screen is locked/i.test(response);
     const message = locked
-      ? '应用已安装。请解锁设备，然后打开「鸿蒙USB投屏」'
-      : '应用已安装，但未能自动打开，请在设备上手动打开「鸿蒙USB投屏」';
+      ? '应用已安装。请解锁设备，然后打开「氛围测试采集端」'
+      : '应用已安装，但未能自动打开，请在设备上手动打开「氛围测试采集端」';
     const detail = response.slice(-400);
     const error = new Error(!locked && detail ? message + ' · ' + detail : message, { cause });
     error.code = 'CAPTURE_LAUNCH_FAILED';

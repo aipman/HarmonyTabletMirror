@@ -120,7 +120,7 @@ test('setup enables installed agents only, preserves IME input and lets the user
   emit(sessionId, { type: 'text', text: '<img ' });
   emit(sessionId, { type: 'text', text: 'src="untrusted">' });
   assert.equal(messages().lastElementChild.lastElementChild.text, '<img src="untrusted">');
-  const tool = { type: 'tool', text: 'framepilot.get_user_selection' };
+  const tool = { type: 'tool', text: 'vibe_testing.get_user_selection' };
   emit(sessionId, { ...tool, status: 'running' });
   emit(sessionId, { ...tool, status: 'completed' });
   assert.equal(messages().lastElementChild.textContent, '已完成 · 读取用户选中项');
@@ -350,7 +350,7 @@ test('a failed background tool takes priority over an unread reply', async () =>
   get('new').onclick();
   emit(first, { type: 'text', text: 'starting' });
   assert.match(get('alert').textContent, /未读/);
-  emit(first, { type: 'tool', status: 'failed', text: 'framepilot.get_user_selection' });
+  emit(first, { type: 'tool', status: 'failed', text: 'vibe_testing.get_user_selection' });
   assert.match(get('alert').textContent, /出错/);
 });
 

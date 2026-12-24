@@ -14,7 +14,7 @@ const maxBytes = 256 * 1024 * 1024;
 const schema = viewTables + sequenceTables + `
   CREATE TABLE library_info (scope TEXT NOT NULL, createdAt INTEGER NOT NULL) STRICT;
 `;
-const invalid = () => visionError('LIBRARY_INVALID', '请选择帧控台导出的有效数据库文件');
+const invalid = () => visionError('LIBRARY_INVALID', '请选择氛围测试导出的有效数据库文件');
 const tooLarge = () => visionError('LIBRARY_TOO_LARGE', '数据库文件超过导入导出大小限制');
 const pathError = () => visionError('LIBRARY_PATH_INVALID', '请选择其他数据库文件位置');
 const exists = () => visionError('LIBRARY_FILE_EXISTS', '目标数据库文件已经存在');
@@ -119,7 +119,7 @@ async function checkTarget(file, overwrite, protectedFiles) {
 
 async function writeLibraryFile({ filePath, scope, overwrite }, data, protectedFiles, signal) {
   const target = await checkTarget(filePath, overwrite, protectedFiles);
-  const dir = await fs.mkdtemp(path.join(path.dirname(filePath), '.framepilot-'));
+  const dir = await fs.mkdtemp(path.join(path.dirname(filePath), '.vibe-testing-'));
   const staged = path.join(dir, 'library.sqlite');
   try {
     signalCheck(signal);
@@ -150,7 +150,7 @@ async function readLibraryFile(filePath, signal) {
   if (!source?.isFile()) throw pathError();
   if (source.size > maxBytes) throw tooLarge();
   // Isolate the selected file from any adjacent SQLite journals or WAL files.
-  const dir = await fs.mkdtemp(path.join(tmpdir(), 'framepilot-import-'));
+  const dir = await fs.mkdtemp(path.join(tmpdir(), 'vibe-testing-import-'));
   try {
     const staged = path.join(dir, 'library.sqlite');
     await fs.copyFile(filePath, staged);

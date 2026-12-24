@@ -36,17 +36,19 @@ test('returns the English MCP guide under the same download name and tool schema
     uploadUrl: 'http://localhost/upload',
     async addArtifact(file) {
       skill = file;
-      return { name: file.name, uri: 'harmony-mirror://skill', mime: file.mime, bytes: file.data.length };
+      return { name: file.name, uri: 'vibe-testing://skill', mime: file.mime, bytes: file.data.length };
     },
   };
   const chinese = createMcpTools({}, artifacts);
   const english = createMcpTools({}, artifacts, 'en');
   assert.deepEqual(english.map(tool => tool.name), chinese.map(tool => tool.name));
   const help = await english.find(tool => tool.name === 'help').handler();
+  assert.equal(help.structuredContent.product, 'Vibe Testing');
   assert.match(help.structuredContent.message, /^Call list_devices/);
   await english.find(tool => tool.name === 'download_skill').handler();
   assert.equal(skill.name, 'SKILL.md');
-  assert.match(skill.data.toString(), /# FramePilot MCP/);
+  assert.match(skill.data.toString(), /name: vibe-testing-mcp/);
+  assert.match(skill.data.toString(), /# Vibe Testing MCP/);
 });
 
 test('includes both language resources for native capture states and the desktop version', () => {

@@ -9,7 +9,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { openSequenceStore } = require('../../../desktop/core/sequences/sequence-store.cjs');
 
 function temporaryFile(t) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'framepilot-steps-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vibe-testing-steps-'));
   const file = path.join(root, 'profile', 'sequences.sqlite');
   const stores = [];
   t.after(() => {

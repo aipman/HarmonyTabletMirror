@@ -7,7 +7,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { promisify, stripVTControlCharacters } = require('node:util');
-const { installAndLaunchCapture } = require('./install.cjs');
+const { captureBundle, installAndLaunchCapture } = require('./install.cjs');
 const { signingLayout } = require('./host-tools.cjs');
 
 const exec = promisify(execFile);
@@ -34,6 +34,7 @@ function cliPath(platform, resourcesPath) {
     return prefixes.filter(Boolean).map(npmCliEntry).find(existsSync) || 'devecocli.exe';
   }
   const installed = [
+    path.join(os.homedir(), '.local/share/vibe-testing/deveco-cli/node_modules/.bin/devecocli'),
     path.join(os.homedir(), '.local/share/harmony-tablet-mirror/deveco-cli/node_modules/.bin/devecocli'),
     path.join(os.homedir(), '.local/bin/devecocli'),
     '/opt/homebrew/bin/devecocli',
@@ -198,13 +199,22 @@ async function signAndInstall({
   sign = options => require('./hap-signing.cjs').signHap(options),
   install = installAndLaunchCapture,
 } = {}) {
+  // In development, signing assets may still be from the previous release.
+  const manifest = await fs.readFile(path.join(template, 'AppScope', 'app.json5'), 'utf8')
+    .then(JSON.parse).catch(() => null);
+  if (manifest?.app?.bundleName !== captureBundle) {
+    throw new Error('采集端签名工程与当前包名不匹配，请更新鸿蒙 USB 插件。开发模式请执行 npm run prepare:signing。');
+  }
   const udid = await identifyTarget(hdc, id, run, false);
-  const deviceFolder = path.join(state, createHash('sha256').update(udid).digest('hex'));
-  const project = path.join(state, 'project');
+  // DevEco profiles and their project templates are bound to one app bundle.
+  // Leave the legacy project's materials in place for older desktop releases.
+  const bundleState = path.join(state, captureBundle);
+  const deviceFolder = path.join(bundleState, createHash('sha256').update(udid).digest('hex'));
+  const project = path.join(bundleState, 'project');
   const hash = createHash('sha256').update(await fs.readFile(input)).digest('hex');
   const cache = path.join(deviceFolder, hash + '.hap');
   const cacheExpiry = cache + '.expiry';
-  const ready = path.join(state, 'material-ready');
+  const ready = path.join(bundleState, 'material-ready');
   await fs.mkdir(deviceFolder, { recursive: true, mode: 0o700 });
 
   async function provision() {
@@ -212,7 +222,7 @@ async function signAndInstall({
     await checkSigningTools();
     onProgress('请在浏览器完成华为账号授权…');
     await loginHuawei({ cli, studio, clt, platform, resourcesPath, signal }, { run, login });
-    if (!await authorizeGeneration()) return false;
+    if (!await authorizeGeneration(captureBundle)) return false;
     if (await identifyTarget(hdc, id, run, true) !== udid) throw new Error('选中的设备已变化。');
 
     onProgress('正在为选中的设备生成调试签名材料…');

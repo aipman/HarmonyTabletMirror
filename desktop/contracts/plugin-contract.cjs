@@ -40,7 +40,7 @@ const pluginSchemas = {
 
 const pluginTools = [
   ['list_plugins', 'listPlugins', '列出插件、依赖和启用状态，查看当前设备插件及重启后的选择'],
-  ['install_plugin', 'installPlugin', '从帧控台所在电脑的绝对目录安装并启用可信插件，需要在桌面确认'],
+  ['install_plugin', 'installPlugin', '从氛围测试所在电脑的绝对目录安装并启用可信插件，需要在桌面确认'],
   ['remove_plugin', 'removePlugin', '卸载本地安装的插件，需要在桌面确认，保留原始目录'],
   ['set_plugin_enabled', 'setPluginEnabled', '启用或停用已有插件，启用设备插件会切换设备支持，重启后生效'],
 ];

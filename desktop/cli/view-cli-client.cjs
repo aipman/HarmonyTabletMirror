@@ -108,10 +108,10 @@ async function main(args) {
   }
   const [command, json, ...rest] = args;
   if (!command || command === '--help') {
-    const launcher = process.platform === 'win32' ? '.\\hmt-view.cmd' : './hmt-view';
+    const launcher = process.platform === 'win32' ? '.\\vibe-testing.cmd' : './vibe-testing';
     process.stdout.write([
-      'hmt-view [--profile <directory>] <command> [JSON arguments]',
-      'hmt-view [--profile <directory>] <command> -  # read JSON from stdin',
+      'vibe-testing [--profile <directory>] <command> [JSON arguments]',
+      'vibe-testing [--profile <directory>] <command> -  # read JSON from stdin',
       ...viewTools.map(([name]) => '  ' + name),
       '  capture_view_reference',
       '  record_video',
@@ -123,7 +123,7 @@ async function main(args) {
       'If ready and explicitly authorized, start output as needed and add or reuse a Media Source in the program scene.',
       `  echo '{"deviceId":"USB-12","obsPort":${defaultObsPort}}' | ${launcher} video_output_obs_connect -`,
       'In OBS, open Tools > WebSocket Server Settings and enable the server and authentication.',
-      'Use Show Connect Info to find the server password. Enter it only in the FramePilot desktop app.',
+      'Use Show Connect Info to find the server password. Enter it only in the Vibe Testing desktop app.',
       'If OBS is busy or unavailable, use manual setup. Check the scene before retrying an interrupted request.',
       '',
       'Share H.264 over local TCP. New outputs default to video only.',
@@ -151,15 +151,15 @@ async function main(args) {
       `  echo '{"pureMode":false}' | ${launcher} video_output_set_pure_mode -`,
       '',
       'Run saved steps in order. Use the returned runId to check progress or stop a background run.',
-      '  hmt-view run_sequence \'{"sequenceId":"<id>","background":true}\'',
-      '  hmt-view assert_frame \'{"checks":[{"kind":"text","expected":"Settings","language":"eng"}]}\'',
-      '  hmt-view sequence_status \'{"runId":"<runId>"}\'',
-      '  hmt-view stop_sequence \'{"runId":"<runId>"}\'',
+      '  vibe-testing run_sequence \'{"sequenceId":"<id>","background":true}\'',
+      '  vibe-testing assert_frame \'{"checks":[{"kind":"text","expected":"Settings","language":"eng"}]}\'',
+      '  vibe-testing sequence_status \'{"runId":"<runId>"}\'',
+      '  vibe-testing stop_sequence \'{"runId":"<runId>"}\'',
       '',
       'Install only trusted local folders. Restart the desktop app after plugin changes.',
-      '  hmt-view install_plugin \'{"directory":"/path/to/plugin"}\'',
-      '  hmt-view set_plugin_enabled \'{"id":"harmony.tree","enabled":true}\'',
-      '  hmt-view recognize_view \'{"plugins":["harmony.tree"]}\'',
+      '  vibe-testing install_plugin \'{"directory":"/path/to/plugin"}\'',
+      '  vibe-testing set_plugin_enabled \'{"id":"harmony.tree","enabled":true}\'',
+      '  vibe-testing recognize_view \'{"plugins":["harmony.tree"]}\'',
     ].join('\n') + '\n');
     return;
   }

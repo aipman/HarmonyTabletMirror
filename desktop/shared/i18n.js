@@ -34,7 +34,7 @@
     '导入文件中的视图或步骤数据无效': 'The imported views or sequences are invalid.',
     '导入文件中的视图、特征或跳转引用不完整': 'The database is missing a referenced view, feature or transition.',
     '导入后数据量超出视图库或步骤库上限': 'Import would exceed the view or sequence library limit.',
-    '请选择帧控台导出的有效数据库文件': 'Select a valid database exported by FramePilot.',
+    '请选择氛围测试导出的有效数据库文件': 'Select a valid database exported by Vibe Testing.',
     '数据库文件超过导入导出大小限制': 'The database exceeds the transfer size limit.',
     '请选择其他数据库文件位置': 'Choose a different database location.',
     '目标数据库文件已经存在': 'The destination database already exists.',
@@ -154,8 +154,8 @@
       'OBS is streaming, recording, using its virtual camera or buffering replays. Stop active outputs and retry, or set up a Media Source manually.',
     'OBS 操作未完成，请检查投屏、端口和 OBS 设置。':
       'The OBS operation did not complete. Check mirroring, ports and OBS settings.',
-    '请在帧控台桌面端输入 OBS WebSocket 密码，保留身份验证。请勿向 Agent 提供密码。':
-      'Enter the OBS WebSocket password in the FramePilot desktop app. Keep authentication enabled and never share the password with an agent.',
+    '请在氛围测试桌面端输入 OBS WebSocket 密码，保留身份验证。请勿向 Agent 提供密码。':
+      'Enter the OBS WebSocket password in the Vibe Testing desktop app. Keep authentication enabled and never share the password with an agent.',
     '无法自动接入 OBS，请检查本机 WebSocket 设置或手动添加媒体源。':
       'Check the local OBS WebSocket settings or add a Media Source manually.',
     'OBS 正在使用输出功能，请在 OBS 中手动处理场景。':
@@ -356,6 +356,7 @@
     '按钮标识或状态将同步到其他外观。继续？': 'Apply the button ID or state change to all appearances?',
     '暂无操作': 'No activity yet',
     'Agent 设置': 'Agent settings',
+    '请检查 OpenCode 的 OPENCODE_CONFIG_CONTENT 配置': 'Check your OpenCode OPENCODE_CONFIG_CONTENT settings.',
     '选择模型': 'Choose model',
     '加载模型中…': 'Loading models…',
     '默认模型': 'Default model',
@@ -389,9 +390,9 @@
     '会话已关闭': 'Chat closed.',
     '消息或引用无效': 'Invalid message or reference',
     'Agent 未响应停止请求，已断开连接': 'Agent disconnected because it did not respond to the stop request',
-    'Codex 连接的帧控台 MCP 地址不匹配': 'Codex connected to the wrong FramePilot MCP address',
-    'Codex 无法连接帧控台 MCP 服务': 'Codex could not connect to FramePilot MCP',
-    'Codex 未加载帧控台 MCP 工具，请检查连接后重试': 'Codex could not load FramePilot tools. Check the connection and retry.',
+    'Codex 连接的氛围测试 MCP 地址不匹配': 'Codex connected to the wrong Vibe Testing MCP address',
+    'Codex 无法连接氛围测试 MCP 服务': 'Codex could not connect to Vibe Testing MCP',
+    'Codex 未加载氛围测试 MCP 工具，请检查连接后重试': 'Codex could not load Vibe Testing tools. Check the connection and retry.',
     'Codex 未返回会话 ID': 'Codex returned no thread ID',
     'Codex 未启用只读沙箱': 'Codex did not enable the read-only sandbox',
     'Codex 执行失败': 'Codex execution failed',
@@ -413,8 +414,8 @@
     '断开 OpenCode': 'Disconnect OpenCode',
     '重新检测': 'Check again',
     '返回对话': 'Back to chat',
-    '发送消息后，Agent 才能使用帧控台工具读取画面、操作设备。消息、所附引用和工具结果会发送给所选模型，可能产生费用。':
-      'After you send a message, the agent can use FramePilot tools to read the screen and control the device. Your messages, attached references and tool results go to the selected model. Charges may apply.',
+    '发送消息后，Agent 才能使用氛围测试工具读取画面、操作设备。消息、所附引用和工具结果会发送给所选模型，可能产生费用。':
+      'After you send a message, the agent can use Vibe Testing tools to read the screen and control the device. Your messages, attached references and tool results go to the selected model. Charges may apply.',
     '断开会影响所有对话中的该 Agent。对话仅保留到关闭软件，命令行工具自行管理历史记录。':
       'Disconnecting an agent disconnects it in every chat. Chats last until you quit the app. Each CLI manages its own history.',
     '发送时会将本对话最近几轮的文字一并发给所选 Agent。新对话不带历史。':
@@ -621,21 +622,21 @@
       'Uninstall “{id}”? The original folder will be kept. Dependent plugins may stop working.',
     '列出插件、依赖和启用状态，查看当前设备插件及重启后的选择':
       'List plugins, dependencies, current status and device selection after restart',
-    '从帧控台所在电脑的绝对目录安装并启用可信插件，需要在桌面确认':
+    '从氛围测试所在电脑的绝对目录安装并启用可信插件，需要在桌面确认':
       'Install and enable a trusted plugin from an absolute directory on the desktop host. Requires desktop approval.',
     '卸载本地安装的插件，需要在桌面确认，保留原始目录':
       'Uninstall a locally installed plugin with desktop approval. Keep its source directory.',
     '启用或停用已有插件，启用设备插件会切换设备支持，重启后生效':
       'Enable or disable a plugin after restart. Enabling a device plugin replaces the current selection.',
-    '请提供帧控台所在电脑上的本地插件绝对目录': 'Provide an absolute local plugin directory on the FramePilot host.',
+    '请提供氛围测试所在电脑上的本地插件绝对目录': 'Provide an absolute local plugin directory on the Vibe Testing host.',
     '插件参数无效': 'Invalid plugin arguments.',
-    '此操作需要帧控台桌面端确认': 'This action requires confirmation in FramePilot.',
+    '此操作需要氛围测试桌面端确认': 'This action requires confirmation in Vibe Testing.',
     '请先处理已有的插件确认请求': 'A plugin request already awaits desktop approval.',
     '插件操作已取消': 'Plugin operation canceled.',
     '插件操作失败，请在桌面端检查插件配置和文件权限':
       'Plugin operation failed. Check the desktop plugin configuration and file permissions.',
     '已查询插件。': 'Listed plugins.',
-    '已保存插件设置，请重启帧控台后重新连接 MCP。': 'Plugin settings saved. Restart FramePilot and reconnect MCP.',
+    '已保存插件设置，请重启氛围测试后重新连接 MCP。': 'Plugin settings saved. Restart Vibe Testing and reconnect MCP.',
     '已保存插件设置。': 'Plugin settings saved.',
     '管理插件': 'Manage plugins',
     '从文件夹安装': 'Install from folder',
@@ -723,7 +724,7 @@
     '导入步骤': 'Import steps',
     '导出步骤及关联视图': 'Export steps and linked views',
     '导入步骤及关联视图': 'Import steps and linked views',
-    '帧控台 SQLite 数据库': 'FramePilot SQLite database',
+    '氛围测试 SQLite 数据库': 'Vibe Testing SQLite database',
     '包含视图库和已保存的步骤序列。': 'Includes the view library and saved sequences.',
     '包含已保存的步骤序列和关联视图。未指定目标视图的识别步骤会带上全部候选视图。':
       'Includes saved sequences and linked views. Recognition steps without a target view include all candidate views.',
@@ -841,7 +842,7 @@
       'Debug signing reached the profile stage, but Huawei could not create or download the debug profile.',
     '自动签名需要 HAP 签名运行时。请使用内置签名运行时的客户端，或安装 DevEco Studio。已有签名 HAP 可用「安装hap包」直接安装。':
       'Automatic signing requires the HAP signing runtime. Use a package that includes it or install DevEco Studio. Use Install signed HAP if you already have a signed package.',
-    '帧控台': 'FramePilot',
+    '氛围测试': 'Vibe Testing',
     'USB 鸿蒙设备': 'HarmonyOS USB device',
     '正在查找设备': 'Looking for devices',
     '正在查找设备…': 'Looking for devices…',
@@ -913,7 +914,7 @@
     '请在打开的浏览器中完成华为账号授权…': 'Authorize your HUAWEI ID in the browser…',
     '华为账号已授权': 'HUAWEI ID authorized',
     '正在准备投屏采集应用的安装…': 'Preparing to install the capture app…',
-    '已安装并打开「鸿蒙USB投屏」，请在设备上开启投屏':
+    '已安装并打开「氛围测试采集端」，请在设备上开启投屏':
       'The capture app is installed and open. Start mirroring on the device.',
     'MCP 已监听 {host}:{port}': 'MCP is listening on {host}:{port}',
     ' · 仍在监听 {host}:{port}': ' · Still listening on {host}:{port}',
@@ -928,6 +929,9 @@
     '没有录制到投屏画面': 'No mirrored frames were recorded',
     '投屏连接或画面尺寸在录像期间发生变化': 'The connection or screen size changed during recording',
     '为当前设备申请华为调试签名？': 'Request a Huawei debug signature for this device?',
+    '为当前设备申请 {bundle} 的华为调试签名？': 'Request a Huawei debug signature for {bundle} on this device?',
+    '采集端签名工程与当前包名不匹配，请更新鸿蒙 USB 插件。开发模式请执行 npm run prepare:signing。':
+      'The capture signing project does not match the current bundle. Update the Harmony USB plugin. For development, run npm run prepare:signing.',
     'DevEco CLI 可能替换该华为团队此前由 CLI 生成的同名调试证书。这可能影响仍在使用该证书的其他调试包。宜和团队确认后继续。':
       'DevEco CLI may replace a debug certificate with the same name that it previously generated for this Huawei team. Other debug builds may rely on that certificate. Check with your team before continuing.',
     '生成调试签名': 'Generate debug signature',
@@ -936,8 +940,8 @@
     '安装到设备': 'Install on device',
     '鸿蒙应用安装包': 'HarmonyOS app package',
     '本机回环 · 127.0.0.1': 'Local loopback · 127.0.0.1',
-    '请把下面的 Streamable HTTP MCP 服务接入当前 Agent 客户端。若配置格式不同，请保留同一个 URL 和 Authorization 请求头。':
-      'Connect the following Streamable HTTP MCP server to your agent. Preserve the URL and Authorization header if your client uses a different configuration format.',
+    '请把下面的氛围测试服务通过 Streamable HTTP MCP 接入当前 Agent 客户端。若配置格式不同，请保留同一个 URL 和 Authorization 请求头。':
+      'Connect the following Vibe Testing server to your agent using Streamable HTTP MCP. Preserve the URL and Authorization header if your client uses a different configuration format.',
     '连接后先调用 help 查看用法，再调用 download_skill 下载 SKILL.md 并读取。只操作我明确选定的 USB 鸿蒙设备。':
       'After connecting, call help, then call download_skill and read SKILL.md. Operate only the HarmonyOS USB device I explicitly select.',
     '连接后先调用 help 查看可用插件和操作。只操作我明确选定的设备。':
@@ -995,15 +999,15 @@
     '该 HAP 尚未签名。请在 DevEco Studio 配置调试签名，并重新构建': 'This HAP is unsigned. Configure debug signing in DevEco Studio and build it again.',
     '无法读取 HAP 模块信息，请选择有效的投屏采集应用安装包': 'Could not read the HAP module information. Select a valid capture app package.',
     'HAP 缺少应用包名或模块信息': 'The HAP is missing its bundle name or module information',
-    '请选择本工具箱对应的投屏采集应用 HAP': 'Select the HAP for the capture app that ships with this desktop client',
+    '请选择氛围测试采集端的已签名 HAP（com.vibetesting.capture）': 'Select a signed Vibe Testing Capture HAP (com.vibetesting.capture)',
     '设备已断开 USB 或尚未授权': 'The USB device is disconnected or unauthorized',
     'HDC 未确认安装成功': 'HDC did not confirm the installation',
     'HAP 不支持所选设备类型或缺少该设备所需的系统能力': 'The HAP does not support this device type or is missing a required system capability',
     '安装签名校验失败，请确认 HAP 的调试签名适用于这台设备': 'The signature check failed. Verify that the HAP is signed for this device.',
     '应用已安装，正在设备上打开…': 'App installed. Opening it on the device…',
     'HDC 未确认应用已打开': 'HDC did not confirm that the app opened',
-    '应用已安装。请解锁设备，然后打开「鸿蒙USB投屏」': 'The app is installed. Unlock the device and open Harmony USB Mirror.',
-    '应用已安装，但未能自动打开，请在设备上手动打开「鸿蒙USB投屏」': 'The app is installed. Open Harmony USB Mirror on the device.',
+    '应用已安装。请解锁设备，然后打开「氛围测试采集端」': 'The app is installed. Unlock the device and open Vibe Testing Capture.',
+    '应用已安装，但未能自动打开，请在设备上手动打开「氛围测试采集端」': 'The app is installed. Open Vibe Testing Capture on the device.',
     '未找到 DevEco CLI 为 default 产品生成的 HarmonyOS 签名配置': 'No HarmonyOS signing configuration from DevEco CLI was found for the default product',
     '无法读取有效的 HarmonyOS 调试 Profile': 'Could not read a valid HarmonyOS debug profile',
     '调试 Profile 的应用包名与随软件提供的投屏应用不匹配': 'The debug profile bundle name does not match the bundled capture app',
@@ -1082,16 +1086,16 @@
     '操作已取消。': 'Operation canceled.',
     '录像已生成。': 'Recording created.',
     '已取得一帧画面。': 'Captured one frame.',
-    '查看设备连接、画面采集、视图识别和插件的用法': 'Learn how to connect, capture frames, recognize views and use plugins',
+    '查看氛围测试的设备连接、画面采集、视图识别和插件用法': 'Learn how to connect, capture frames, recognize views and use plugins in Vibe Testing',
     '先调用 list_devices 查找用户指定的设备，再用设备 ID 调用 connect。用 capture_frame 检查画面，用 recognize_view 获取识别结果。':
       'Call list_devices to find the device selected by the user, then call connect with its ID. Use capture_frame to check the screen and recognize_view to identify views.',
     '请先通过 install_plugin 安装设备插件，或用 set_plugin_enabled 启用已有设备插件，重启后调用 list_devices。':
       'Install a device plugin with install_plugin or enable one with set_plugin_enabled. Restart, then call list_devices.',
-    '先调用 list_devices 选择 USB 设备。在设备上点击「开启投屏」，再用设备 ID 调用 connect 并同意系统录屏授权。用 capture_frame 检查画面。点击文本框后，用 input_text 直接输入中文等文字，用 keyboard 发送 Enter 等物理按键。调用 download_skill 获取详细用法。':
-      'Call list_devices and select the intended USB device. On the device, start mirroring and allow screen recording. Call connect with the device ID, then inspect the screen with capture_frame. Tap a text box before calling input_text. Use keyboard for physical keys such as Enter. Call download_skill for detailed instructions.',
+    '先调用 list_devices 核对用户明确选定的 USB 设备。在设备上的「氛围测试采集端」点击「开启投屏」，再用设备 ID 调用 connect 并同意系统录屏授权。用 capture_frame 检查画面。点击文本框后，用 input_text 直接输入中文等文字，用 keyboard 发送 Enter 等物理按键。调用 download_skill 获取详细用法。':
+      'Call list_devices and verify the USB device explicitly selected by the user. Open Vibe Testing Capture on that device, start mirroring and allow screen recording. Call connect with the device ID, then inspect the screen with capture_frame. Tap a text box before calling input_text. Use keyboard for physical keys such as Enter. Call download_skill for detailed instructions.',
     '小文件可用 resources/read 读取 artifact.uri，较大视频请用与 MCP 相同的 Bearer 授权下载 artifact.url。':
       'Read small files from artifact.uri with resources/read. Download larger videos from artifact.url with the same Bearer token used for MCP.',
-    '下载可安装到 Agent 的 SKILL.md 使用说明': 'Download the SKILL.md guide for your agent',
+    '下载氛围测试的 Agent 使用说明 SKILL.md': 'Download the Vibe Testing SKILL.md guide for your agent',
     '释放已用完的截图、预览或录像等临时文件，使用 artifact.uri，重复释放无影响':
       'Release temporary screenshots, previews, recordings and other artifacts by artifact.uri. Releasing the same file again is safe.',
     '仅接受本服务的 artifact.uri，不接受文件路径、下载网址或上传标识':
@@ -1099,7 +1103,7 @@
     '已处理临时文件释放请求。': 'Processed the artifact release request.',
     '请提供 1 至 64 个有效的 artifact.uri': 'Provide between 1 and 64 valid artifact.uri values',
     '无法释放临时文件，请重试': 'Could not release a temporary file. Try again.',
-    '下载后保存为 harmony-mirror-mcp/SKILL.md。': 'Save the download as harmony-mirror-mcp/SKILL.md.',
+    '下载后保存为 vibe-testing-mcp/SKILL.md。': 'Save the download as vibe-testing-mcp/SKILL.md.',
     '只读查询用户在桌面端选中的视图、序列、步骤或断言检查项，无需连接设备':
       'Read the view, sequence, step or assertion check selected by the user on the desktop. No device connection is required.',
     '桌面端当前没有选中项。': 'No item is selected on the desktop.',

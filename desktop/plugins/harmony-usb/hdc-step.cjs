@@ -8,7 +8,7 @@ const exec = promisify(execFile);
 const identifier = value => typeof value === 'string' && /^[A-Za-z_][A-Za-z0-9_.]{0,199}$/.test(value);
 const error = (code, message) => Object.assign(new Error(message), { code });
 
-// An exported plugin can be used without FramePilot's schemas. Build the exact
+// An exported plugin can be used without Vibe Testing's schemas. Build the exact
 // device command here; neither a shell string nor a target comes from the step.
 function commandArguments(args) {
   const count = args && typeof args === 'object' ? Object.keys(args).length : 0;

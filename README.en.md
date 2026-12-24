@@ -1,10 +1,22 @@
-# FramePilot
+# Vibe Testing
 
 [简体中文](README.md) · English
 
-FramePilot streams a HarmonyOS device to Windows or macOS over USB. Control the device from your computer with a mouse and keyboard, or connect an agent through the bundled MCP server.
+**Vibe Testing** lets you describe a test in plain language, explore a real device with an agent, and save the verified steps and assertions for future runs. For example, ask the agent to open a menu from the home screen and check two entries without submitting any changes. After a code change, replay that sequence and inspect the failed step and its screenshot.
+
+The desktop app runs on Windows and macOS. The bundled device plugin supports HarmonyOS over USB. Other device types can be added through plugins.
+
+## Upgrading to 0.1.38
+
+FramePilot is now Vibe Testing. The npm package is `vibe-testing`. Open `氛围测试.app` on macOS (`com.vibetesting.mac`) or `VibeTesting.exe` on Windows.
+
+- Quit the old app before upgrading. The desktop app and CLI reuse your view library, test sequences and settings. Existing scripts can keep using `hmt-view` alongside the new `vibe-testing` launcher.
+- Vibe Testing Capture uses the new HarmonyOS bundle ID `com.vibetesting.capture`. Stop the old stream, then sign and install the new capture app for the selected device. The old app remains installed. See the [upgrade instructions](USAGE.en.md#upgrading-from-an-earlier-version) for manually installed USB plugins.
+- New MCP setups use `vibe_testing`. Existing clients can keep `harmony_device` or `framepilot` as a local alias. Check the active URL and authorization, and register the service only once. In HarmonyOS mode, call `download_skill` to get the updated [`vibe-testing-mcp/SKILL.md`](desktop/mcp-skill/SKILL.en.md).
 
 ## Features
+
+- **Agent conversations.** Connect a locally installed, signed-in Codex or OpenCode CLI. The right panel renders Markdown and lets you choose an agent and model per conversation. Conversations can run in parallel with exclusive access for device control.
 
 - **USB mirroring.** The capture app uses AVScreenCapture to stream hardware-encoded H.264 video and optional PCM device audio over USB. WebCodecs decodes the video at a target of 30 FPS.
 - **Device input.** Click, long-press, drag, type, and send system keys. The desktop packages include HDC, its USB library, and UiTest live touch components.
@@ -17,22 +29,22 @@ FramePilot streams a HarmonyOS device to Windows or macOS over USB. Control the 
 
 1. Choose a package for Windows x64, macOS Apple Silicon, or macOS Intel.
 2. Extract the package and launch the desktop app. Connect a HarmonyOS device over USB and allow USB debugging on the device.
-3. Select the device in the desktop app and install **Harmony USB Mirror** if needed. Open it on the device and enable **Capture device audio** if desired. Tap **Start mirroring**, click **Connect** on the computer and allow screen recording when prompted on the device.
+3. Select the device in the desktop app and install **Vibe Testing Capture** if needed. Open it on the device and enable **Capture device audio** if desired. Tap **Start mirroring**, click **Connect** on the computer and allow screen recording when prompted on the device.
 
 See the [user guide](USAGE.en.md) for first-time signing, MCP setup, and packaging.
 
 ## Play device audio on your computer
 
-FramePilot 0.1.32 and Harmony USB Mirror 1.0.22 support audio from apps on the device. Capture is off by default. The microphone stays off, and the system or individual apps may restrict capture. Enable capture and reconnect to hear the audio automatically. FramePilot uses device timestamps to keep the preview in sync, even with OBS closed.
+Vibe Testing 0.1.38 and Vibe Testing Capture 1.0.28 support audio from apps on the device. Capture is off by default. The microphone stays off, and the system or individual apps may restrict capture. Enable capture and reconnect to hear the audio automatically. Vibe Testing uses device timestamps to keep the preview in sync, even with OBS closed.
 
 The L and R waveforms below the preview show six seconds of stereo peaks, scrolling from right to left. **Playback volume** and **Mute locally** affect only this computer. **Volume −** and **Volume +** adjust the device itself. OBS output and WebM recordings have separate opt-ins. See [playback and recording settings](USAGE.en.md#play-device-audio-on-your-computer).
 
 ## Use OBS Studio
 
-Start mirroring and open **Video output** at the bottom of FramePilot. New streams default to video only. To include device audio, select **Send audio to OBS** before using either method. Stop output before changing the audio track.
+Start mirroring and open **Video output** at the bottom of Vibe Testing. New streams default to video only. To include device audio, select **Send audio to OBS** before using either method. Stop output before changing the audio track.
 
 - **Add a Media Source manually** without WebSocket. Start video output, add **Media** under **Sources** in OBS and clear **Local File**. Use **Copy URL** to fill in **Input** and **Copy format** to paste `mpegts` into **Input Format**.
-- **Connect to OBS** fills in both fields automatically. In OBS, open **Tools → WebSocket Server Settings**, enable the server and authentication, then click **Apply**. Copy the server password from **Show Connect Info**. Enter the WebSocket port (default `4455`) and password in FramePilot. Click **Check OBS** to verify the scene, then **Connect** to start video output and add or reuse a media source in the current program scene. FramePilot does not save the password.
+- **Connect to OBS** fills in both fields automatically. In OBS, open **Tools → WebSocket Server Settings**, enable the server and authentication, then click **Apply**. Copy the server password from **Show Connect Info**. Enter the WebSocket port (default `4455`) and password in Vibe Testing. Click **Check OBS** to verify the scene, then **Connect** to start video output and add or reuse a media source in the current program scene. Vibe Testing does not save the password.
 
 Keep the default **Network Buffering**. For streams with audio, leave **FFmpeg Options** blank and adjust levels in the OBS Audio Mixer. Sharing is off by default. While enabled, applications on this computer can read the video and any selected audio track without a token.
 

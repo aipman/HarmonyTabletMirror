@@ -4,6 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 const { signAndInstall, connectedTargets } = require('../../../desktop/plugins/harmony-usb/sign-install.cjs');
+const { captureBundle } = require('../../../desktop/plugins/harmony-usb/install.cjs');
 
 const target = '4ZC00000';
 const usb = target + '\tUSB\tConnected\tlocalhost\thdc';
@@ -15,7 +16,8 @@ async function fixture(t) {
   t.after(() => fs.rm(base, { recursive: true, force: true }));
   const input = path.join(base, 'capture-unsigned.hap');
   const template = path.join(base, 'template');
-  await fs.mkdir(template);
+  await fs.mkdir(path.join(template, 'AppScope'), { recursive: true });
+  await fs.writeFile(path.join(template, 'AppScope', 'app.json5'), JSON.stringify({ app: { bundleName: captureBundle } }));
   await fs.writeFile(path.join(template, 'build-profile.json5'), '{}');
   await fs.writeFile(input, 'carried unsigned HAP');
   const calls = [];
@@ -88,6 +90,37 @@ test('signs the original HAP and installs only to the selected device, reusing t
   assert.equal(f.calls.filter(call => call[1] === 'signature').length, 1);
 });
 
+test('an existing legacy signing project is preserved and never used for the new capture bundle', async t => {
+  const f = await fixture(t);
+  const { state } = f.options;
+  const legacy = path.join(state, 'project', 'build-profile.json5');
+  await fs.mkdir(path.dirname(legacy), { recursive: true });
+  await fs.writeFile(legacy, 'legacy profile');
+  await fs.writeFile(path.join(state, 'material-ready'), '');
+
+  const sign = f.deps.sign;
+  f.deps.sign = async options => {
+    assert.equal(options.project, path.join(state, captureBundle, 'project'));
+    assert.equal(await fs.readFile(path.join(options.project, 'build-profile.json5'), 'utf8'), '{}');
+    return sign(options);
+  };
+  assert.equal(await signAndInstall({ ...f.options, authorizeGeneration: async () => false }, f.deps), false);
+  assert.ok(!f.calls.some(call => call[1] === 'signature' || call[0] === 'sign' || call[0] === 'install'));
+  assert.equal(await signAndInstall(f.options, f.deps), true);
+  assert.equal(f.calls.filter(call => call[1] === 'signature').length, 1);
+  assert.equal(await fs.readFile(legacy, 'utf8'), 'legacy profile');
+  assert.equal(await fs.readFile(path.join(state, 'material-ready'), 'utf8'), '');
+});
+
+test('a stale development template cannot create a certificate or a signing cache for the new bundle', async t => {
+  const f = await fixture(t);
+  await fs.writeFile(path.join(f.options.template, 'AppScope', 'app.json5'),
+    JSON.stringify({ app: { bundleName: 'com.harmonytabletmirror.capture' } }));
+  await assert.rejects(signAndInstall(f.options, f.deps), /包名不匹配.*npm run prepare:signing/);
+  assert.deepEqual(f.calls, []);
+  await assert.rejects(fs.access(f.options.state), { code: 'ENOENT' });
+});
+
 test('never installs if the selected USB device disappears during signing', async t => {
   const f = await fixture(t);
   const sign = f.deps.sign;
@@ -103,7 +136,10 @@ test('asks before generating cloud signing materials and does not install after 
   const f = await fixture(t);
   const installed = await signAndInstall({
     ...f.options,
-    authorizeGeneration: async () => false,
+    authorizeGeneration: async bundle => {
+      assert.equal(bundle, captureBundle);
+      return false;
+    },
   }, f.deps);
   assert.equal(installed, false);
   assert.ok(!f.calls.some(call => call[1] === 'signature' || call[0] === 'sign' || call[0] === 'install'));

@@ -9,7 +9,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { createMirrorApi } = require('../../../desktop/core/mirror-api.cjs');
 
 async function fixture(t) {
-  const root = await fs.mkdtemp(path.join(tmpdir(), 'framepilot-library-'));
+  const root = await fs.mkdtemp(path.join(tmpdir(), 'vibe-testing-library-'));
   const filePath = path.join(root, 'combined.sqlite');
   const open = (name, options) => createMirrorApi({ file: path.join(root, name, 'views.sqlite'), ...options });
   const events = [];

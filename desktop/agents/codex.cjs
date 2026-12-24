@@ -2,20 +2,21 @@
 
 const { setTimeout: delay } = require('node:timers/promises');
 const { safeText } = require('../core/activity-log.cjs');
-const { version, productName } = require('../../package.json');
+const { name, version, productName } = require('../../package.json');
 
 function launch({ url, token }) {
   const endpoint = JSON.stringify(url);
   return {
     args: [
       'app-server', '--listen', 'stdio://',
-      // FramePilot confirms sensitive actions in the MCP handlers. Preserve per-tool overrides.
-      '-c', `mcp_servers.framepilot={url=${endpoint}, required=true, bearer_token_env_var="FRAMEPILOT_MCP_TOKEN", default_tools_approval_mode="approve"}`,
+      // Vibe Testing confirms sensitive actions in the MCP handlers. Preserve per-tool overrides.
+      '-c', `mcp_servers.vibe_testing={url=${endpoint}, required=true, bearer_token_env_var="VIBE_TESTING_MCP_TOKEN", default_tools_approval_mode="approve"}`,
       // Codex merges overrides into the user's settings. Even a disabled entry needs a transport.
+      '-c', `mcp_servers.framepilot={url=${endpoint}, enabled=false}`,
       '-c', `mcp_servers.harmony_device={url=${endpoint}, enabled=false}`,
-      '-c', 'shell_environment_policy.filters.FRAMEPILOT_MCP_TOKEN="exclude"',
+      '-c', 'shell_environment_policy.filters.VIBE_TESTING_MCP_TOKEN="exclude"',
     ],
-    env: { FRAMEPILOT_MCP_TOKEN: token },
+    env: { VIBE_TESTING_MCP_TOKEN: token },
   };
 }
 
@@ -23,18 +24,18 @@ async function waitForTools(rpc, threadId, url) {
   const deadline = Date.now() + 12000;
   do {
     const { data } = await rpc.request('mcpServerStatus/list', {
-      threadId, serverName: 'framepilot', detail: 'toolsAndAuthOnly',
+      threadId, serverName: 'vibe_testing', detail: 'toolsAndAuthOnly',
     }, Math.max(1, deadline - Date.now()));
-    const server = data.find(entry => entry.name === 'framepilot');
-    if (server?.httpUrl && server.httpUrl !== url) throw new Error('Codex 连接的帧控台 MCP 地址不匹配');
+    const server = data.find(entry => entry.name === 'vibe_testing');
+    if (server?.httpUrl && server.httpUrl !== url) throw new Error('Codex 连接的氛围测试 MCP 地址不匹配');
     if (['authenticationRequired', 'failed', 'cancelled', 'disabled'].includes(server?.runtimeStatus)) {
-      throw new Error('Codex 无法连接帧控台 MCP 服务');
+      throw new Error('Codex 无法连接氛围测试 MCP 服务');
     }
     const names = Object.keys(server?.tools || {});
     if (names.length && (!server.runtimeStatus || server.runtimeStatus === 'connected')) return new Set(names);
     await delay(250);
   } while (Date.now() < deadline);
-  throw new Error('Codex 未加载帧控台 MCP 工具，请检查连接后重试');
+  throw new Error('Codex 未加载氛围测试 MCP 工具，请检查连接后重试');
 }
 
 function createAdapter({ rpc, cwd, url, token, emit, approve }) {
@@ -47,7 +48,7 @@ function createAdapter({ rpc, cwd, url, token, emit, approve }) {
   const redact = text => token ? text.replaceAll(token, '[redacted]') : text;
 
   async function start() {
-    await rpc.request('initialize', { clientInfo: { name: 'framepilot', title: productName, version } });
+    await rpc.request('initialize', { clientInfo: { name, title: productName, version } });
     rpc.notify('initialized', {});
     const { thread, sandbox, model, modelProvider: provider } = await rpc.request('thread/start', {
       cwd, ephemeral: true, sandbox: 'read-only', approvalPolicy: 'on-request', approvalsReviewer: 'user',
@@ -157,11 +158,11 @@ function createAdapter({ rpc, cwd, url, token, emit, approve }) {
     if (method === 'mcpServer/elicitation/request') {
       const meta = params._meta;
       const decline = { action: 'decline', content: null };
-      if (!current() || params.serverName !== 'framepilot' || params.mode !== 'form' ||
+      if (!current() || params.serverName !== 'vibe_testing' || params.mode !== 'form' ||
           params.requestedSchema?.type !== 'object' || Object.keys(params.requestedSchema.properties || {}).length ||
           meta?.codex_approval_kind !== 'mcp_tool_call' || !tools.has(meta.tool_name)) return decline;
       const args = safeText(JSON.stringify(meta.tool_params || {}), token, 1024);
-      const accepted = await approve({ title: 'Codex · framepilot', detail: meta.tool_name + '\n' + args });
+      const accepted = await approve({ title: 'Codex · vibe_testing', detail: meta.tool_name + '\n' + args });
       // An empty form accepts this call only. Never return the session or always persistence options.
       return accepted === true && current() ? { action: 'accept', content: {} } : decline;
     }

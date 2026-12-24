@@ -230,13 +230,13 @@ test('one-click OBS setup respects draft output settings, then safely reuses a r
   tablet.videoOutputCall = async (method, args) => {
     calls.push([method, { ...args }]);
     if (method === 'videoOutputStatus') return { ...active, pureMode: true };
-    return { state: 'connected', created, obsVersion: '33', sceneName: 'My Scene', inputName: 'FramePilot' };
+    return { state: 'connected', created, obsVersion: '33', sceneName: 'My Scene', inputName: 'Vibe Testing' };
   };
   await ui['obs-connect'].click();
   assert.deepEqual(calls.at(-2), ['videoOutputObsConnect', { obsPort: 4459, password: 'example', port: 38801, pureMode: true }]);
   assert.equal(calls.at(-1)[0], 'videoOutputStatus');
   assert.ok(ui.paused);
-  assert.match(ui['obs-status'].textContent, /已添加媒体源.*OBS 33.*My Scene.*FramePilot/);
+  assert.match(ui['obs-status'].textContent, /已添加媒体源.*OBS 33.*My Scene.*Vibe Testing/);
   assert.equal(ui['obs-password'].value, '');
   created = false;
   await ui['obs-connect'].click();

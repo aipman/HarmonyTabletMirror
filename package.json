@@ -1,10 +1,10 @@
 {
-  "name": "framepilot",
-  "productName": "帧控台",
-  "executableName": "FramePilot",
-  "version": "0.1.37",
+  "name": "vibe-testing",
+  "productName": "氛围测试",
+  "executableName": "VibeTesting",
+  "version": "0.1.38",
   "private": true,
-  "description": "可扩展的设备投屏、画面识别与自动化测试工具",
+  "description": "通过自然语言探索真机界面、建立视图库并执行可复现的自动化测试",
   "main": "desktop/electron/main.cjs",
   "scripts": {
     "start": "electron .",
@@ -25,6 +25,7 @@
     "@tesseract.js-data/chi_sim": "1.0.0",
     "@tesseract.js-data/eng": "1.0.0",
     "jpeg-js": "0.4.4",
+    "jsonc-parser": "3.3.1",
     "markdown-it": "15.2.1",
     "pngjs": "7.0.0",
     "tesseract.js": "7.0.0",

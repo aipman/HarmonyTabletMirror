@@ -102,6 +102,8 @@ test('authenticates tools and file resources with a standard MCP client', async 
   await client.connect(new StreamableHTTPClientTransport(new URL(server.url), {
     requestInit: { headers: authenticated(server) },
   }));
+  assert.equal(client.getServerVersion().name, 'vibe-testing');
+  assert.equal(client.getServerVersion().title, 'Vibe Testing');
   const { tools } = await client.listTools();
   assert.deepEqual(tools.map(item => item.name), ['artifact_test']);
   const invalid = await client.callTool({ name: 'artifact_test', arguments: { body: 9 } });
@@ -153,7 +155,7 @@ test('registers a screenshot feature over MCP and reads it from the desktop view
     viewId, frameRef: artifact.uri, feature: { kind: 'color', role: 'required',
       region: { x: 0, y: 0, width: 0.5, height: 0.5 } },
   });
-  assert.match(previewRef, /^harmony-mirror:/);
+  assert.match(previewRef, /^vibe-testing:/);
   assert.equal(activity.at(-1).args.feature.region.width, 0.5);
   assert.equal(activity.at(-1).response.featureId, featureId);
   const variant = await call('add_view_feature_variant', { featureId, frameRef: artifact.uri });

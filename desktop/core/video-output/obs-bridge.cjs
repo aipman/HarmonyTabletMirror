@@ -38,9 +38,13 @@ async function setupObs({ obsPort, password, signal, url, audio = false, attach,
     const sceneName = scene.currentProgramSceneName ?? scene.sceneName;
     if (typeof sceneName !== 'string' || !sceneName) return { ...result, state: 'unsupported' };
     result.sceneName = sceneName;
-    const inputName = 'FramePilot (' + new URL(url).port + ')';
+    const suffix = ' (' + new URL(url).port + ')';
+    const preferredName = 'Vibe Testing' + suffix;
     const { inputs } = await client.request('GetInputList');
-    const existing = inputs.find(input => input.inputName === inputName);
+    // Reuse an existing scene without renaming its source or adding a second stream.
+    const existing = inputs.find(input => input.inputName === preferredName) ??
+      inputs.find(input => input.inputName === 'FramePilot' + suffix);
+    const inputName = existing?.inputName ?? preferredName;
     let reuse = false;
     if (existing) {
       // A name alone is never permission to reconfigure a user's source.

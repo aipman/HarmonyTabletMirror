@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const { launch, createAdapter } = require('../../desktop/agents/codex.cjs');
 
 const options = { url: 'http://127.0.0.1:34567/mcp', token: 'private-bearer', cwd: '/tmp/work dir' };
-const server = { name: 'framepilot', httpUrl: options.url, runtimeStatus: 'connected', tools: { help: {} } };
+const server = { name: 'vibe_testing', httpUrl: options.url, runtimeStatus: 'connected', tools: { help: {} } };
 const ids = { threadId: 'thread', turnId: 'one' };
 
 function fixture({ servers = [server], approve = async () => false, started, threadInfo, list } = {}) {
@@ -42,11 +42,12 @@ test('Codex only receives the MCP credential in its environment and excludes it 
   const { args, env } = launch(options);
   assert.equal(args[0], 'app-server');
   assert.ok(!args.join(' ').includes(options.token));
-  assert.deepEqual(env, { FRAMEPILOT_MCP_TOKEN: options.token });
-  assert.ok(args.some(arg => arg.includes('mcp_servers.framepilot') && arg.includes(options.url) &&
-    arg.includes('bearer_token_env_var="FRAMEPILOT_MCP_TOKEN"') &&
+  assert.deepEqual(env, { VIBE_TESTING_MCP_TOKEN: options.token });
+  assert.ok(args.some(arg => arg.includes('mcp_servers.vibe_testing') && arg.includes(options.url) &&
+    arg.includes('bearer_token_env_var="VIBE_TESTING_MCP_TOKEN"') &&
     arg.includes('default_tools_approval_mode="approve"') && !arg.includes('enabled=true')));
-  assert.ok(args.includes('shell_environment_policy.filters.FRAMEPILOT_MCP_TOKEN="exclude"'));
+  assert.ok(args.includes('shell_environment_policy.filters.VIBE_TESTING_MCP_TOKEN="exclude"'));
+  assert.ok(args.some(arg => arg.includes('mcp_servers.framepilot') && arg.includes('enabled=false')));
   assert.ok(args.some(arg => arg.includes('mcp_servers.harmony_device') && arg.includes('enabled=false')));
 });
 
@@ -58,7 +59,7 @@ test('Codex starts a read-only ephemeral thread and waits for this endpoint to s
   assert.deepEqual(calls[2].params, {
     cwd: options.cwd, ephemeral: true, sandbox: 'read-only', approvalPolicy: 'on-request', approvalsReviewer: 'user',
   });
-  assert.deepEqual(calls[3].params, { threadId: 'thread', serverName: 'framepilot', detail: 'toolsAndAuthOnly' });
+  assert.deepEqual(calls[3].params, { threadId: 'thread', serverName: 'vibe_testing', detail: 'toolsAndAuthOnly' });
   for (const override of [{ httpUrl: 'http://other/mcp' }, { runtimeStatus: 'authenticationRequired' }]) {
     const failed = fixture({ servers: [{ ...server, ...override }] });
     await assert.rejects(failed.adapter.start(), /MCP/);
@@ -141,7 +142,7 @@ test('Codex streams only user-visible messages and tool names and reuses the thr
   rpc.event('item/reasoning/textDelta', delta);
   rpc.event('item/agentMessage/delta', delta);
   rpc.event('item/completed', { ...ids, item: { type: 'agentMessage', id: 'answer', text: '你好' } });
-  const item = { id: 'tool', type: 'mcpToolCall', server: 'framepilot', tool: 'help', arguments: options };
+  const item = { id: 'tool', type: 'mcpToolCall', server: 'vibe_testing', tool: 'help', arguments: options };
   rpc.event('item/started', { ...ids, item });
   rpc.event('item/completed', { ...ids, item: { ...item, status: 'completed', result: options } });
   rpc.event('item/completed', { ...ids, item: { type: 'agentMessage', id: 'other', text: '完成' } });
@@ -149,8 +150,8 @@ test('Codex streams only user-visible messages and tool names and reuses the thr
   await sent;
   assert.deepEqual(events, [
     { type: 'text', text: '你好' },
-    { type: 'tool', text: 'framepilot.help', status: 'running' },
-    { type: 'tool', text: 'framepilot.help', status: 'completed' },
+    { type: 'tool', text: 'vibe_testing.help', status: 'running' },
+    { type: 'tool', text: 'vibe_testing.help', status: 'completed' },
     { type: 'text', text: '完成' },
   ]);
   const next = adapter.send('follow up');
@@ -186,18 +187,19 @@ test('Codex approval is single-use and cannot grant permission after cancellatio
   await assert.rejects(sent, { name: 'AbortError' });
 });
 
-test('Codex only confirms a known FramePilot tool call and never persists MCP approval', async () => {
+test('Codex only confirms a known Vibe Testing tool call and never persists MCP approval', async () => {
   const prompts = [];
   const { adapter, rpc, end } = fixture({ approve: async prompt => { prompts.push(prompt); return true; } });
   await adapter.start();
   const sent = adapter.send('call help');
   const request = 'mcpServer/elicitation/request';
   const params = {
-    ...ids, serverName: 'framepilot', mode: 'form', requestedSchema: { type: 'object', properties: {} },
+    ...ids, serverName: 'vibe_testing', mode: 'form', requestedSchema: { type: 'object', properties: {} },
     _meta: { codex_approval_kind: 'mcp_tool_call', tool_name: 'help', tool_params: {}, persist: ['session', 'always'] },
   };
   for (const override of [
-    { serverName: 'other' }, { mode: 'url' }, { _meta: {} }, { turnId: 'old' },
+    { serverName: 'other' }, { serverName: 'framepilot' }, { serverName: 'harmony_device' },
+    { mode: 'url' }, { _meta: {} }, { turnId: 'old' },
     { _meta: { ...params._meta, tool_name: 'unknown' } },
     { requestedSchema: { type: 'object', properties: { name: { type: 'string' } } } },
   ]) {

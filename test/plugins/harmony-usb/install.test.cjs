@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
 const { test } = require('node:test');
 const { installCapture, installAndLaunchCapture, captureBundle } = require('../../../desktop/plugins/harmony-usb/install.cjs');
 const { windowsSystemTool } = require('../../../desktop/plugins/harmony-usb/host-tools.cjs');
@@ -19,6 +20,12 @@ function fixture({ bundle = captureBundle, result = 'App install path:/tmp/captu
   return { commands, run, list };
 }
 
+test('the installer and the HarmonyOS capture project agree on the application identity', () => {
+  const manifest = JSON.parse(readFileSync(require.resolve('../../../device/AppScope/app.json5'), 'utf8'));
+  assert.equal(captureBundle, 'com.vibetesting.capture');
+  assert.equal(manifest.app.bundleName, captureBundle);
+});
+
 test('installs the selected capture HAP on the exact authorized USB tablet', async () => {
   const dependencies = fixture();
   await installCapture('hdc', 'USB-1', hap, dependencies);
@@ -26,10 +33,12 @@ test('installs the selected capture HAP on the exact authorized USB tablet', asy
   assert.deepEqual(dependencies.commands[1], ['hdc', '-t', 'USB-1', 'install', '-r', hap]);
 });
 
-test('rejects a different package before handing it to HDC', async () => {
-  const dependencies = fixture({ bundle: 'com.another.application' });
-  await assert.rejects(installCapture('hdc', 'USB-1', hap, dependencies), /投屏采集应用/);
-  assert.equal(dependencies.commands.length, 1);
+test('rejects the legacy capture package and unrelated packages before handing them to HDC', async () => {
+  for (const bundle of ['com.harmonytabletmirror.capture', 'com.another.application']) {
+    const dependencies = fixture({ bundle });
+    await assert.rejects(installCapture('hdc', 'USB-1', hap, dependencies), /氛围测试采集端.*com\.vibetesting\.capture/);
+    assert.equal(dependencies.commands.length, 1);
+  }
 });
 
 test('refuses unsigned build artifacts and reports a signing failure from HDC', async () => {

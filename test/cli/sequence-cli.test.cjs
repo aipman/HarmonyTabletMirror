@@ -15,7 +15,7 @@ const client = require.resolve('../../desktop/cli/view-cli-client.cjs');
 const exec = promisify(execFile);
 
 async function start(t, sequence) {
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'framepilot-cli-'));
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'vibe-testing-cli-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
   const server = await startViewCli({ directory, sequence, call: () => assert.fail('unexpected view call') });
   t.after(() => server.close());

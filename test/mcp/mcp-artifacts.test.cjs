@@ -56,7 +56,7 @@ test('rejecting an invalid URI preserves the whole batch and uploads cannot be r
   }
   assert.equal((await release([])).isError, true);
   assert.equal((await release(Array(65).fill(file.uri))).isError, true);
-  const forged = 'harmony-mirror://artifacts/' + uploadId;
+  const forged = 'vibe-testing://artifacts/' + uploadId;
   assert.equal((await release([forged])).structuredContent.missing, 1);
   assert.deepEqual(await readFile(upload.path), data);
   assert.deepEqual((await server.readFrame(file.uri)).data, image.data);

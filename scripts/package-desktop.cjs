@@ -17,7 +17,7 @@ const arch = windows ? 'x64' : process.env.HMT_MAC_ARCH || process.arch;
 const hostTools = path.join(root, 'dist', 'host-tools');
 const platformTools = path.join(hostTools, `${platform}-${arch}`);
 const prebuiltAssets = process.argv.includes('--prebuilt-assets') || (windows && windowsHost);
-const { version, productName, executableName } = require('../package.json');
+const { name, version, productName, executableName } = require('../package.json');
 const coreOnly = process.argv.includes('--core-only');
 const withoutTree = process.argv.includes('--without-tree');
 const pluginsOnly = process.argv.includes('--plugins-only');
@@ -49,6 +49,10 @@ function validateAssets() {
   }
   const readEntry = name => readArchiveEntry(hap, name);
   const expected = JSON.parse(fs.readFileSync(path.join(root, 'device/AppScope/app.json5'), 'utf8')).app;
+  const template = JSON.parse(fs.readFileSync(path.join(assets, 'signing-project/AppScope/app.json5'), 'utf8')).app;
+  if (template.bundleName !== expected.bundleName) {
+    throw new Error(`签名工程的包名应为 ${expected.bundleName}，请重新生成签名素材。`);
+  }
   const actual = JSON.parse(readEntry('module.json')).app;
   if (actual.bundleName !== expected.bundleName || actual.versionName !== expected.versionName ||
       actual.versionCode !== expected.versionCode) {
@@ -308,7 +312,7 @@ async function packageDesktop(extraResource) {
     electronZipDir: process.env.ELECTRON_ZIP_DIR,
     executableName,
     ...(windows ? { name: executableName, win32metadata: { ProductName: productName } }
-      : { appBundleId: 'com.harmonytabletmirror.mac' }),
+      : { appBundleId: 'com.vibetesting.mac' }),
     asar: true, overwrite: true, extraResource,
     ignore: desktopIgnores({ coreOnly, withoutTree }),
   });
@@ -345,12 +349,20 @@ async function main() {
       return;
     }
     const [output] = await packageDesktop(resources);
+    if (!windows && process.platform === 'darwin') {
+      // Packager uses the CLI executable name for CFBundleDisplayName as well.
+      const plist = path.join(output, productName + '.app', 'Contents', 'Info.plist');
+      execFileSync('/usr/bin/plutil', ['-replace', 'CFBundleDisplayName', '-string', productName, plist]);
+    }
     for (const guide of ['使用说明.md', 'USAGE.en.md']) {
       fs.copyFileSync(path.join(root, guide), path.join(output, guide));
     }
     const launcher = windows ? 'hmt-view.cmd' : 'hmt-view';
-    fs.copyFileSync(path.join(root, 'scripts', launcher), path.join(output, launcher));
-    if (!windows) fs.chmodSync(path.join(output, launcher), 0o755);
+    // Keep hmt-view alongside the new CLI for existing automation.
+    for (const target of [windows ? name + '.cmd' : name, launcher]) {
+      fs.copyFileSync(path.join(root, 'scripts', launcher), path.join(output, target));
+      if (!windows) fs.chmodSync(path.join(output, target), 0o755);
+    }
     process.stdout.write(output + '\n');
     if (windows) zipWindowsPackage(output, scratch);
   } finally {

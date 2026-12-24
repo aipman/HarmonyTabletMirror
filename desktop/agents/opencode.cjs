@@ -3,8 +3,19 @@
 const { safeText } = require('../core/activity-log.cjs');
 const { name, version } = require('../../package.json');
 
-function launch() {
-  return { args: ['acp'], env: {} };
+function launch(_options, env = process.env) {
+  // OpenCode also opens configured MCP servers before registering the private
+  // ACP endpoint. Shadow only our current and legacy entries in this process.
+  const source = env.OPENCODE_CONFIG_CONTENT?.trim();
+  const errors = [];
+  const config = source ? require('jsonc-parser').parse(source, errors, { allowTrailingComma: true }) : {};
+  const object = value => value && typeof value === 'object' && !Array.isArray(value);
+  if (errors.length || !object(config) || (config.mcp !== undefined && !object(config.mcp))) {
+    throw new Error('请检查 OpenCode 的 OPENCODE_CONFIG_CONTENT 配置');
+  }
+  config.mcp ??= {};
+  for (const id of ['vibe_testing', 'framepilot', 'harmony_device']) config.mcp[id] = { enabled: false };
+  return { args: ['acp'], env: { OPENCODE_CONFIG_CONTENT: JSON.stringify(config) } };
 }
 
 function handleError(error) {
@@ -53,7 +64,7 @@ function createAdapter({ rpc, cwd, url, token, emit, approve }) {
     const session = await rpc.request('session/new', {
       cwd,
       mcpServers: [{
-        type: 'http', name: 'framepilot', url,
+        type: 'http', name: 'vibe_testing', url,
         headers: [{ name: 'Authorization', value: 'Bearer ' + token }],
       }],
     }).catch(handleError);

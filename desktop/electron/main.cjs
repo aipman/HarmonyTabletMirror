@@ -109,10 +109,10 @@ function signingAssets(resourcesPath) {
   return { input, template };
 }
 
-async function confirmGeneration() {
+async function confirmGeneration(bundle) {
   const { response } = await dialog.showMessageBox(window, {
     type: 'warning',
-    message: t('为当前设备申请华为调试签名？'),
+    message: bundle ? t('为当前设备申请 {bundle} 的华为调试签名？', { bundle }) : t('为当前设备申请华为调试签名？'),
     detail: t('DevEco CLI 可能替换该华为团队此前由 CLI 生成的同名调试证书。这可能影响仍在使用该证书的其他调试包。宜和团队确认后继续。'),
     buttons: [t('生成调试签名'), t('取消')],
     defaultId: 1,
@@ -293,10 +293,10 @@ handle('mcp-copy', () => {
   const { url, token } = mcp.server;
   const harmony = mirror.listPlugins().activeDevice === 'harmony.usb';
   const settings = JSON.stringify({
-    mcpServers: { [harmony ? 'harmony_device' : 'framepilot']: { type: 'http', url, headers: { Authorization: 'Bearer ' + token } } },
+    mcpServers: { vibe_testing: { type: 'http', url, headers: { Authorization: 'Bearer ' + token } } },
   }, null, 2);
   clipboard.writeText([
-    t('请把下面的 Streamable HTTP MCP 服务接入当前 Agent 客户端。若配置格式不同，请保留同一个 URL 和 Authorization 请求头。'),
+    t('请把下面的氛围测试服务通过 Streamable HTTP MCP 接入当前 Agent 客户端。若配置格式不同，请保留同一个 URL 和 Authorization 请求头。'),
     settings,
     t(harmony ? '连接后先调用 help 查看用法，再调用 download_skill 下载 SKILL.md 并读取。只操作我明确选定的 USB 鸿蒙设备。'
       : '连接后先调用 help 查看可用插件和操作。只操作我明确选定的设备。'),

@@ -66,6 +66,7 @@ test('detection is read-only and one-click setup only fits a new media source', 
   assert.ok((await status()).pureMode);
   assert.deepEqual(writes.map(([name]) => name), ['CreateInput', 'SetSceneItemTransform']);
   const [, created] = writes[0];
+  assert.equal(created.inputName, 'Vibe Testing (' + port + ')');
   assert.equal(created.inputKind, 'ffmpeg_source');
   assert.equal(created.inputSettings.input, 'tcp://127.0.0.1:' + port);
   assert.equal(created.inputSettings.input_format, 'mpegts');
@@ -93,6 +94,20 @@ test('one-click audio uses the default media probe and requires device audio bef
   assert.equal((await attach({ includeAudio: true })).state, 'connected');
   assert.equal(writes[0][1].inputSettings.ffmpeg_options, undefined);
   assert.equal((await status()).audio, true);
+});
+
+test('an existing FramePilot source keeps its name, layout and single connection', async t => {
+  const { port, writes, inputs, sceneItems, replies, attach } = await fixture(t);
+  const inputName = 'FramePilot (' + port + ')';
+  inputs.push({ inputName, inputKind: 'ffmpeg_source' });
+  replies.GetInputSettings = { inputSettings: {
+    input: 'tcp://127.0.0.1:' + port, input_format: 'mpegts', is_local_file: false,
+  } };
+  sceneItems.push({ sourceName: inputName, sceneItemEnabled: true });
+  const result = await attach();
+  assert.equal(result.inputName, inputName);
+  assert.equal(result.created, false);
+  assert.deepEqual(writes, []);
 });
 
 test('unsafe or unsupported OBS state leaves the scene untouched and output off', async t => {

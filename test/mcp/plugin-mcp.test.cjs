@@ -16,7 +16,7 @@ const directory = path.resolve(__dirname, '../../examples/plugins/static-device'
 const id = 'example.static-device';
 
 async function setup(t) {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'framepilot-mcp-'));
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'vibe-testing-mcp-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const start = () => createPluginHost({ root, bundled: path.join(root, 'empty') });
   const plugins = await start();

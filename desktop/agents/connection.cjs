@@ -7,7 +7,7 @@ const path = require('node:path');
 const { translator } = require('../shared/i18n.js');
 const { findCli } = require('./cli.cjs');
 const { startRpc } = require('./rpc.cjs');
-const { openBridge, turnContext } = require('./framepilot.cjs');
+const { openBridge, turnContext } = require('./mcp-bridge.cjs');
 
 function redact(value, token) {
   const text = String(value || '');
@@ -106,7 +106,7 @@ function createConnection({
   async function open() {
     const cli = locate(provider);
     if (!cli) throw new Error(t('未找到本机命令，请先安装后重新检测'));
-    cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'framepilot-chat-'));
+    cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'vibe-testing-chat-'));
     signal.throwIfAborted();
     server = await bridge({
       mirror, locale, signal, onActivity, confirmPluginChange, libraryDialog,

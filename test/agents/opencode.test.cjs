@@ -42,8 +42,35 @@ function fixture({ init = capabilities, session = { sessionId }, approve, select
   return { adapter, rpc, requests, notifications, events };
 }
 
+test('OpenCode shadows only desktop MCP aliases in child config, preserving models and unrelated servers', () => {
+  const disabled = { enabled: false };
+  const scoped = { vibe_testing: disabled, framepilot: disabled, harmony_device: disabled };
+  const inline = `{
+    // This provider and the unrelated MCP must remain available.
+    "model": "local/model",
+    "mcp": {
+      "framepilot": { "type": "remote", "url": "http://old", "headers": { "Authorization": "old-value" } },
+      "other": { "type": "local", "command": ["other"] },
+    },
+  }`;
+  const parent = { OPENCODE_CONFIG_CONTENT: inline };
+  const { args, env } = launch(config, parent);
+  assert.deepEqual(args, ['acp']);
+  assert.equal(parent.OPENCODE_CONFIG_CONTENT, inline);
+  assert.deepEqual(JSON.parse(env.OPENCODE_CONFIG_CONTENT), {
+    model: 'local/model', mcp: { ...scoped, other: { type: 'local', command: ['other'] } },
+  });
+  for (const value of [undefined, ' ', '{}']) {
+    const result = launch(config, { OPENCODE_CONFIG_CONTENT: value });
+    assert.deepEqual(JSON.parse(result.env.OPENCODE_CONFIG_CONTENT), { mcp: scoped });
+  }
+  for (const value of ['{ "key": "secret"', 'null', '[]', '{"mcp":false}']) {
+    assert.throws(() => launch(config, { OPENCODE_CONFIG_CONTENT: value }),
+      error => /OPENCODE_CONFIG_CONTENT/.test(error.message) && !error.message.includes('secret'));
+  }
+});
+
 test('OpenCode passes authenticated HTTP MCP only in session/new and reuses the ACP session', async () => {
-  assert.deepEqual(launch(config), { args: ['acp'], env: {} });
   const { adapter, rpc, requests } = fixture();
   await adapter.start();
   assert.equal(requests[0].method, 'initialize');
@@ -53,7 +80,7 @@ test('OpenCode passes authenticated HTTP MCP only in session/new and reuses the 
   assert.deepEqual(requests[1].params, {
     cwd: config.cwd,
     mcpServers: [{
-      name: 'framepilot', type: 'http', url: config.url,
+      name: 'vibe_testing', type: 'http', url: config.url,
       headers: [{ name: 'Authorization', value: 'Bearer ' + config.token }],
     }],
   });
@@ -192,7 +219,7 @@ test('OpenCode emits only assistant text and deduplicated tool state for this tu
   rpc.update({ ...message('用户输入'), sessionUpdate: 'user_message_chunk' });
   rpc.update({ ...message('内部推理'), sessionUpdate: 'agent_thought_chunk' });
   rpc.update(message('开始'));
-  rpc.update({ sessionUpdate: 'tool_call', toolCallId: 'a', title: 'framepilot_list', status: 'pending' });
+  rpc.update({ sessionUpdate: 'tool_call', toolCallId: 'a', title: 'vibe_testing_list', status: 'pending' });
   const patch = { sessionUpdate: 'tool_call_update', toolCallId: 'a', rawOutput: config.token };
   rpc.update({ ...patch, status: 'in_progress' });
   rpc.update({ ...patch, status: 'completed', title: config.token });
@@ -202,8 +229,8 @@ test('OpenCode emits only assistant text and deduplicated tool state for this tu
   rpc.update(message('过期'));
   assert.deepEqual(events, [
     { type: 'text', text: '开始' },
-    { type: 'tool', text: 'framepilot_list', status: 'running' },
-    { type: 'tool', text: 'framepilot_list', status: 'completed' },
+    { type: 'tool', text: 'vibe_testing_list', status: 'running' },
+    { type: 'tool', text: 'vibe_testing_list', status: 'completed' },
     { type: 'text', text: '完成' },
   ]);
 });

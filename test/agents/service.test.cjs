@@ -36,10 +36,10 @@ function fixture(t, { listTools = true, codex = false } = {}) {
         if (method === 'initialize') return { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true } } };
         if (method === 'session/new' || method === 'thread/start') {
           const isCodex = method === 'thread/start';
-          const url = isCodex ? /url="([^"]+)"/.exec(launch.args.find(s => s.startsWith('mcp_servers.framepilot=')))[1]
+          const url = isCodex ? /url="([^"]+)"/.exec(launch.args.find(s => s.startsWith('mcp_servers.vibe_testing=')))[1]
             : params.mcpServers[0].url;
           peer.url = url;
-          peer.token = isCodex ? launch.env.FRAMEPILOT_MCP_TOKEN : params.mcpServers[0].headers[0].value.slice('Bearer '.length);
+          peer.token = isCodex ? launch.env.VIBE_TESTING_MCP_TOKEN : params.mcpServers[0].headers[0].value.slice('Bearer '.length);
           const client = new Client({ name: 'acp-test', version: '1' });
           clients.push(client);
           await client.connect(new StreamableHTTPClientTransport(new URL(url), {
@@ -51,7 +51,7 @@ function fixture(t, { listTools = true, codex = false } = {}) {
           updates.emit('new');
           return isCodex ? { thread: { id: 'thread' } } : { sessionId: 'test' };
         }
-        if (method === 'mcpServerStatus/list') return { data: [{ name: 'framepilot', tools: { help: {} } }] };
+        if (method === 'mcpServerStatus/list') return { data: [{ name: 'vibe_testing', tools: { help: {} } }] };
         if (method === 'model/list') {
           peer.listed = (peer.listed || 0) + 1;
           return { data: [
@@ -113,6 +113,8 @@ test('one click opens a private session, gates tool calls and revokes the previo
   await assert.rejects(service.connect(target));
   const guide = await peer.call('read_skill_section', { section: 1 });
   assert.match(guide.content[0].text, /建立真机连接/);
+  assert.match(guide.content[0].text, /vibe_testing/);
+  assert.match(guide.content[0].text, /氛围测试采集端/);
   assert.doesNotMatch(guide.content[0].text, /如何生成回归步骤/);
   assert.equal((await peer.call('help')).structuredContent.ok, true);
   await assert.rejects(service.disconnect(target.provider), /正在运行/);
@@ -134,6 +136,7 @@ test('selection is fixed per turn, rechecks revision and can be omitted even wit
   await service.send({ ...target, text: '解释这一项', selection: ref });
   mirror.setUserSelection(null);
   assert.ok(peer.prompt.includes(sequenceId));
+  assert.match(peer.prompt, /氛围测试任务请只用 vibe_testing MCP/);
   assert.ok(!peer.prompt.includes('durationMs'));
   const selection = async () => (await peer.call('get_user_selection')).structuredContent.selection;
   assert.equal((await selection()).step.durationMs, 10);

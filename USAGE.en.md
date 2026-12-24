@@ -1,18 +1,25 @@
-# FramePilot user guide
+# Vibe Testing user guide
 
 [简体中文](使用说明.md) · English
 
 ## Open the desktop app
 
-On Windows x64, extract the entire ZIP and open `FramePilot.exe`. On macOS, extract the Apple Silicon or Intel ZIP and open the FramePilot application (`.app`).
+On Windows x64, extract the entire ZIP and open `VibeTesting.exe`. On macOS, extract the Apple Silicon or Intel ZIP and open `氛围测试.app` (Vibe Testing).
 
 The full package includes the matching HDC and USB library, DevEco CLI, and UiTest live touch components. Mirroring, input, and HUAWEI ID authorization do not require a separate Node.js installation or environment variables.
+
+## Upgrading from an earlier version
+
+1. Quit FramePilot before opening Vibe Testing 0.1.38. The desktop app and CLI reuse the existing view library, test sequences and settings. Both `vibe-testing` and the legacy `hmt-view` launcher start the same CLI.
+2. A manually installed `harmony.usb` plugin takes precedence over the bundled copy. If you installed it yourself, remove the old copy in **Manage plugins** and restart. Use the new bundled plugin or, for the core edition, install the matching standalone plugin and restart. Skip this step if you have always used the bundled plugin.
+3. Stop mirroring in the old app. The new Vibe Testing Capture bundle is `com.vibetesting.capture`. The old Harmony USB Mirror HAP and provisioning profile belong to a different bundle. Sign and install the new app on the selected device, or provide a HAP signed for that bundle and device. The old app stays installed.
+4. For an external agent, verify the active MCP URL and authorization and [update the guide](#connect-an-mcp-client). OBS can reuse a compatible `FramePilot (video port)` source and preserve its placement.
 
 ## Connect and mirror
 
 1. Enable developer mode and USB debugging on the HarmonyOS device. Connect it with a data-capable USB cable and allow debugging.
 2. Select the device in the desktop app. For the first installation, choose **Install signed HAP** if you have a signed package for the selected device. To generate debug signing materials, choose **Sign and install capture app** and complete HUAWEI ID authorization in the browser.
-3. Open **Harmony USB Mirror** on the selected device. Enable **Capture device audio** if desired. Tap **Start mirroring**, click **Connect** on the computer and allow screen recording when prompted on the device.
+3. Open **Vibe Testing Capture** on the selected device. Enable **Capture device audio** if desired. Tap **Start mirroring**, click **Connect** on the computer and allow screen recording when prompted on the device.
 4. Click the mirrored screen for keyboard input. Press `Ctrl + Esc` or click outside the screen to stop keyboard control. If live touch is unavailable, ordinary clicks are still available. Reconnect after changing the device orientation.
 
 Automatic signing requires the DevEco signing runtime. If the package does not include it, the app looks for DevEco Studio in its default installation location. Keep only the target physical USB device connected when generating debug signing materials. The debug profile must contain the device UDID and match the capture app bundle.
@@ -21,27 +28,27 @@ The device needs USB HDC debugging, AVScreenCapture Surface recording, and hardw
 
 ## Play device audio on your computer
 
-FramePilot 0.1.32 and Harmony USB Mirror 1.0.22 can play device audio directly, even with OBS closed and video output off. Capture is off by default. If you are already mirroring, stop mirroring, enable **Capture device audio** on the device and reconnect. App audio travels to the computer. The microphone stays off. The system or individual apps may restrict capture.
+Vibe Testing 0.1.38 and Vibe Testing Capture 1.0.28 can play device audio directly, even with OBS closed and video output off. Capture is off by default. If you are already mirroring, stop mirroring, enable **Capture device audio** on the device and reconnect. App audio travels to the computer. The microphone stays off. The system or individual apps may restrict capture.
 
 | What to adjust | Where to adjust it |
 | --- | --- |
-| Local playback | **Playback volume** and **Mute locally** below the preview affect only FramePilot playback. Device volume, the OBS media source and WebM recordings keep their original levels |
-| Device volume | The device volume keys or **Volume −** and **Volume +** in FramePilot |
+| Local playback | **Playback volume** and **Mute locally** below the preview affect only Vibe Testing playback. Device volume, the OBS media source and WebM recordings keep their original levels |
+| Device volume | The device volume keys or **Volume −** and **Volume +** in Vibe Testing |
 | Broadcast or OBS recording levels | The media source in the OBS Audio Mixer after enabling audio output |
 
-FramePilot plays incoming audio automatically and uses device timestamps to keep the preview in sync. Video continues if audio stops. If you hear nothing, open **Video output**. For **Waiting for device audio**, try playing content that allows capture. **Device audio received** means audio packets have arrived, even if they contain silence. Check **Mute locally**, playback volume and the computer’s sound output.
+Vibe Testing plays incoming audio automatically and uses device timestamps to keep the preview in sync. Video continues if audio stops. If you hear nothing, open **Video output**. For **Waiting for device audio**, try playing content that allows capture. **Device audio received** means audio packets have arrived, even if they contain silence. Check **Mute locally**, playback volume and the computer’s sound output.
 
 The L and R waveforms show six seconds of left and right channel audio. New samples appear at the right and scroll left. Each column shows the actual minimum and maximum samples for that time interval. Muting the computer preserves the waveforms. Output-only mode pauses and clears them. Use `video_output_audio_waveform` in the CLI or MCP to read the peaks. The optional `columns` value ranges from 1 to 600 and defaults to 60.
 
 ### Record WebM with audio
 
-For a local file, run `echo '{"file":"sample.webm","durationSeconds":5,"includeAudio":true}' | .\hmt-view.cmd record_video -` in PowerShell. On macOS use `./hmt-view` as the launcher. The CLI only creates new files and preserves existing files.
+For a local file, run `echo '{"file":"sample.webm","durationSeconds":5,"includeAudio":true}' | .\vibe-testing.cmd record_video -` in PowerShell. On macOS use `./vibe-testing` as the launcher. The CLI only creates new files and preserves existing files.
 
 The MCP tool `record_video` defaults to video only. When the user requests device audio, resume the preview, wait for audio to arrive and call `record_video` with arguments such as `{"durationSeconds":10,"includeAudio":true}`. Recordings last 1 to 60 seconds and use Opus for audio. OBS output can stay off. If audio is unavailable or the computer cannot record WebM with audio, omit `includeAudio` for a silent recording.
 
 ## Send video to OBS Studio
 
-Open OBS and FramePilot on the same computer. Start mirroring and open **Video output** at the bottom of FramePilot. Choose one method below. Video uses port `38766` by default. Automatic setup also uses the OBS WebSocket control port, which defaults to `4455`.
+Open OBS and Vibe Testing on the same computer. Start mirroring and open **Video output** at the bottom of Vibe Testing. Choose one method below. Video uses port `38766` by default. Automatic setup also uses the OBS WebSocket control port, which defaults to `4455`.
 
 **To include device audio**, enable capture on the device and reconnect as described above. Select **Send audio to OBS** before clicking **Start video output** or **Connect**. New streams default to video only. To change the audio track, click **Stop video output**, change the checkbox and start output again.
 
@@ -49,11 +56,11 @@ Open OBS and FramePilot on the same computer. Start mirroring and open **Video o
 
 Manual setup works without WebSocket or a password.
 
-1. In FramePilot, click **Start video output**. If the port is in use, choose a free port from 1024 to 65535.
+1. In Vibe Testing, click **Start video output**. If the port is in use, choose a free port from 1024 to 65535.
 2. In OBS, select a scene. Under **Sources**, click **+** → **Media** (**Media Source** in some versions). Select **Create New** and click **OK**.
-3. Clear **Local File** in the properties window to reveal **Input** and **Input Format**. Under **Add a Media Source manually** in FramePilot, copy and paste one field at a time, then click **OK** in OBS.
+3. Clear **Local File** in the properties window to reveal **Input** and **Input Format**. Under **Add a Media Source manually** in Vibe Testing, copy and paste one field at a time, then click **OK** in OBS.
 
-| OBS field | FramePilot button | Value |
+| OBS field | Vibe Testing button | Value |
 | --- | --- | --- |
 | Input | Copy URL | The full video URL, defaulting to `tcp://127.0.0.1:38766` |
 | Input Format | Copy format | Always use lowercase `mpegts` for the stream container |
@@ -63,18 +70,18 @@ Keep the default **Network Buffering**. **Leave FFmpeg Options blank for streams
 ### Connect to OBS
 
 1. Select the program scene in OBS and open **Tools → WebSocket Server Settings**. Select **Enable WebSocket server**, keep **Enable Authentication** checked, note the **Server Port** and click **Apply**.
-2. Click **Show Connect Info**. In **WebSocket Connect Info**, click **Copy** next to **Server Password**. Under **Connect to OBS** in FramePilot, paste it into **OBS password (never saved)** and set **WebSocket port** to the server port from step 1.
-3. Click **Check OBS** to verify the scene name without modifying it. When ready, click **Connect**. FramePilot starts video output if needed, fills in **Input** and **Input Format**, and adds or reuses `FramePilot (video port)` in the current program scene. New sources fit inside the canvas. Existing sources keep their placement.
+2. Click **Show Connect Info**. In **WebSocket Connect Info**, click **Copy** next to **Server Password**. Under **Connect to OBS** in Vibe Testing, paste it into **OBS password (never saved)** and set **WebSocket port** to the server port from step 1.
+3. Click **Check OBS** to verify the scene name without modifying it. When ready, click **Connect**. Vibe Testing starts video output if needed, fills in **Input** and **Input Format**, and adds or reuses `Vibe Testing (video port)` in the current program scene. New sources fit inside the canvas. Existing sources keep their placement.
 
-FramePilot clears the password after connecting or closing the panel. Keep it out of agent messages. CLI and MCP expose `video_output_obs_detect` and `video_output_obs_connect`. For password-protected connections, use the desktop panel. Use manual setup for source conflicts or if streaming, recording, the virtual camera or the replay buffer is active.
+Vibe Testing clears the password after connecting or closing the panel. Keep it out of agent messages. CLI and MCP expose `video_output_obs_detect` and `video_output_obs_connect`. For password-protected connections, use the desktop panel. Use manual setup for source conflicts or if streaming, recording, the virtual camera or the replay buffer is active.
 
 ### Verify playback and stop sharing
 
 Check the OBS preview and play something with sound. Look for activity on the media source meter in the Audio Mixer. A connected client only indicates a TCP connection.
 
 - **An existing source has no sound.** Check **Send audio to OBS**, clear **FFmpeg Options**, restore the default **Network Buffering** and restart the media source.
-- **You hear an echo.** If OBS captures desktop audio and the media source together, select **Mute locally** in FramePilot to avoid capturing the same sound twice.
-- **A still screen turns black or audio stops.** Change the device screen for a few seconds. Harmony USB Mirror 1.0.19 and later offers **Keep sending still frames** on API 18 and later. Version 1.0.22 automatically enables and locks it during audio capture. This may increase power use. For video only, enable it manually before mirroring. Older systems cannot repeat still frames, so OBS audio may pause on a static screen.
+- **You hear an echo.** If OBS captures desktop audio and the media source together, select **Mute locally** in Vibe Testing to avoid capturing the same sound twice.
+- **A still screen turns black or audio stops.** Change the device screen for a few seconds. Vibe Testing Capture 1.0.19 and later offers **Keep sending still frames** on API 18 and later. Version 1.0.28 automatically enables and locks it during audio capture. This may increase power use. For video only, enable it manually before mirroring. Older systems cannot repeat still frames, so OBS audio may pause on a static screen.
 
 Frame rate and bitrate cover one second of muxed data. Drops are counted across slow receivers. OBS decoding and buffering can add delay, so use the local preview for interactive control. **Stop video output** keeps mirroring active and preserves the OBS source. Disconnecting, switching devices or restarting a session after rotation stops sharing. Start the output again after reconnecting.
 
@@ -84,7 +91,7 @@ The MPEG-TS stream carries H.264 video and an optional SMPTE ST 302M audio track
 
 ### Control audio and output with the CLI and MCP
 
-From the application directory, run `.\hmt-view.cmd video_output_status` in Windows PowerShell or `./hmt-view video_output_status` on macOS. The CLI and MCP share these commands. An optional `deviceId` must match the active session.
+From the application directory, run `.\vibe-testing.cmd video_output_status` in Windows PowerShell or `./vibe-testing video_output_status` on macOS. The CLI and MCP share these commands. An optional `deviceId` must match the active session.
 
 | Command | Usage |
 | --- | --- |
@@ -94,11 +101,17 @@ From the application directory, run `.\hmt-view.cmd video_output_status` in Wind
 | `video_output_set_pure_mode` | While output is active, pass `{"pureMode":true}` to enable output-only mode or set `pureMode` to `false` to resume the preview. You can also set this option at startup |
 | `video_output_list`, `video_output_clients`, `video_output_stats` | List output methods, list connected receivers or inspect transport statistics |
 
+## Use an agent in the desktop app
+
+Open **Agent** and connect a local, signed-in Codex or OpenCode CLI in the right panel. Choose a conversation, agent and model below the message field. The model selection applies to the next message for that agent in the current conversation. Each connection uses a private MCP service. No external setup is required.
+
+Include the current selection to discuss a view, step or assertion. Verify the target and device before granting approval. You can ask questions in parallel. If another task controls the device, wait for it to finish.
+
 ## Connect an MCP client
 
 1. In the bottom-right corner, select **Enable MCP server**, then **Copy agent setup prompt**.
 2. Use Streamable HTTP and copy the current URL and `Authorization` header into your agent client. The token grants screen access, recording of enabled device audio and device control. Share it only with your authorized agent client.
-3. Call `help`, then `download_skill`. Select the intended USB device before operating it. See the [bundled MCP guide](desktop/mcp-skill/SKILL.en.md).
+3. New configurations use `vibe_testing`. Existing clients can retain `harmony_device` or `framepilot` as a local alias. Avoid duplicate entries. Call `help` first. In HarmonyOS mode, call `download_skill`, save the file as `vibe-testing-mcp/SKILL.md` and read it. Operate only the device explicitly selected by the user. See the [Vibe Testing MCP guide](desktop/mcp-skill/SKILL.en.md).
 
 ## Recognize a view locally
 
@@ -111,17 +124,19 @@ The **Activity log** below the tree can be collapsed. Expand a row for its times
 With the desktop app running, call the view library from the release directory:
 
 ```powershell
-.\hmt-view.cmd list_view_library
-'{"appId":"game","name":"Daily"}' | .\hmt-view.cmd create_view_group -
+.\vibe-testing.cmd list_view_library
+'{"appId":"game","name":"Daily"}' | .\vibe-testing.cmd create_view_group -
 ```
 
-Use `./hmt-view` on macOS or `npm run view -- list_view_library` when running from source. The CLI connects to the local desktop app and uses the same view command names and arguments as MCP. `capture_view_reference` gets a CLI `frameRef` for registration or testing.
+Use `./vibe-testing` on macOS or `npm run view -- list_view_library` when running from source. The CLI connects to the local desktop app and uses the same view command names and arguments as MCP. `capture_view_reference` gets a CLI `frameRef` for registration or testing.
 
 ## Move the view library
 
 The desktop client stores its view library in `visual-views.sqlite` in its user data folder. On first access after upgrading, it imports the older `visual-views.json` with view IDs, target positions, and transitions intact. It keeps the original JSON as a backup.
 
-Quit the desktop client on both computers before copying `visual-views.sqlite` into the destination client's user data folder. The default folders are `%APPDATA%\鸿蒙高性能投屏` on Windows and `~/Library/Application Support/鸿蒙高性能投屏` on macOS. Installations upgraded from the previous product name can still use the neighboring `鸿蒙平板投屏` folder. Back up any existing database at the destination.
+New installations default to `%APPDATA%\氛围测试` on Windows or `~/Library/Application Support/氛围测试` on macOS. Both the app and CLI prefer the first existing sibling directory in this order, `鸿蒙平板投屏`, `鸿蒙高性能投屏`, then `帧控台`. They leave existing folders in place without merging them.
+
+To move data to another computer, export the library with its test sequences and import it at the destination. Before a manual transfer, quit both apps and back up the destination. Sequences live in `step-sequences.sqlite`. Copying only `visual-views.sqlite` leaves them behind.
 
 ## Build the packages
 

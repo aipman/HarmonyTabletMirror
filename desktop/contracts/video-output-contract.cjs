@@ -51,7 +51,7 @@ const videoOutputTools = [
 function obsGuidance(state) {
   switch (state) {
     case 'auth_failed':
-    case 'password_required': return '请在帧控台桌面端输入 OBS WebSocket 密码，保留身份验证。请勿向 Agent 提供密码。';
+    case 'password_required': return '请在氛围测试桌面端输入 OBS WebSocket 密码，保留身份验证。请勿向 Agent 提供密码。';
     case 'unsupported':
     case 'unreachable': return '无法自动接入 OBS，请检查本机 WebSocket 设置或手动添加媒体源。';
     case 'busy': return 'OBS 正在使用输出功能，请在 OBS 中手动处理场景。';

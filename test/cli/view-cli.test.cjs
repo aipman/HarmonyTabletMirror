@@ -37,7 +37,7 @@ test('all video output commands are discoverable and reach the desktop API with 
   const { callViewCli } = require('../../desktop/cli/view-cli-client.cjs');
   const client = require.resolve('../../desktop/cli/view-cli-client.cjs');
   const help = execFileSync(process.execPath, [client, '--help'], { encoding: 'utf8' });
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'framepilot-output-cli-'));
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'vibe-testing-output-cli-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
   const server = await startViewCli({
     directory,
@@ -88,7 +88,7 @@ test('all video output commands are discoverable and reach the desktop API with 
 test('CLI saves binary WebM locally, defaults to silent compressed video and never sends the path', async t => {
   const { startViewCli, portFile } = require('../../desktop/cli/view-cli-server.cjs');
   const { callViewCli } = require('../../desktop/cli/view-cli-client.cjs');
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'framepilot-record-'));
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'vibe-testing-record-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
   const calls = [];
   const data = Buffer.alloc(250_000, 0xf8);
@@ -132,7 +132,7 @@ test('CLI saves binary WebM locally, defaults to silent compressed video and nev
 test('CLI rejects capture errors, invalid media, oversize recordings and concurrent destination creation', async t => {
   const { startViewCli, maxVideoBytes } = require('../../desktop/cli/view-cli-server.cjs');
   const { callViewCli } = require('../../desktop/cli/view-cli-client.cjs');
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'framepilot-record-fail-'));
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'vibe-testing-record-fail-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
   const file = path.join(directory, 'capture.webm');
   const server = await startViewCli({

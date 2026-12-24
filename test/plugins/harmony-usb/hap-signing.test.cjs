@@ -12,7 +12,7 @@ const { signHap } = require('../../../desktop/plugins/harmony-usb/hap-signing.cj
 const { launchWithNode } = require('./node-fixture.cjs');
 
 const exec = promisify(execFile);
-const bundleName = 'com.harmonytabletmirror.capture';
+const bundleName = 'com.vibetesting.capture';
 const nextDay = Math.floor(Date.now() / 1000) + 86_400;
 const win32 = process.platform === 'win32';
 const gitOpenSSL = path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Git', 'usr', 'bin', 'openssl.exe');
@@ -126,7 +126,7 @@ test('requires the selected device to be registered in the debug profile', async
 });
 
 test('checks debug type and application identity before running the signer', async t => {
-  const otherBundle = await fixture(t, { profileBundle: 'com.other.capture' });
+  const otherBundle = await fixture(t, { profileBundle: 'com.harmonytabletmirror.capture' });
   await assert.rejects(signHap(otherBundle), /包名/);
   const release = await fixture(t, { type: 'release' });
   await assert.rejects(signHap(release), /调试 Profile/);

@@ -541,7 +541,7 @@
       chat.reply.appendData(event.text);
     } else if (event.type === 'tool') {
       const label = { running: '执行中', completed: '已完成', failed: '执行失败' }[event.status];
-      const tool = /^framepilot[._](.+)$/.exec(event.text);
+      const tool = /^vibe_testing[._](.+)$/.exec(event.text);
       const text = tool ? activityName(tool[1], event.text)
         : ['执行命令', '修改文件'].includes(event.text) ? t(event.text) : event.text;
       const last = chat.messages.lastElementChild;

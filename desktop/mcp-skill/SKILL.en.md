@@ -1,15 +1,19 @@
 ---
-name: harmony-mirror-mcp
-description: Use when an agent needs to operate a USB-connected HarmonyOS device through FramePilot, send its screen to local OBS Studio, build a view library, turn test cases into reusable regression steps, verify results, capture evidence, or install a signed HAP.
+name: vibe-testing-mcp
+description: Use when an agent needs to operate a USB-connected HarmonyOS device through Vibe Testing, send its screen to local OBS Studio, build a view library, turn test cases into reusable regression steps, verify results, capture evidence, or install a signed HAP.
 ---
 
-# FramePilot MCP
+# Vibe Testing MCP
+
+Turn a goal into a reproducible check. Confirm the starting view, explore only the authorized path, and save the actions and assertions once verified. Reuse the sequence on later runs. If the expected screen is missing, keep the evidence and report the failed check before retrying any action.
 
 ## Connect a device
 
-1. In the desktop app, select **Enable MCP server**, then **Copy agent setup prompt**. Use Streamable HTTP and the supplied `Authorization: Bearer <TOKEN>` header. Copy the setup prompt again if the address or port changes.
+Use the current Vibe Testing connection. The default MCP name is `vibe_testing`. An external client may have chosen another alias. In the desktop conversation, use only the session’s own server. Start with `help` and use `read_skill_section` if available. For external clients, `download_skill` provides this guide as `vibe-testing-mcp/SKILL.md`. Never put credentials in a skill, a test step or a report.
+
+1. For an external client, select **Enable MCP server** in the desktop app, then **Copy agent setup prompt**. Use Streamable HTTP and the supplied `Authorization: Bearer <TOKEN>` header. Copy the setup prompt again if the address or port changes.
 2. Call `help` for tool names and the upload URL. Call `list_devices` for USB device IDs and the `activeDeviceId`. Use the device the user explicitly selected. If multiple devices are connected and the target is unclear, ask the user to identify it.
-3. Make sure the device has authorized USB debugging. Open **Harmony USB Mirror** on the device, tap **Start mirroring**, and allow screen recording. Call `connect` with the device ID. If the desktop is already mirroring that device, call a screen or input tool directly.
+3. Make sure the device has authorized USB debugging. Open **Vibe Testing Capture** on the device, tap **Start mirroring**, and allow screen recording. Call `connect` with the device ID. If the desktop is already mirroring that device, call a screen or input tool directly.
 4. Recheck `activeDeviceId` with `list_devices`. Operate only the device explicitly selected by the user. Mirroring tries temporary keep-awake by default. Use `set_keep_awake` `{"enabled":true}` to enable it or pass `false` to disable it. Call `disconnect` before unplugging so the previous timeout can be restored. Keep-awake does not unlock the device.
 
 ## Capture the screen
@@ -25,7 +29,7 @@ Use `resources/read` with `artifact.uri` to read files up to 8 MiB. For larger f
 
 ## Local playback and volume
 
-1. Enable **Capture device audio** before mirroring for playback directly in FramePilot. OBS and video output are optional. The microphone stays off. Check `video_output_status` for `audioAvailable` (device capture enabled), `audioReceived` (samples received this session), `monitorVolume` and `monitorMuted`. Silent samples can also set `audioReceived`.
+1. Enable **Capture device audio** before mirroring for playback directly in Vibe Testing. OBS and video output are optional. The microphone stays off. Check `video_output_status` for `audioAvailable` (device capture enabled), `audioReceived` (samples received this session), `monitorVolume` and `monitorMuted`. Silent samples can also set `audioReceived`.
 2. `video_output_set_monitor` `{"volume":60,"muted":false}` affects only computer playback. Supply a volume from 0 to 100, a mute flag or both. Device keys adjust system volume on the device. Output-only mode pauses local audio.
 3. New streams and recordings are silent by default. Only on request and with `audioAvailable=true`, use `includeAudio:true` with `video_output_start`, `video_output_obs_connect` or `record_video`. Omitting it preserves the current stream. Check `audio` for the output track. Get permission before stopping a stream to change tracks. For audio, use the default probe settings and leave FFmpeg Options empty.
 
@@ -35,21 +39,21 @@ To check for sound without a screenshot or recording, use `video_output_audio_wa
 
 ### Detect and connect OBS
 
-Automatic setup fills in **Input** and **Input Format**. For `unreachable`, have the user open **Tools → WebSocket Server Settings** in the local OBS instance, enable the server and authentication, click **Apply** and check the server port. The user can copy the server password from **Show Connect Info** directly into **Video output → Connect to OBS** in FramePilot.
+Automatic setup fills in **Input** and **Input Format**. For `unreachable`, have the user open **Tools → WebSocket Server Settings** in the local OBS instance, enable the server and authentication, click **Apply** and check the server port. The user can copy the server password from **Show Connect Info** directly into **Video output → Connect to OBS** in Vibe Testing.
 
-1. Call `video_output_obs_detect` `{"obsPort":4455}` for a read-only check on the FramePilot computer. Detection leaves the stream and scenes unchanged. `obsPort` is the WebSocket port on 127.0.0.1 and defaults to 4455. The video stream uses `port`, which defaults to 38766.
+1. Call `video_output_obs_detect` `{"obsPort":4455}` for a read-only check on the Vibe Testing computer. Detection leaves the stream and scenes unchanged. `obsPort` is the WebSocket port on 127.0.0.1 and defaults to 4455. The video stream uses `port`, which defaults to 38766.
 2. Only proceed when `state=ready` and the user explicitly authorizes sharing the screen and editing the current program scene. Check the selected `activeDeviceId` with `list_devices` and replace USB-12 in `video_output_obs_connect` `{"deviceId":"USB-12","obsPort":4455}`. This starts video output if needed and adds or reuses a Media Source in the current program scene. Optional settings include `port` and `pureMode`. Omitting the mode preserves any existing setting.
 3. When `state=connected`, inspect `sceneName`, `inputName` and `created`, then verify the OBS preview. For `failed`, check the scene before retrying to avoid duplicate sources.
-4. For `password_required` or `auth_failed`, ask the user to enter the password in the FramePilot desktop app and keep authentication enabled. Never request, send or log passwords. A `busy` state means OBS has an active output. Leave streams, recordings and replay buffers running. Let the user handle busy outputs, source conflicts or unsupported setups manually.
+4. For `password_required` or `auth_failed`, ask the user to enter the password in the Vibe Testing desktop app and keep authentication enabled. Never request, send or log passwords. A `busy` state means OBS has an active output. Leave streams, recordings and replay buffers running. Let the user handle busy outputs, source conflicts or unsupported setups manually.
 
 ### Manual setup and output controls
 
-1. Check supported outputs with `video_output_list` and check for an existing stream with `video_output_status`. If `available=false`, first verify that the mirroring session is receiving H.264 video. Start sharing only on request. While enabled, applications on the FramePilot host can read the video and any selected audio track without a token.
+1. Check supported outputs with `video_output_list` and check for an existing stream with `video_output_status`. If `available=false`, first verify that the mirroring session is receiving H.264 video. Start sharing only on request. While enabled, applications on the Vibe Testing host can read the video and any selected audio track without a token.
 2. Call `list_devices` and verify that `activeDeviceId` matches the user's selection. Replace USB-12 with that ID in `video_output_start` `{"deviceId":"USB-12","port":38766}`. The port defaults to 38766 and accepts integers from 1024 to 65535.
-3. Manual setup works without WebSocket. In OBS on the same computer, select **Sources → + → Media** (Media Source), clear **Local File**, paste the returned `url` into **Input** and enter `mpegts` as **Input Format**. Both values are available to copy under **Add a Media Source manually** in FramePilot. The stream listens only on 127.0.0.1. Keep the MCP address and token out of OBS.
+3. Manual setup works without WebSocket. In OBS on the same computer, select **Sources → + → Media** (Media Source), clear **Local File**, paste the returned `url` into **Input** and enter `mpegts` as **Input Format**. Both values are available to copy under **Add a Media Source manually** in Vibe Testing. The stream listens only on 127.0.0.1. Keep the MCP address and token out of OBS.
 4. In `video_output_status`, check `enabled` for the listener, `ready` for video availability and `clients` for the receiver count. If `ready=false` at startup, wait for a keyframe. A static screen may pause frame delivery. Inspect connections with `video_output_clients` and check frame rate, bitrate and drops with `video_output_stats`. Verify playback in the OBS preview before claiming success.
 5. Only enable output-only mode on request. Add `"pureMode":true` to `video_output_start` or call `video_output_set_pure_mode` `{"pureMode":true}` while streaming. Omitting `pureMode` keeps preview on for new streams and preserves the mode for existing streams.
-6. When `video_output_status` reports `pureMode=true`, OBS continues receiving video. FramePilot pauses local decoding and preview, so screenshots, recognition and recording are unavailable. Avoid repeated retries after `PREVIEW_PAUSED`. To use those features, call `video_output_set_pure_mode` `{"pureMode":false}` when authorized and wait for preview to resume.
+6. When `video_output_status` reports `pureMode=true`, OBS continues receiving video. Vibe Testing pauses local decoding and preview, so screenshots, recognition and recording are unavailable. Avoid repeated retries after `PREVIEW_PAUSED`. To use those features, call `video_output_set_pure_mode` `{"pureMode":false}` when authorized and wait for preview to resume.
 7. When sharing is complete, call `video_output_stop` to stop the stream and restore local preview. Ending the mirroring session also stops the stream. Leave any pre-existing output running unless asked to stop it.
 
 ## Choose the workflow

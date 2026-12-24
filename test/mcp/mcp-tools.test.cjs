@@ -30,7 +30,7 @@ function fixture(overrides = {}) {
     token: 'SECRET_SESSION_TOKEN',
     async addArtifact({ name, mime, data }) {
       files.push({ name, mime, data });
-      return { name, mime, bytes: data.length, uri: 'hmt://artifacts/test',
+      return { name, mime, bytes: data.length, uri: 'vibe-testing://artifacts/test',
         url: 'http://127.0.0.1:18720/artifacts/test' };
     },
     async readUpload(id) {
@@ -52,15 +52,19 @@ test('help gives the normal device workflow and skill is downloadable without em
   const { invoke, files } = fixture();
   const help = await invoke('help');
   const overview = JSON.stringify(help);
+  assert.equal(help.structuredContent.product, '氛围测试');
   assert.match(overview, /list_devices/);
   assert.match(help.structuredContent.message, /input_text/);
   assert.ok(help.structuredContent.tools.includes('input_text'));
   assert.match(overview, /download_skill/);
   assert.doesNotMatch(overview, /SECRET_SESSION_TOKEN/);
   const downloaded = await invoke('download_skill');
+  assert.match(downloaded.structuredContent.message, /vibe-testing-mcp\/SKILL\.md/);
   assert.equal(files[0].name, 'SKILL.md');
   const skill = files[0].data.toString('utf8');
-  assert.match(skill, /^---\r?\nname: harmony-mirror-mcp\r?\ndescription: Use when /);
+  assert.match(skill, /^---\r?\nname: vibe-testing-mcp\r?\ndescription: Use when /);
+  assert.match(skill, /# 氛围测试 MCP/);
+  assert.match(skill, /vibe_testing/);
   assert.match(skill, /capture_frame/);
   assert.match(skill, /record_video/);
   assert.match(skill, /`input_text`.*\{"text":"设备设置"\}/);
@@ -69,7 +73,7 @@ test('help gives the normal device workflow and skill is downloadable without em
   assert.match(skill, /Authorization/);
   assert.doesNotMatch(skill, /SECRET_SESSION_TOKEN|\/Users\//);
   assert.equal(downloaded.content.at(-1).type, 'resource_link');
-  assert.equal(downloaded.content.at(-1).uri, 'hmt://artifacts/test');
+  assert.equal(downloaded.content.at(-1).uri, 'vibe-testing://artifacts/test');
 });
 
 test('desktop selection is optional and is not inferred from device activity', async () => {
@@ -127,7 +131,7 @@ for (const locale of ['zh-CN', 'en']) {
     const tools = createMcpTools({ sequence() {}, videoOutput() {} }, {
       async addArtifact({ data, name, mime }) {
         guide = data.toString('utf8');
-        return { uri: 'harmony-mirror://artifacts/guide', name, mime, bytes: data.length };
+        return { uri: 'vibe-testing://artifacts/guide', name, mime, bytes: data.length };
       },
     }, locale);
     const byName = new Map(tools.map(tool => [tool.name, tool]));

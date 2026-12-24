@@ -1,15 +1,19 @@
 ---
-name: harmony-mirror-mcp
-description: Use when an agent needs to operate a USB-connected HarmonyOS device through 帧控台 (FramePilot), send its screen to local OBS Studio, build a view library, turn test cases into reusable regression steps, verify results, capture evidence, or deploy a signed HAP.
+name: vibe-testing-mcp
+description: Use when an agent needs to operate a USB-connected HarmonyOS device through 氛围测试 (Vibe Testing), send its screen to local OBS Studio, build a view library, turn test cases into reusable regression steps, verify results, capture evidence, or deploy a signed HAP.
 ---
 
-# 帧控台 MCP
+# 氛围测试 MCP
+
+把自然语言目标转成可复现的检查。核实起始视图，仅探索用户授权的路径，验证通过后保存操作和断言。后续回归优先复用步骤。预期界面没有出现时，先保留证据并报告失败检查，再决定能否重试。
 
 ## 建立真机连接
 
-1. 在桌面软件右下角勾选「启用 MCP 服务」，使用「一键复制提示词接入 Agent」获取当前地址与授权。将 MCP 传输方式设为 Streamable HTTP，并在请求中使用 `Authorization: Bearer <TOKEN>`。端口或监听地址改变后，在桌面重新复制接入信息。
+使用当前连接的氛围测试服务。默认 MCP 名称为 `vibe_testing`，外部客户端可能使用其他别名。在桌面会话中只使用本会话的专用服务。先调用 `help`，若有 `read_skill_section` 可按章节读取。外部客户端可用 `download_skill` 获取本指南，保存为 `vibe-testing-mcp/SKILL.md`。不要把令牌写入技能文件、测试步骤或报告。
+
+1. 接入外部客户端时，在桌面软件右下角勾选「启用 MCP 服务」，使用「一键复制提示词接入 Agent」获取当前地址与授权。将 MCP 传输方式设为 Streamable HTTP，并在请求中使用 `Authorization: Bearer <TOKEN>`。端口或监听地址改变后，在桌面重新复制接入信息。
 2. 先调用 `help` 核对工具列表和上传地址。调用 `list_devices` 获取设备 ID 和当前投屏的 `activeDeviceId`，根据用户指定的目标选择设备。存在多台设备且目标不明时，请用户明确设备。
-3. 确认设备已授权 USB 调试。在鸿蒙设备打开「鸿蒙USB投屏」，点击「开启投屏」，按提示同意系统录屏授权。用 `connect` 连接设备。桌面已有同一设备的画面时，可直接调用采集或控制工具。
+3. 确认设备已授权 USB 调试。在鸿蒙设备打开「氛围测试采集端」，点击「开启投屏」，按提示同意系统录屏授权。用 `connect` 连接设备。桌面已有同一设备的画面时，可直接调用采集或控制工具。
 4. 用 `list_devices` 再核对 `activeDeviceId`。只操作用户明确选中的设备。投屏默认尝试临时常亮，用 `set_keep_awake` `{"enabled":true}` 切换，关闭传 `false`。结束时先 `disconnect` 再拔线，便于恢复原有熄屏设置。常亮不会解锁设备。
 
 ## 采集画面
@@ -25,7 +29,7 @@ description: Use when an agent needs to operate a USB-connected HarmonyOS device
 
 ## 本机播放和音量
 
-1. 设备端开启「采集设备内部声音」再投屏，帧控台即可播放，无需打开 OBS 或启动视频输出。麦克风保持关闭。用 `video_output_status` 查看设备是否支持本次内录（`audioAvailable`）、本次会话是否收到音频数据（`audioReceived`）、本机音量和静音（`monitorVolume`、`monitorMuted`）。静音样本也算音频数据，不能据此断言用户已听到声音。
+1. 设备端开启「采集设备内部声音」再投屏，氛围测试即可播放，无需打开 OBS 或启动视频输出。麦克风保持关闭。用 `video_output_status` 查看设备是否支持本次内录（`audioAvailable`）、本次会话是否收到音频数据（`audioReceived`）、本机音量和静音（`monitorVolume`、`monitorMuted`）。静音样本也算音频数据，不能据此断言用户已听到声音。
 2. `video_output_set_monitor` `{"volume":60,"muted":false}` 只影响电脑播放，音量为 0 至 100 的整数。参数至少提供一项。调节设备系统音量请用设备按键。纯净模式会暂停本机声音。
 3. 新开启的输出和录像默认无声。仅在用户要求且 `audioAvailable=true` 时，给 `video_output_start`、`video_output_obs_connect` 或 `record_video` 传 `includeAudio:true`。已开启的输出省略此参数将保留现有音轨，`audio` 表示当前输出是否含音轨。更换音轨前须经用户同意停止该输出。带声媒体源使用默认探测设置，FFmpeg 选项留空。
 
@@ -35,21 +39,21 @@ description: Use when an agent needs to operate a USB-connected HarmonyOS device
 
 ### 检测与一键接入
 
-一键接入会自动填写媒体源的「输入」和「输入格式」。若检测返回 `unreachable`，请用户在本机 OBS「工具 → WebSocket 服务器设置」开启服务和身份认证，点「应用」并核对服务器端口。「显示连接信息」里的服务器密码仅由用户填入帧控台「视频输出 → 一键接入 OBS」。
+一键接入会自动填写媒体源的「输入」和「输入格式」。若检测返回 `unreachable`，请用户在本机 OBS「工具 → WebSocket 服务器设置」开启服务和身份认证，点「应用」并核对服务器端口。「显示连接信息」里的服务器密码仅由用户填入氛围测试「视频输出 → 一键接入 OBS」。
 
-1. 调用 `video_output_obs_detect` `{"obsPort":4455}`，只读检测帧控台所在电脑的 OBS，不会启动输出或修改场景。`obsPort` 是 127.0.0.1 上的 WebSocket 端口，默认 4455。`port` 是视频流端口，默认 38766。
+1. 调用 `video_output_obs_detect` `{"obsPort":4455}`，只读检测氛围测试所在电脑的 OBS，不会启动输出或修改场景。`obsPort` 是 127.0.0.1 上的 WebSocket 端口，默认 4455。`port` 是视频流端口，默认 38766。
 2. 仅在 `state=ready` 且用户明确允许共享设备画面并修改当前节目场景时，才可调用 `video_output_obs_connect` `{"deviceId":"USB-12","obsPort":4455}`。先用 `list_devices` 确认选定的 `activeDeviceId` 并替换 USB-12。接入会按需启动视频输出，在当前节目场景添加或复用媒体源。可选 `port` 和 `pureMode`，默认保留已有模式。
 3. `state=connected` 时查看 `sceneName`、`inputName` 和 `created`，再核对 OBS 预览。若为 `failed`，先检查场景中的来源再重试，避免重复创建。
-4. 若为 `password_required` 或 `auth_failed`，请用户在帧控台桌面端输入密码并保留身份验证。不要索要、传递或记录密码。`busy` 表示 OBS 正在使用输出功能，切勿代为停止直播、录制或回放缓冲。遇到忙碌、来源冲突或不支持自动接入时，由用户手动处理。
+4. 若为 `password_required` 或 `auth_failed`，请用户在氛围测试桌面端输入密码并保留身份验证。不要索要、传递或记录密码。`busy` 表示 OBS 正在使用输出功能，切勿代为停止直播、录制或回放缓冲。遇到忙碌、来源冲突或不支持自动接入时，由用户手动处理。
 
 ### 手动配置和输出控制
 
-1. 用 `video_output_list` 查看支持的输出方式，用 `video_output_status` 检查是否已开启。若 `available=false`，先确认当前投屏已收到 H.264 视频。仅在用户要求共享画面时开启。运行期间，帧控台所在电脑上的应用无需令牌即可读取视频和所选音轨。
+1. 用 `video_output_list` 查看支持的输出方式，用 `video_output_status` 检查是否已开启。若 `available=false`，先确认当前投屏已收到 H.264 视频。仅在用户要求共享画面时开启。运行期间，氛围测试所在电脑上的应用无需令牌即可读取视频和所选音轨。
 2. 调用 `list_devices`，核对 `activeDeviceId` 与用户选定的设备一致。将示例中的 USB-12 替换为这个 ID，再调用 `video_output_start` `{"deviceId":"USB-12","port":38766}`。端口可省略，默认 38766，可选 1024 至 65535。
-3. 手动添加无需 WebSocket。在同一电脑的 OBS 中点「源 → ＋ → 媒体」（媒体源），取消「本地文件」，将返回的 `url` 填入「输入」，「输入格式」填 `mpegts`。两项也可从帧控台「手动添加媒体源」分别复制。地址仅监听 127.0.0.1。不要填写 MCP 地址或令牌。
+3. 手动添加无需 WebSocket。在同一电脑的 OBS 中点「源 → ＋ → 媒体」（媒体源），取消「本地文件」，将返回的 `url` 填入「输入」，「输入格式」填 `mpegts`。两项也可从氛围测试「手动添加媒体源」分别复制。地址仅监听 127.0.0.1。不要填写 MCP 地址或令牌。
 4. 查 `video_output_status` 的 `enabled`、`ready` 和 `clients`，分别确认服务开启、视频就绪和接收端数量。刚开启时若 `ready=false`，等待下一关键帧。静止画面可能暂时没有新帧。用 `video_output_clients` 查看连接，`video_output_stats` 检查帧率、码率和丢帧。连接数无法证明 OBS 已解码显示，需在 OBS 预览区核对。
 5. 仅在用户要求纯净模式时，给 `video_output_start` 增加 `"pureMode":true`，或在输出期间调用 `video_output_set_pure_mode` `{"pureMode":true}`。省略 `pureMode` 时，新输出默认保留预览，重复启动沿用当前模式。
-6. `video_output_status` 返回 `pureMode=true` 时，OBS 继续接收视频，帧控台暂停本地解码和预览，截图、识别和录像暂不可用。遇到 `PREVIEW_PAUSED` 时不要反复重试。需要这些功能时，先在授权范围内调用 `video_output_set_pure_mode` `{"pureMode":false}`，等预览恢复后再操作。
+6. `video_output_status` 返回 `pureMode=true` 时，OBS 继续接收视频，氛围测试暂停本地解码和预览，截图、识别和录像暂不可用。遇到 `PREVIEW_PAUSED` 时不要反复重试。需要这些功能时，先在授权范围内调用 `video_output_set_pure_mode` `{"pureMode":false}`，等预览恢复后再操作。
 7. 结束本次共享时调用 `video_output_stop`，本地预览会恢复。投屏会话结束时输出自动停止。不要关闭用户原本在用的输出，除非用户要求。
 
 ## 先判断任务

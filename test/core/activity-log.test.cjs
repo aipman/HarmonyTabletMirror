@@ -105,7 +105,7 @@ test('MCP plugin operations redact install requests and persist only validated s
 
 test('sequence logs preserve failure position and step types without copying step payloads or HDC output', async t => {
   const { createActivityLog, mcpActivity } = require('../../desktop/core/activity-log.cjs');
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'framepilot-activity-'));
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'vibe-testing-activity-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'activity.json');
   const log = createActivityLog({ file });

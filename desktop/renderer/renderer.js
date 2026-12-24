@@ -692,7 +692,7 @@ async function installApp(useSignedFile) {
   status.textContent = t('正在准备投屏采集应用的安装…');
   try {
     const installed = await (useSignedFile ? tablet.installSigned(device.value) : tablet.install(device.value));
-    status.textContent = installed ? t('已安装并打开「鸿蒙USB投屏」，请在设备上开启投屏') : previous;
+    status.textContent = installed ? t('已安装并打开「氛围测试采集端」，请在设备上开启投屏') : previous;
   } catch (error) {
     status.textContent = message(error);
   } finally {

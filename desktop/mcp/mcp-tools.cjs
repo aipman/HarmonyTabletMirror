@@ -64,7 +64,7 @@ function installDirectory(input) {
   if (!path.isAbsolute(input) || directory === path.parse(directory).root ||
       /^[\\/]{2}/.test(input) || /[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]/.test(input) ||
       (process.platform === 'win32' && !/^[a-z]:[\\/]/i.test(input))) {
-    throw visionError('INVALID_ARGUMENT', '请提供帧控台所在电脑上的本地插件绝对目录');
+    throw visionError('INVALID_ARGUMENT', '请提供氛围测试所在电脑上的本地插件绝对目录');
   }
   return directory;
 }
@@ -80,7 +80,7 @@ function createPluginCommands(actions, confirmPluginChange) {
       throw visionError('INVALID_PLUGIN', '仅允许卸载本地安装的插件');
     }
     if (method === 'installPlugin' || method === 'removePlugin') {
-      if (!confirmPluginChange) throw visionError('PLUGIN_APPROVAL_REQUIRED', '此操作需要帧控台桌面端确认');
+      if (!confirmPluginChange) throw visionError('PLUGIN_APPROVAL_REQUIRED', '此操作需要氛围测试桌面端确认');
       if (waiting) throw visionError('PLUGIN_BUSY', '请先处理已有的插件确认请求');
       waiting = true;
       let accepted;
@@ -193,11 +193,12 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
     }, content);
   }
 
-  add('help', '查看设备连接、画面采集、视图识别和插件的用法', {}, () => reply(
-    harmony ? '先调用 list_devices 选择 USB 设备。在设备上点击「开启投屏」，再用设备 ID 调用 connect 并同意系统录屏授权。用 capture_frame 检查画面。点击文本框后，用 input_text 直接输入中文等文字，用 keyboard 发送 Enter 等物理按键。调用 download_skill 获取详细用法。'
+  add('help', '查看氛围测试的设备连接、画面采集、视图识别和插件用法', {}, () => reply(
+    harmony ? '先调用 list_devices 核对用户明确选定的 USB 设备。在设备上的「氛围测试采集端」点击「开启投屏」，再用设备 ID 调用 connect 并同意系统录屏授权。用 capture_frame 检查画面。点击文本框后，用 input_text 直接输入中文等文字，用 keyboard 发送 Enter 等物理按键。调用 download_skill 获取详细用法。'
       : provider ? '先调用 list_devices 查找用户指定的设备，再用设备 ID 调用 connect。用 capture_frame 检查画面，用 recognize_view 获取识别结果。'
         : '请先通过 install_plugin 安装设备插件，或用 set_plugin_enabled 启用已有设备插件，重启后调用 list_devices。',
     {
+      product: t('氛围测试'),
       tools: definitions.map(tool => tool.name),
       ...(hasSelection && {
         userSelection: locale === 'en'
@@ -206,8 +207,8 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
       }),
       ...(hasVideoOutput && {
         obs: locale === 'en'
-          ? 'Use video_output_obs_detect to check local OBS without changing scenes. obsPort is the WebSocket port (default 4455). Only when ready and explicitly authorized may you call video_output_obs_connect for the selected device. It starts output as needed and adds or reuses a Media Source in the current program scene. In OBS, enable the server and authentication under Tools → WebSocket Server Settings. Enter passwords only in the FramePilot desktop app. For busy or unsupported OBS, use manual setup. Check the scene before retrying an interrupted request.'
-          : '先用 video_output_obs_detect 只读检测本机 OBS。obsPort 为 WebSocket 端口，默认 4455。仅在 ready 且用户明确授权后，才可对选定设备调用 video_output_obs_connect。它会按需启动输出，在当前节目场景添加或复用媒体源。在 OBS「工具 → WebSocket 服务器设置」开启服务和身份认证，密码仅在帧控台桌面端输入。OBS 忙碌或不支持时改为手动配置。请求中断后先核对场景再重试。',
+          ? 'Use video_output_obs_detect to check local OBS without changing scenes. obsPort is the WebSocket port (default 4455). Only when ready and explicitly authorized may you call video_output_obs_connect for the selected device. It starts output as needed and adds or reuses a Media Source in the current program scene. In OBS, enable the server and authentication under Tools → WebSocket Server Settings. Enter passwords only in the Vibe Testing desktop app. For busy or unsupported OBS, use manual setup. Check the scene before retrying an interrupted request.'
+          : '先用 video_output_obs_detect 只读检测本机 OBS。obsPort 为 WebSocket 端口，默认 4455。仅在 ready 且用户明确授权后，才可对选定设备调用 video_output_obs_connect。它会按需启动输出，在当前节目场景添加或复用媒体源。在 OBS「工具 → WebSocket 服务器设置」开启服务和身份认证，密码仅在氛围测试桌面端输入。OBS 忙碌或不支持时改为手动配置。请求中断后先核对场景再重试。',
         videoOutput: locale === 'en'
           ? 'Check video_output_status first. Share only on request with video_output_start using the selected activeDeviceId as deviceId. Local apps can read shared tracks without a token. Manual OBS setup needs no WebSocket. In Media Source, clear Local File, paste url into Input and set Input Format to mpegts. Check ready and clients. Only set pureMode=true on request. This pauses local preview, screenshots, recognition and recording. Omission preserves the mode and defaults to false on new streams. Restore preview with video_output_set_pure_mode and pureMode=false or stop your stream with video_output_stop.'
           : '先查 video_output_status。用户要求共享时，将选定的 activeDeviceId 作为 deviceId 传给 video_output_start。本机应用无需令牌即可读取所选音视频轨。手动接入 OBS 无需 WebSocket。在媒体源取消「本地文件」，将 url 填入「输入」，「输入格式」填 mpegts。查看 ready 和 clients。仅在用户要求纯净模式时设 pureMode=true，会暂停本地预览、截图、识别和录像。省略时沿用当前模式，新输出默认关闭纯净模式。输出期间调用 video_output_set_pure_mode 传 pureMode=false 可恢复预览，停止本次输出用 video_output_stop 也会恢复预览。',
@@ -235,7 +236,7 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
         plugins: actions.listPlugins(),
         pluginUsage: locale === 'en'
           ? 'Use list_plugins to check active (now) and enabled (next launch). install_plugin takes an absolute folder on the desktop host. Installation and remove_plugin require desktop approval. Use set_plugin_enabled for trusted plugins. If restartRequired, restart the desktop app and reconnect. For recognize_view, pass active context/view IDs in plugins ([] for visual only), and pluginOptions keyed by ID.'
-          : 'list_plugins 查看 active（当前运行）和 enabled（下次启动）。install_plugin 传帧控台所在电脑的插件绝对目录，安装和 remove_plugin 需桌面确认。set_plugin_enabled 切换已有插件。restartRequired 为真时重启桌面端并重新连接。recognize_view 的 plugins 可指定运行中的上下文或视图插件 ID，[] 仅看画面，pluginOptions 按 ID 提供参数。',
+          : 'list_plugins 查看 active（当前运行）和 enabled（下次启动）。install_plugin 传氛围测试所在电脑的插件绝对目录，安装和 remove_plugin 需桌面确认。set_plugin_enabled 切换已有插件。restartRequired 为真时重启桌面端并重新连接。recognize_view 的 plugins 可指定运行中的上下文或视图插件 ID，[] 仅看画面，pluginOptions 按 ID 提供参数。',
       }),
       testing: t('先用 link_views 登记带 targetId 的跳转，再传 linkId 调用 execute_step 或 run_test。仅 passed 表示验证通过。sent_unconfirmed 表示可能已点击，请检查现场，勿重复提交。navigate_to_view 可用 dryRun=true 先查看路径。'),
       examples: {
@@ -277,11 +278,11 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
       .describe(t('仅接受本服务的 artifact.uri，不接受文件路径、下载网址或上传标识')),
   }, async ({ uris }) => reply('已处理临时文件释放请求。', await artifacts.releaseArtifacts(uris)));
 
-  if (harmony) add('download_skill', '下载可安装到 Agent 的 SKILL.md 使用说明', {}, async () => {
+  if (harmony) add('download_skill', '下载氛围测试的 Agent 使用说明 SKILL.md', {}, async () => {
     const artifact = await artifacts.addArtifact({
       name: 'SKILL.md', mime: 'text/markdown', data: await readFile(skillPath),
     });
-    return reply('下载后保存为 harmony-mirror-mcp/SKILL.md。', { artifact }, [resourceLink(artifact)]);
+    return reply('下载后保存为 vibe-testing-mcp/SKILL.md。', { artifact }, [resourceLink(artifact)]);
   });
 
   if (hasSelection) {
@@ -353,7 +354,7 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
       add(tool, description, viewSchemas[method].shape, async (args, signal) => {
         const result = await command(method, args, signal);
         const message = method === 'listPlugins' ? '已查询插件。'
-          : result.restartRequired ? '已保存插件设置，请重启帧控台后重新连接 MCP。' : '已保存插件设置。';
+          : result.restartRequired ? '已保存插件设置，请重启氛围测试后重新连接 MCP。' : '已保存插件设置。';
         return reply(message, result);
       });
     }

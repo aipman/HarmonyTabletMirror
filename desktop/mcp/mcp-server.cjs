@@ -23,7 +23,7 @@ const fileLimit = 64;
 const agentLimit = 128;
 const lifetime = 30 * 60 * 1000;
 const identifier = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
-const resourceRoot = 'harmony-mirror://artifacts';
+const resourceRoot = name + '://artifacts';
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -342,7 +342,7 @@ async function startMcpServer({ host, port, tools, onActivity, onToolsListed }) 
     }
     if (activeMcp >= 8) throw new HttpError(429, 'MCP 请求过多，请稍后重试');
     activeMcp++;
-    const server = new McpServer({ name, version });
+    const server = new McpServer({ name, title: 'Vibe Testing', version });
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     const pendingTools = new Map();
     let finish;
