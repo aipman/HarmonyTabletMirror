@@ -2,7 +2,7 @@
 
 // A draft is plain text plus stable selection IDs. Never parse a reference from
 // pasted text or a label. Only the local selection store can create an atom.
-function createAgentInput(input, { changed, send }) {
+function createAgentInput(input, { changed, send, enqueue, stop }) {
   const mime = 'application/x-vibe-testing-reference';
   const tokens = () => Array.from(input.querySelectorAll('.agent-inline-reference'));
   const idOf = token => Number(token.dataset.referenceId);
@@ -96,7 +96,6 @@ function createAgentInput(input, { changed, send }) {
   Object.defineProperty(input, 'value', {
     get: () => text(snapshot(), true), set: value => restore(String(value)),
   });
-  input.dataset.placeholder = t('给 Agent 发消息…');
   restore('');
 
   function inside(range) {
@@ -218,8 +217,16 @@ function createAgentInput(input, { changed, send }) {
         return;
       }
     }
+    if (key === 'Escape' && (armed || (!event.repeat && stop?.()))) {
+      disarm();
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     disarm();
-    if (key === 'Enter' && !event.shiftKey) {
+    if (key === 'Tab' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && enqueue?.()) {
+      event.preventDefault();
+    } else if (key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
       if (!event.repeat) void send();
     }

@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="feature-inspector.css">
   <link rel="stylesheet" href="test-case-panel.css">
   <link rel="stylesheet" href="agent-panel.css">
+  <link rel="stylesheet" href="agent-trace.css">
   <link rel="stylesheet" href="agent-markdown.css">
   <script defer src="../shared/i18n.js"></script>
   <script defer src="../shared/avc.js"></script>
@@ -27,6 +28,7 @@
   <script defer src="../../node_modules/markdown-it/dist/browser/markdown-it.umd.min.js"></script>
   <script defer src="agent-markdown.js"></script>
   <script defer src="agent-input.js"></script>
+  <script defer src="agent-trace.js"></script>
   <script defer src="agent-panel.js"></script>
   <script defer src="sidebar.js"></script>
   <script defer src="test-case-panel.js"></script>
@@ -425,6 +427,8 @@
           </div>
         </section>
         <div id="agent-composer">
+          <div id="agent-live" role="status" aria-live="polite" hidden></div>
+          <div id="agent-queue" hidden></div>
           <div id="agent-reference" hidden>
             <label><input type="checkbox" id="agent-include" checked><span id="agent-reference-label"></span></label>
             <div id="agent-reference-items"></div>
@@ -434,11 +438,17 @@
           <div id="agent-input" role="textbox" aria-multiline="true" aria-label="发送给 Agent 的消息"
             data-i18n-aria contenteditable="plaintext-only"></div>
           <small id="agent-limit" role="status" hidden data-i18n>消息最多 16000 个字符</small>
-          <div class="agent-actions">
-            <select id="agent-provider" aria-label="选择 Agent" data-i18n-aria></select>
-            <select id="agent-model" aria-label="选择模型" data-i18n-aria disabled></select>
+          <div class="agent-tuning">
+            <div id="agent-model-box">
+              <select id="agent-model" aria-label="选择模型" data-i18n-aria disabled></select>
+              <div id="agent-model-window" aria-hidden="true"><span id="agent-model-text"></span></div>
+            </div>
             <label for="agent-effort" data-i18n>推理强度</label>
             <select id="agent-effort" disabled></select>
+          </div>
+          <div class="agent-actions">
+            <select id="agent-provider" aria-label="选择 Agent" data-i18n-aria></select>
+            <button type="button" id="agent-enqueue" hidden data-i18n>排队</button>
             <button type="button" id="agent-send" disabled data-i18n>发送</button>
             <button type="button" id="agent-cancel" hidden data-i18n>停止</button>
           </div>

@@ -17,7 +17,7 @@ const permission = {
   ],
 };
 
-function fixture({ init = capabilities, session = { sessionId }, approve, select } = {}) {
+function fixture({ init = capabilities, session = { sessionId }, approve, select, steer } = {}) {
   const requests = [];
   const notifications = [];
   const events = [];
@@ -30,6 +30,7 @@ function fixture({ init = capabilities, session = { sessionId }, approve, select
       requests.push({ method, params, timeout });
       if (method === 'initialize') return init;
       if (method === 'session/new') return session;
+      if (method === '_session/steering') return steer(params);
       if (method === 'session/set_config_option' || method === 'session/set_model') return select(params);
       assert.equal(method, 'session/prompt');
       this.prompt = Promise.withResolvers();
@@ -284,6 +285,7 @@ test('OpenCode cancellation during selection prevents dispatch and permission re
   await adapter.start();
   const sent = adapter.send('hello', 'b/model');
   await assert.rejects(adapter.send('duplicate'));
+  await assert.rejects(adapter.steer('too early'));
   assert.deepEqual(await rpc.ask('session/request_permission', permission), { outcome: { outcome: 'cancelled' } });
   await adapter.cancel();
   pending.resolve({ configOptions: configOptions('b/model') });
@@ -323,6 +325,59 @@ test('OpenCode rejects incompatible ACP, missing HTTP capability, and absent ses
   await assert.rejects(fixture({ session: {} }).adapter.start(), /会话/);
 });
 
+test('OpenCode uses negotiated steering, never resubmits an idle or rejected native steer', async () => {
+  const init = { ...capabilities, _meta: { steering: { supported: true } } };
+  const { adapter, requests, rpc } = fixture({ init, steer: ({ prompt }) => prompt[0].text === 'clarify'
+    ? { outcome: 'injected' } : { outcome: 'promptRequired', reason: 'noRunningTurn' } });
+  await adapter.start();
+  await assert.rejects(adapter.steer('too soon'));
+  const pending = adapter.send('start');
+  assert.deepEqual(await adapter.steer('clarify'), { delivery: 'steered' });
+  assert.deepEqual(requests.at(-1).params, { sessionId, prompt: [{ type: 'text', text: 'clarify' }] });
+  await assert.rejects(adapter.steer('late'));
+  await adapter.cancel();
+  await assert.rejects(adapter.steer('cancelled'));
+  rpc.finish('cancelled');
+  await assert.rejects(pending, { name: 'AbortError' });
+  assert.equal(requests.filter(call => call.method === 'session/prompt').length, 1);
+});
+
+test('legacy ACP steering acknowledges submission before completion and drains both prompts', async () => {
+  const { adapter, requests, rpc, events } = fixture();
+  await adapter.start();
+  const pending = adapter.send('first');
+  const first = rpc.prompt;
+  assert.deepEqual(await adapter.steer('update'), { delivery: 'submitted' });
+  assert.deepEqual(requests.at(-1), { method: 'session/prompt',
+    params: { sessionId, prompt: [{ type: 'text', text: 'update' }] }, timeout: 0 });
+  first.resolve({ stopReason: 'end_turn' });
+  await new Promise(resolve => setImmediate(resolve));
+  await assert.rejects(adapter.send('overlap'));
+  await assert.rejects(adapter.steer('already finishing'));
+  rpc.prompt.reject(new Error('untrusted private failure'));
+  await pending;
+  assert.equal(events.at(-1).type, 'error');
+  assert.doesNotMatch(JSON.stringify(events), /private/);
+  await assert.rejects(adapter.steer('late'));
+});
+
+test('a native ACP steering request cannot outlive its session turn or fall back to a new prompt', async () => {
+  const reply = Promise.withResolvers();
+  const init = { ...capabilities, _meta: { steering: { supported: true } } };
+  const { adapter, rpc, requests } = fixture({ init, steer: () => reply.promise });
+  await adapter.start();
+  let complete = false;
+  const pending = adapter.send('run').then(() => { complete = true; });
+  const guidance = adapter.steer('update');
+  rpc.finish();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(complete, false);
+  reply.reject(new Error('unsupported'));
+  await assert.rejects(guidance, /unsupported/);
+  await pending;
+  assert.equal(requests.filter(call => call.method === 'session/prompt').length, 1);
+});
+
 test('OpenCode emits only assistant text and deduplicated tool state for this turn', async () => {
   const { adapter, rpc, events } = fixture();
   await adapter.start();
@@ -341,11 +396,55 @@ test('OpenCode emits only assistant text and deduplicated tool state for this tu
   await turn;
   rpc.update(message('过期'));
   assert.deepEqual(events, [
+    { type: 'phase', phase: 'thinking' },
     { type: 'text', text: '开始' },
-    { type: 'tool', text: 'vibe_testing_list', status: 'running' },
-    { type: 'tool', text: 'vibe_testing_list', status: 'completed' },
+    { type: 'tool', id: 'a', text: 'vibe_testing_list', status: 'running' },
+    { type: 'tool', id: 'a', text: 'vibe_testing_list', status: 'completed' },
     { type: 'text', text: '完成' },
   ]);
+});
+
+test('OpenCode shows safe tool fields without streaming shell input, raw output or thoughts', async () => {
+  const { adapter, rpc, events } = fixture();
+  await adapter.start();
+  const pending = adapter.send('start');
+  const thought = { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'private' } };
+  rpc.update(thought);
+  rpc.update(thought);
+  rpc.update({ sessionUpdate: 'tool_call', toolCallId: 'cmd', title: 'echo private', kind: 'execute',
+    rawInput: { command: 'echo private' } });
+  rpc.update({ sessionUpdate: 'tool_call_update', toolCallId: 'cmd', status: 'completed',
+    rawOutput: { metadata: { exit: 0 }, output: 'private' } });
+  rpc.update({ sessionUpdate: 'tool_call', toolCallId: 'frame', title: 'vibe_testing_capture_frame',
+    rawInput: { scale: 0.5, environment: 'private' } });
+  rpc.update({ sessionUpdate: 'tool_call_update', toolCallId: 'frame', status: 'completed',
+    rawOutput: { output: JSON.stringify({ width: 600, height: 800, image: 'private' }) } });
+  rpc.finish();
+  await pending;
+  assert.deepEqual(events.map(e => e.type), ['phase', 'tool', 'tool', 'tool', 'tool']);
+  assert.match(events[2].result, /0/);
+  assert.match(events[4].result, /600/);
+  assert.doesNotMatch(JSON.stringify(events), /private/);
+});
+
+test('OpenCode retains useful details added after a pending tool event and ignores duplicate or stale updates', async () => {
+  const { adapter, rpc, events } = fixture();
+  await adapter.start();
+  const pending = adapter.send('start');
+  rpc.update({ sessionUpdate: 'tool_call', toolCallId: 'cmd', title: 'bash', kind: 'execute', status: 'pending' });
+  const patch = { sessionUpdate: 'tool_call_update', toolCallId: 'cmd' };
+  const running = { ...patch, status: 'in_progress', rawInput: { command: 'npm test -- private' } };
+  rpc.update(running);
+  rpc.update(running);
+  rpc.update({ ...patch, status: 'completed' });
+  rpc.update({ ...patch, rawOutput: { metadata: { exit: 0 }, output: 'private' } });
+  rpc.update(running);
+  rpc.finish();
+  await pending;
+  assert.deepEqual(events.map(event => event.status), ['running', 'running', 'completed', 'completed']);
+  assert.match(events.at(-1).detail, /npm test/);
+  assert.match(events.at(-1).result, /exitCode=0/);
+  assert.doesNotMatch(JSON.stringify(events), /private/);
 });
 
 test('OpenCode prompts only for the active session and never grants persistent permissions', async () => {

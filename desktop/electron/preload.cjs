@@ -20,6 +20,7 @@ contextBridge.exposeInMainWorld('tablet', {
   agentDisconnect: provider => ipcRenderer.invoke('agent-disconnect', provider),
   agentClose: sessionId => ipcRenderer.invoke('agent-close', sessionId),
   agentSend: message => ipcRenderer.invoke('agent-send', message),
+  agentSteer: message => ipcRenderer.invoke('agent-steer', message),
   agentCancel: sessionId => ipcRenderer.invoke('agent-cancel', sessionId),
   agentApprove: answer => ipcRenderer.invoke('agent-approve', answer),
   onAgentEvent: listener => observe('agent-event', listener),

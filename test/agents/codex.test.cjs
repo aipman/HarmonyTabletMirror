@@ -8,7 +8,7 @@ const options = { url: 'http://127.0.0.1:34567/mcp', token: 'private-bearer', cw
 const server = { name: 'vibe_testing', httpUrl: options.url, runtimeStatus: 'connected', tools: { help: {} } };
 const ids = { threadId: 'thread', turnId: 'one' };
 
-function fixture({ servers = [server], approve = async () => false, started, threadInfo, list } = {}) {
+function fixture({ servers = [server], approve = async () => false, started, threadInfo, list, steer } = {}) {
   const calls = [];
   const events = [];
   let next = 0;
@@ -22,6 +22,7 @@ function fixture({ servers = [server], approve = async () => false, started, thr
       if (method === 'thread/start') return { thread: { id: ids.threadId }, ...threadInfo };
       if (method === 'mcpServerStatus/list') return { data: [servers.shift()] };
       if (method === 'model/list') return list ? list(params) : { data: [] };
+      if (method === 'turn/steer') return steer(params);
       if (method === 'turn/start') {
         if (started) return started;
         const turn = { id: ['one', 'two'][next++], status: 'inProgress' };
@@ -224,6 +225,40 @@ test('Codex restores the initial CLI effort after cancellation and ignores rejec
   assert.equal((await rejected.adapter.models()).currentEffort, 'high');
 });
 
+test('Codex steering binds the active turn without switching models or sending a second prompt', async () => {
+  const { adapter, calls, end } = fixture({ steer: ({ expectedTurnId }) => ({ turnId: expectedTurnId }) });
+  await adapter.start();
+  await assert.rejects(adapter.steer('too soon'));
+  const initial = adapter.send('inspect');
+  assert.deepEqual(await adapter.steer('only this region'), { delivery: 'steered' });
+  assert.deepEqual(calls.at(-1), { method: 'turn/steer', params: {
+    threadId: 'thread', expectedTurnId: 'one', input: [{ type: 'text', text: 'only this region' }],
+  } });
+  await adapter.cancel();
+  await assert.rejects(adapter.steer('too late'));
+  end('interrupted');
+  await assert.rejects(initial, { name: 'AbortError' });
+  assert.equal(calls.filter(call => call.method === 'turn/start').length, 1);
+});
+
+test('Codex never redirects guidance across a turn ending during startup or an unconfirmed response', async () => {
+  const started = Promise.withResolvers();
+  const pending = fixture({ started: started.promise });
+  await pending.adapter.start();
+  const first = pending.adapter.send('first');
+  const late = pending.adapter.steer('new instructions');
+  started.resolve({ turn: { id: 'late', status: 'completed' } });
+  await first;
+  await assert.rejects(late);
+  assert.equal(pending.calls.filter(call => call.method === 'turn/steer').length, 0);
+  const { adapter, end } = fixture({ steer: () => ({ turnId: 'wrong' }) });
+  await adapter.start();
+  const second = adapter.send('second');
+  await assert.rejects(adapter.steer('change'), /未确认/);
+  end();
+  await second;
+});
+
 test('Codex streams only user-visible messages and tool names and reuses the thread', async () => {
   const { adapter, calls, events, rpc, end } = fixture();
   await adapter.start();
@@ -243,8 +278,8 @@ test('Codex streams only user-visible messages and tool names and reuses the thr
   await sent;
   assert.deepEqual(events, [
     { type: 'text', text: '你好' },
-    { type: 'tool', text: 'vibe_testing.help', status: 'running' },
-    { type: 'tool', text: 'vibe_testing.help', status: 'completed' },
+    { type: 'tool', id: 'tool', text: 'vibe_testing.help', status: 'running' },
+    { type: 'tool', id: 'tool', text: 'vibe_testing.help', status: 'completed' },
     { type: 'text', text: '完成' },
   ]);
   const next = adapter.send('follow up');
@@ -252,6 +287,74 @@ test('Codex streams only user-visible messages and tool names and reuses the thr
   end('completed', 'two');
   await next;
   assert.deepEqual(calls.at(-1).params, { threadId: 'thread', input: [{ type: 'text', text: 'follow up' }] });
+});
+
+test('Codex separates progress, public summaries and answers, without exposing private reasoning', async () => {
+  const { adapter, rpc, end, events } = fixture();
+  await adapter.start();
+  const running = adapter.send('read');
+  const item = (type, id, data = {}, method = 'completed') =>
+    rpc.event('item/' + method, { ...ids, item: { type, id, ...data } });
+  item('reasoning', 'r1', {}, 'started');
+  rpc.event('item/reasoning/textDelta', { ...ids, itemId: 'r1', delta: 'private reasoning' });
+  rpc.event('item/reasoning/summaryTextDelta', { ...ids, itemId: 'r1', summaryIndex: 0, delta: 'checking' });
+  item('reasoning', 'r1', { summary: ['checking'], content: ['private reasoning'] });
+  item('reasoning', 'r2', { summary: ['follow up'], content: ['private reasoning'] });
+  item('agentMessage', 'a', { phase: 'commentary' }, 'started');
+  rpc.event('item/agentMessage/delta', { ...ids, itemId: 'a', delta: 'working' });
+  item('agentMessage', 'a', { phase: 'commentary', text: 'working' });
+  item('agentMessage', 'b', { phase: 'commentary', text: 'found it' });
+  item('agentMessage', 'c', { phase: 'final_answer', text: 'answer' });
+  end();
+  await running;
+  assert.deepEqual(events, [
+    { type: 'phase', phase: 'thinking' },
+    { type: 'summary', id: 'r1', text: 'checking' },
+    { type: 'summary', id: 'r2', text: 'follow up' },
+    { type: 'progress', id: 'a', text: 'working' },
+    { type: 'progress', id: 'b', text: 'found it' },
+    { type: 'text', text: 'answer' },
+  ]);
+});
+
+test('Codex tool details expose selected facts, never arbitrary commands, output, credentials or typed text', async () => {
+  const { adapter, rpc, end, events } = fixture();
+  await adapter.start();
+  const running = adapter.send('read');
+  const done = item => rpc.event('item/completed', { ...ids, item: { ...item, status: 'completed' } });
+  done({ type: 'commandExecution', id: 'exec', command: 'FOO=private-command node test.js', exitCode: 0,
+    aggregatedOutput: 'private-output', durationMs: 43 });
+  done({ type: 'mcpToolCall', id: 'mcp', server: 'vibe_testing', tool: 'recognize_view',
+    arguments: { appId: 'my-app', description: 'private-name' },
+    result: { structuredContent: { status: 'matched', score: 0.96, raw: 'private-response' },
+      content: [{ type: 'image', data: 'private-picture' }] } });
+  done({ type: 'mcpToolCall', id: 'typing', server: 'vibe_testing', tool: 'input_text',
+    arguments: { text: 'private-text' }, result: { structuredContent: { name: 'private-text' } } });
+  done({ type: 'commandExecution', id: 'git', command: '/bin/zsh -lc "git diff -- private-path"', exitCode: 1 });
+  end();
+  await running;
+  assert.match(events[0].result, /0/);
+  assert.match(events[1].detail, /my-app/);
+  assert.match(events[1].result, /matched/);
+  assert.match(events.at(-1).detail, /git diff/);
+  assert.doesNotMatch(JSON.stringify(events), /private-|FOO=/);
+});
+
+test('Codex traces built-in and extension tools without leaking query text, images or child prompts', async () => {
+  const { adapter, rpc, end, events } = fixture();
+  await adapter.start();
+  const running = adapter.send('inspect');
+  const done = item => rpc.event('item/completed', { ...ids, item });
+  done({ id: 'a', type: 'webSearch', query: 'private search' });
+  done({ id: 'b', type: 'imageView', path: '/private/frame.png' });
+  done({ id: 'c', type: 'dynamicToolCall', tool: 'read', contentItems: ['private content'], status: 'failed' });
+  done({ id: 'd', type: 'collabAgentToolCall', tool: 'spawnAgent', prompt: 'private prompt', status: 'completed' });
+  end();
+  await running;
+  assert.deepEqual(events.map(event => [event.text, event.status]), [
+    ['webSearch', 'completed'], ['imageView', 'completed'], ['read', 'failed'], ['spawnAgent', 'completed'],
+  ]);
+  assert.doesNotMatch(JSON.stringify(events), /private/);
 });
 
 test('Codex approval is single-use and cannot grant permission after cancellation', async () => {

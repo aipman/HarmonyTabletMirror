@@ -88,6 +88,7 @@ handle('agent-connect', target => agents.connect(target));
 handle('agent-disconnect', provider => agents.disconnect(provider));
 handle('agent-close', sessionId => agents.close(sessionId));
 handle('agent-send', message => agents.send(message));
+handle('agent-steer', message => agents.steer(message));
 handle('agent-cancel', sessionId => agents.cancel(sessionId));
 handle('agent-approve', answer => agents.answer(answer));
 

@@ -1,6 +1,7 @@
 'use strict';
 
 const { z } = require('zod');
+const { randomUUID } = require('node:crypto');
 const { translator } = require('../shared/i18n.js');
 const { selectionLimit } = require('../core/user-selection.cjs');
 const { findCli } = require('./cli.cjs');
@@ -14,17 +15,19 @@ const providers = {
 const sessionKey = z.string().uuid();
 const reference = z.object({}).passthrough();
 const optionId = z.string().min(1).max(512).regex(/^[^\x00-\x1f\x7f]+$/).refine(id => !!id.trim());
-const message = z.strictObject({
+const messageFields = {
   sessionId: sessionKey,
   provider: z.string(),
-  modelId: optionId.optional(),
-  effort: optionId.optional(),
   text: z.string().trim().min(1).max(16000),
   // The turn's private selection store validates and snapshots each target.
   selection: reference.or(z.array(reference).max(selectionLimit)).nullable().default(null),
   selectionLabels: z.array(z.string().min(1).max(512)).max(selectionLimit).optional(),
-}).refine(({ selection, selectionLabels }) => !selectionLabels ||
-  selectionLabels.length === (Array.isArray(selection) ? selection.length : Number(!!selection)));
+};
+const validReferences = ({ selection, selectionLabels }) => !selectionLabels ||
+  selectionLabels.length === (Array.isArray(selection) ? selection.length : Number(!!selection));
+const message = z.strictObject({ ...messageFields, modelId: optionId.optional(), effort: optionId.optional() })
+  .refine(validReferences);
+const guidance = z.strictObject({ ...messageFields, turnId: sessionKey }).refine(validReferences);
 
 function createAgentService(options) {
   const { locale, emit, locate = findCli } = options;
@@ -72,7 +75,9 @@ function createAgentService(options) {
   function setState(session, provider, state) {
     session.state = state;
     session.active = state === 'ready' ? null : provider;
-    emit({ type: 'state', sessionId: session.id, provider, state });
+    // This key identifies the desktop turn independently of either CLI's internal IDs.
+    session.turnId = state === 'running' ? randomUUID() : null;
+    emit({ type: 'state', sessionId: session.id, provider, state, ...(session.turnId && { turnId: session.turnId }) });
   }
 
   function dispose(connection) {
@@ -149,10 +154,10 @@ function createAgentService(options) {
       const last = session.history.findLastIndex(entry => entry.source === connection.key);
       const history = session.history.slice(last + 1).map(({ user, assistant }) => ({ user, assistant }));
       setState(session, provider, 'running');
-      connection.send(input, history, reply => {
+      connection.send(input, history, (reply, user) => {
         if (!current(session) || session.links.get(provider) !== connection) return;
         if (reply !== null) {
-          session.history.push({ source: connection.key, user: input.text.slice(-2000), assistant: reply });
+          session.history.push({ source: connection.key, user, assistant: reply });
           if (session.history.length > 4) session.history.shift();
         }
         setState(session, provider, 'ready');
@@ -197,6 +202,17 @@ function createAgentService(options) {
     const parsed = message.safeParse(input);
     if (!parsed.success) throw new Error(t('消息或引用无效'));
     return dispatch(parsed.data, parsed.data);
+  }
+
+  async function steer(input) {
+    const parsed = guidance.safeParse(input);
+    if (!parsed.success) throw new Error(t('消息或引用无效'));
+    const { sessionId, provider, turnId } = parsed.data;
+    const session = sessions.get(sessionId);
+    if (session?.state !== 'running' || session.active !== provider || session.turnId !== turnId) {
+      throw new Error(t('当前任务已结束或尚未就绪，请重新发送'));
+    }
+    return session.links.get(provider).steer(parsed.data);
   }
 
   function cancel(sessionId) {
@@ -251,7 +267,7 @@ function createAgentService(options) {
     await Promise.all(closing);
   }
 
-  return { status, connect: target => dispatch(target), models, send, cancel, answer, disconnect, close, closeAll };
+  return { status, connect: target => dispatch(target), models, send, steer, cancel, answer, disconnect, close, closeAll };
 }
 
 module.exports = { createAgentService };

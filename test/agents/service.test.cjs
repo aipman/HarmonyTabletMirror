@@ -85,9 +85,19 @@ function fixture(t, { listTools = true, codex = false, reasoning = false } = {})
           peer.effort = params.effort;
           peer.prompt = params.input[0].text;
           const turn = { id: randomUUID(), status: 'inProgress' };
+          peer.turnId = turn.id;
           peer.update('turn/started', { threadId: 'thread', turn });
           peer.finish = (status = 'completed') => peer.update('turn/completed', { threadId: 'thread', turn: { ...turn, status } });
           return { turn };
+        }
+        if (method === 'turn/steer') {
+          peer.guidance = params;
+          return peer.receipt ?? { turnId: peer.turnId };
+        }
+        if (method === 'turn/interrupt') {
+          assert.equal(params.turnId, peer.turnId);
+          peer.finish('interrupted');
+          return {};
         }
         assert.equal(method, 'session/prompt');
         peer.prompt = params.prompt[0].text;
@@ -170,6 +180,75 @@ test('selection is fixed per turn, rechecks revision and can be omitted even wit
   await service.send({ ...target, text: '无引用', selection: null });
   assert.ok(!peer.prompt.includes(sequenceId));
   assert.equal(await selection(), null);
+});
+
+test('guidance is scoped to the running conversation, provider and desktop turn', async t => {
+  const { service, events, peers, updates } = fixture(t, { codex: true });
+  const first = { ...target, provider: 'codex' };
+  const other = { ...first, sessionId: randomUUID() };
+  await service.connect(first);
+  await service.send({ ...first, text: 'first' });
+  await service.send({ ...other, text: 'other' });
+  const [a, b] = peers;
+  const guidance = ({ sessionId, provider }) => ({
+    sessionId, provider, text: 'continue', turnId: events.findLast(e => e.sessionId === sessionId && e.state === 'running').turnId,
+  });
+  const old = guidance(first);
+  assert.notEqual(old.turnId, a.turnId);
+  await assert.rejects(service.steer({ ...old, turnId: undefined }), /消息或引用无效/);
+  await assert.rejects(service.steer({ ...old, provider: 'opencode' }), /当前任务/);
+  await assert.rejects(service.steer({ ...old, sessionId: other.sessionId }), /当前任务/);
+  assert.equal(a.guidance, undefined);
+  assert.equal(b.guidance, undefined);
+  service.cancel(first.sessionId);
+  const ready = once(updates, 'state');
+  await assert.rejects(service.steer(old), /当前任务/);
+  await ready;
+  await service.send({ ...first, text: 'next' });
+  assert.notEqual(guidance(first).turnId, old.turnId);
+  await assert.rejects(service.steer(old), /当前任务/);
+  assert.deepEqual(await service.steer(guidance(other)), { delivery: 'steered' });
+  assert.deepEqual(b.guidance, { threadId: 'thread', expectedTurnId: b.turnId, input: [{ type: 'text', text: 'continue' }] });
+  assert.equal(a.guidance, undefined);
+});
+
+test('only accepted guidance with new references changes the pinned MCP selection', async t => {
+  const { service, events, peers, mirror, updates } = fixture(t, { codex: true });
+  const codex = { ...target, provider: 'codex' };
+  await service.connect(codex);
+  await service.connect(target);
+  const [code, open] = peers;
+  const steps = [10, 20].map(durationMs => ({ type: 'wait', durationMs }));
+  const { sequenceId, revision } = await mirror.sequence('saveSequence', { name: 'example', steps });
+  const initial = { kind: 'step', sequenceId, revision, stepIndex: 0 };
+  const replacement = { ...initial, stepIndex: 1 };
+  await service.send({ ...codex, text: 'original', selection: initial });
+  const turnId = events.findLast(e => e.state === 'running').turnId;
+  const guide = { ...codex, turnId, selection: [replacement], selectionLabels: ['new step'] };
+  const duration = async () => (await code.call('get_user_selection')).structuredContent.selection.step.durationMs;
+  code.receipt = { turnId: randomUUID() };
+  await assert.rejects(service.steer({ ...guide, text: 'rejected' }), /未确认/);
+  assert.equal(await duration(), 10);
+  const ack = Promise.withResolvers();
+  code.receipt = ack.promise;
+  const pending = service.steer({ ...guide, text: 'accepted' });
+  assert.equal(await duration(), 10);
+  await assert.rejects(service.steer({ ...guide, text: 'duplicate' }), /当前任务/);
+  ack.resolve({ turnId: code.turnId });
+  await pending;
+  assert.match(code.guidance.input[0].text, /new step/);
+  mirror.setUserSelection(initial);
+  assert.equal(await duration(), 20);
+  await service.steer({ ...codex, turnId, text: 'plain' });
+  assert.equal(code.guidance.input[0].text, 'plain');
+  assert.equal(await duration(), 20);
+  const ready = once(updates, 'state');
+  code.finish();
+  await ready;
+  await service.send({ ...target, text: 'handoff' });
+  assert.match(open.prompt, /original.*accepted.*plain/);
+  assert.doesNotMatch(open.prompt, /rejected|duplicate|new step/);
+  assert.ok(!open.prompt.includes(sequenceId));
 });
 
 test('an agent can inspect a case reference, but cannot silently follow a newer revision', async t => {
@@ -312,6 +391,41 @@ test('streaming credential fragments and late events are withheld', async t => {
   await ready;
   text('late');
   assert.equal(events.filter(e => e.type === 'text').map(e => e.text).join(''), 'hello [redacted] done');
+});
+
+test('interleaved public summaries, progress and tool traces never expose the private MCP token', async t => {
+  const { service, events, peers, updates } = fixture(t, { codex: true });
+  const codex = { ...target, provider: 'codex' };
+  await service.connect(codex);
+  await service.send({ ...codex, text: 'inspect' });
+  const [peer] = peers;
+  const send = (method, params) => peer.update(method, { threadId: 'thread', turnId: peer.turnId, ...params });
+  const summary = delta => send('item/reasoning/summaryTextDelta', { itemId: 'summary', delta });
+  const progress = delta => send('item/agentMessage/delta', { itemId: 'notice', delta });
+  send('item/started', { item: { type: 'agentMessage', id: 'notice', phase: 'commentary' } });
+  summary('checking ' + peer.token.slice(0, 12));
+  progress('running ' + peer.token.slice(0, 16));
+  send('item/reasoning/textDelta', { itemId: 'summary', delta: 'private-data' });
+  send('item/agentMessage/delta', { itemId: 'answer', delta: 'answer' });
+  summary(peer.token.slice(12));
+  progress(peer.token.slice(16));
+  send('item/completed', { item: {
+    id: 'tool-' + peer.token, type: 'mcpToolCall', server: 'vibe_testing', tool: 'inspect', status: 'completed',
+    arguments: { x: 42, viewId: peer.token, text: 'private-data' },
+    result: { structuredContent: { ok: true, viewName: peer.token, data: 'private-data' } },
+  } });
+  const ready = once(updates, 'state');
+  peer.finish();
+  await ready;
+  const text = type => events.filter(e => e.type === type).map(e => e.text).join('');
+  assert.ok(!JSON.stringify(events).includes(peer.token));
+  assert.doesNotMatch(JSON.stringify(events), /private-data/);
+  assert.equal(text('summary'), 'checking [redacted]');
+  assert.equal(text('progress'), 'running [redacted]');
+  assert.equal(text('text'), 'answer');
+  const tool = events.find(e => e.type === 'tool');
+  assert.match(tool.detail, /42/);
+  assert.match(tool.result, /true/);
 });
 
 test('concurrent conversations with the same provider isolate approvals, errors, text and cancellation', async t => {

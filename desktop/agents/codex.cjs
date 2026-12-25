@@ -2,6 +2,7 @@
 
 const { setTimeout: delay } = require('node:timers/promises');
 const { safeText } = require('../core/activity-log.cjs');
+const { toolTrace } = require('./tool-trace.cjs');
 const { name, version, productName } = require('../../package.json');
 
 function launch({ url, token }) {
@@ -143,20 +144,41 @@ function createAdapter({ rpc, cwd, url, token, emit, approve }) {
     if (turn.effort) threadEffort = turn.effort;
   }
 
+  function messageEvent(turn, id, value) {
+    if (turn.commentary.has(id)) emit({ type: 'progress', id, text: redact(value) });
+    else emit({ type: 'text', text: redact(value) });
+  }
+
   function itemEvent(turn, item, done) {
     if (item.type === 'agentMessage') {
-      if (done && item.text && !turn.streamed.has(item.id)) emit({ type: 'text', text: redact(item.text) });
+      if (item.phase === 'commentary') turn.commentary.add(item.id);
+      if (done && item.text && !turn.streamed.has(item.id)) messageEvent(turn, item.id, item.text);
+      return;
+    }
+    if (item.type === 'reasoning') {
+      // Only the app-server's public summaries are meant for display.
+      if (!done) emit({ type: 'phase', phase: 'thinking' });
+      else if (!turn.summaries.has(item.id) && Array.isArray(item.summary) && item.summary.length) {
+        emit({ type: 'summary', id: item.id, text: redact(item.summary.join('\n')) });
+      }
       return;
     }
     let text;
     if (item.type === 'mcpToolCall') text = safeText(`${item.server}.${item.tool}`, token);
-    else if (item.type === 'commandExecution') text = safeText(item.command, token) || '执行命令';
+    else if (item.type === 'dynamicToolCall' || item.type === 'collabAgentToolCall') {
+      text = /^[\w.-]+$/.test(item.tool || '') ? safeText(item.tool, token) : item.type;
+    } else if (item.type === 'webSearch' || item.type === 'imageView') text = item.type;
+    else if (item.type === 'commandExecution') text = '执行命令';
     else if (item.type === 'fileChange') {
       text = '修改文件';
       if (!done) turn.files.set(item.id, item.changes.map(change => change.path).join('\n'));
     } else return;
-    const status = !done ? 'running' : item.status === 'completed' ? 'completed' : 'failed';
-    emit({ type: 'tool', text, status });
+    // webSearch and imageView signal completion via item/completed only.
+    const success = item.status === 'completed' || item.status == null && ['webSearch', 'imageView'].includes(item.type);
+    const status = !done ? 'running' : success ? 'completed' : 'failed';
+    emit(toolTrace({ id: item.id, text, status, input: item.arguments, output: item.result,
+      paths: item.changes?.map(change => change.path), command: item.command,
+      exitCode: item.exitCode, durationMs: item.durationMs }, token));
   }
 
   rpc.onNotification((method, params) => {
@@ -174,7 +196,14 @@ function createAdapter({ rpc, cwd, url, token, emit, approve }) {
     if (method === 'error' && !params.willRetry) turn.error = params.error?.message;
     if (method === 'item/agentMessage/delta' && params.delta) {
       turn.streamed.add(params.itemId);
-      emit({ type: 'text', text: redact(params.delta) });
+      messageEvent(turn, params.itemId, params.delta);
+    }
+    if (method === 'item/reasoning/summaryTextDelta' && params.delta) {
+      const previous = turn.summaries.get(params.itemId);
+      const index = params.summaryIndex ?? 0;
+      turn.summaries.set(params.itemId, index);
+      const separator = previous !== undefined && previous !== index ? '\n' : '';
+      emit({ type: 'summary', id: params.itemId, text: separator + redact(params.delta) });
     }
     if (method === 'item/started' || method === 'item/completed') {
       itemEvent(turn, params.item, method === 'item/completed');
@@ -234,7 +263,8 @@ function createAdapter({ rpc, cwd, url, token, emit, approve }) {
         if (!fallback && overridden) throw new Error('Codex 无法恢复默认推理强度，请选择具体档位或新建会话');
         if (fallback && fallback !== threadEffort) params.effort = fallback;
       }
-      const turn = { resolve, reject, streamed: new Set(), files: new Map(), model: params.model, effort: params.effort };
+      const turn = { resolve, reject, streamed: new Set(), commentary: new Set(), summaries: new Map(),
+        files: new Map(), model: params.model, effort: params.effort };
       active = turn;
       turn.started = rpc.request('turn/start', params)
         .then(({ turn: result, model }) => {
@@ -248,6 +278,18 @@ function createAdapter({ rpc, cwd, url, token, emit, approve }) {
     });
   }
 
+  async function steer(text) {
+    const turn = active;
+    if (turn && !turn.cancelled && !turn.id) await turn.started;
+    if (!turn?.id || active !== turn || turn.cancelled) throw new Error('当前任务已结束或尚未就绪，请重新发送');
+    const expectedTurnId = turn.id;
+    const reply = await rpc.request('turn/steer', {
+      threadId, expectedTurnId, input: [{ type: 'text', text }],
+    });
+    if (reply?.turnId !== expectedTurnId) throw new Error('Agent 未确认收到引导，请检查会话后再试');
+    return { delivery: 'steered' };
+  }
+
   async function cancel() {
     const turn = active;
     if (!turn || turn.cancelled) return;
@@ -256,7 +298,7 @@ function createAdapter({ rpc, cwd, url, token, emit, approve }) {
     if (active === turn) await rpc.request('turn/interrupt', { threadId, turnId: turn.id }, 5000);
   }
 
-  return { start, models, send, cancel };
+  return { start, models, send, steer, cancel };
 }
 
 module.exports = { launch, createAdapter };

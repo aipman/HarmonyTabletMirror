@@ -8,7 +8,7 @@ const { setImmediate: tick } = require('node:timers/promises');
 const { translator } = require('../../desktop/shared/i18n.js');
 
 const source = file => readFileSync(require.resolve('../../desktop/renderer/' + file), 'utf8');
-const script = source('agent-input.js') + '\n' + source('agent-panel.js');
+const script = ['agent-input.js', 'agent-trace.js', 'agent-panel.js'].map(source).join('\n');
 
 function panel({ opencode = false, locale = 'zh-CN' } = {}) {
   const nodes = new Map();
@@ -26,6 +26,7 @@ function panel({ opencode = false, locale = 'zh-CN' } = {}) {
       replaceChildren(...children) { this.children = []; this.append(...children); },
       append(...children) { for (const child of children) child.parent = this; this.children.push(...children); },
       appendChild(child) { this.append(child); return child; },
+      insertBefore(child, ref) { child.parent = this; this.children.splice(this.children.indexOf(ref), 0, child); },
       prepend(child) { child.parent = this; this.children.unshift(child); },
       get childElementCount() { return this.children.length; },
       get lastElementChild() { return this.children.at(-1); },
@@ -58,8 +59,9 @@ function panel({ opencode = false, locale = 'zh-CN' } = {}) {
     },
     async agentSend(item) {
       calls.push(item);
-      this.emit({ ...item, type: 'state', state: 'running' });
+      this.emit({ ...item, type: 'state', state: 'running', turnId: 'turn-' + calls.length });
     },
+    async agentSteer(item) { calls.push(item); return { delivery: 'steered' }; },
     async agentApprove(item) { calls.push(item); },
     async agentCancel(sessionId) { calls.push(sessionId); },
     async agentClose(sessionId) { calls.push(sessionId); },
@@ -94,7 +96,7 @@ function panel({ opencode = false, locale = 'zh-CN' } = {}) {
   const window = { confirm: () => true };
   let nextId = 0;
   runInNewContext(script, {
-    document,
+    document, structuredClone,
     agentMarkdown: item => item.appendChild({ text: '', appendData(text) { this.text += text; }, finish() {} }),
     crypto: { randomUUID: () => 'session-' + (++nextId) },
     ResizeObserver: class { observe() {} },
@@ -297,19 +299,25 @@ test('setup enables installed agents only, preserves IME input and lets the user
   await tick();
   assert.equal(calls[1].selection, selection);
   assert.equal(calls[1].sessionId, sessionId);
-  await send('不可并发');
-  assert.equal(calls.length, 2);
+  await send('补充说明');
+  assert.equal(calls[2].turnId, 'turn-2');
+  assert.equal(calls[2].sessionId, sessionId);
   emit(sessionId, { type: 'state', state: 'ready' });
   get('include').checked = false;
   await send('第二条');
-  assert.equal(calls[2].selection, null);
+  assert.equal(calls[3].selection, null);
   emit(sessionId, { type: 'text', text: '<img ' });
   emit(sessionId, { type: 'text', text: 'src="untrusted">' });
   assert.equal(messages().lastElementChild.lastElementChild.text, '<img src="untrusted">');
   const tool = { type: 'tool', text: 'vibe_testing.get_user_selection' };
   emit(sessionId, { ...tool, status: 'running' });
   emit(sessionId, { ...tool, status: 'completed' });
-  assert.equal(messages().lastElementChild.textContent, '已完成 · 读取用户选中项');
+  const trace = messages().lastElementChild;
+  assert.equal(trace.className, 'agent-trace');
+  assert.equal(trace.children[1].children.length, 2);
+  const step = trace.children[1].lastElementChild;
+  assert.equal(step.dataset.status, 'completed');
+  assert.equal(step.children[0].children[0].textContent, '读取用户选中项');
   assert.equal(messages().children.length, 4);
 });
 
@@ -721,4 +729,136 @@ test('a removed reasoning level requires re-selection before sending again', asy
   effort.value = '';
   effort.onchange();
   assert.equal(get('send').disabled, false);
+});
+
+test('active turn accepts Enter guidance, tracks public activity and keeps the final Markdown reply separate', async () => {
+  const { get, calls, messages, selection, draft, start, send, emit } = panel();
+  const id = await start();
+  await send('check page');
+  assert.equal(get('send').textContent, '引导');
+  assert.equal(get('live').textContent, '正在思考…');
+  emit(id, { type: 'phase', phase: 'thinking' });
+  assert.equal(messages().children.length, 1);
+  emit(id, { type: 'summary', id: 's', text: '检查' });
+  emit(id, { type: 'summary', id: 's', text: '页面' });
+  const trace = messages().lastElementChild;
+  assert.equal(trace.className, 'agent-trace');
+  assert.equal(!!trace.open, false);
+  const tool = { type: 'tool', id: 't', text: 'vibe_testing.get_user_selection' };
+  emit(id, { ...tool, status: 'running' });
+  assert.match(get('live').textContent, /调用工具.*读取用户选中项/);
+  emit(id, { type: 'approval', id: 'A', title: 'approve', detail: 'x' });
+  assert.equal(get('live').textContent, '等待批准');
+  emit(id, { type: 'approvalEnd', id: 'A' });
+  assert.match(get('live').textContent, /调用工具/);
+  draft('limit scope');
+  get('input').keydown({ key: 'Enter', preventDefault() {} });
+  await tick();
+  assert.deepEqual(structuredClone(calls.at(-1)), {
+    sessionId: id, provider: 'codex', turnId: 'turn-2', text: 'limit scope',
+    selection, selectionLabels: ['Sequence / Step 2'],
+  });
+  assert.equal(get('input').value, '');
+  assert.match(messages().lastElementChild.children[0].textContent, /已引导/);
+  emit(id, { ...tool, status: 'completed' });
+  assert.match(get('live').textContent, /查看结果.*读取用户选中项/);
+  assert.equal(trace.children[1].children.length, 2);
+  emit(id, { type: 'text', text: '**ok**' });
+  assert.equal(get('live').textContent, '正在回复…');
+  emit(id, { type: 'state', state: 'ready' });
+  assert.equal(get('live').hidden, true);
+  assert.equal(get('send').textContent, '发送');
+  assert.equal(messages().lastElementChild.lastElementChild.text, '**ok**');
+});
+
+test('Tab queues a snapshot per chat and drains in order without replacing a different chat draft', async () => {
+  const { api, get, calls, selection, store, draft, start, send, switchTo, emit } = panel();
+  api.agentModels = async () => ({ models: [{ id: 'm', name: 'Model', efforts: [{ id: 'high' }] }] });
+  const id = await start();
+  get('model').value = 'm';
+  get('model').onchange();
+  get('effort').value = 'high';
+  get('effort').onchange();
+  await send('one');
+  const input = get('input');
+  let prevented = 0;
+  const tab = { key: 'Tab', preventDefault() { prevented++; } };
+  input.keydown(tab);
+  draft('two');
+  input.keydown({ ...tab, shiftKey: true });
+  input.keydown({ ...tab, isComposing: true });
+  assert.equal(prevented, 0);
+  input.keydown(tab);
+  assert.equal(prevented, 1);
+  assert.equal(input.value, '');
+  store.remove(selection);
+  draft('remove me');
+  get('enqueue').onclick();
+  draft('three');
+  get('enqueue').onclick();
+  assert.equal(get('queue').children.length, 3);
+  get('queue').children[1].lastElementChild.onclick();
+  get('new').onclick();
+  draft('other draft');
+  assert.equal(get('queue').hidden, true);
+  emit(id, { type: 'state', state: 'ready' });
+  await tick();
+  assert.equal(calls.length, 3);
+  assert.deepEqual(structuredClone(calls[2]), {
+    sessionId: id, provider: 'codex', text: 'two', modelId: 'm', effort: 'high',
+    selection, selectionLabels: ['Sequence / Step 2'],
+  });
+  emit(id, { type: 'state', state: 'ready' });
+  await tick();
+  assert.equal(calls[3].text, 'three');
+  assert.equal(calls[3].selection, null);
+  assert.equal(input.value, 'other draft');
+  switchTo(id);
+  assert.equal(get('queue').hidden, true);
+  assert.equal(input.value, '');
+});
+
+test('Escape and a failed turn both pause the queue until explicitly resumed', async () => {
+  const { get, calls, draft, start, send, emit } = panel();
+  const id = await start();
+  await send('one');
+  for (const text of ['two', 'three']) {
+    draft(text);
+    get('enqueue').onclick();
+  }
+  get('input').keydown({ key: 'Escape', preventDefault() {}, stopPropagation() {} });
+  assert.equal(calls.at(-1), id);
+  emit(id, { type: 'state', state: 'ready' });
+  await tick();
+  assert.equal(calls.length, 3);
+  get('queue').children[0].children[1].onclick();
+  await tick();
+  assert.equal(calls.at(-1).text, 'two');
+  emit(id, { type: 'error', text: 'lost connection' });
+  emit(id, { type: 'state', state: 'ready' });
+  await tick();
+  assert.equal(calls.length, 4);
+  assert.match(get('queue').children[0].children[0].textContent, /three/);
+  get('queue').children[0].lastElementChild.onclick();
+  assert.equal(get('queue').hidden, true);
+});
+
+test('unconfirmed steering cannot overwrite a new draft or silently start a fresh turn', async () => {
+  const { api, get, messages, calls, draft, start, send, emit } = panel();
+  const id = await start();
+  await send('first');
+  api.agentSteer = async () => { throw new Error('rejected'); };
+  await send('recover');
+  assert.equal(get('input').value, 'recover');
+  const late = Promise.withResolvers();
+  api.agentSteer = () => late.promise;
+  const pending = send('late');
+  emit(id, { type: 'state', state: 'ready' });
+  draft('new draft');
+  late.reject(new Error('expired'));
+  await pending;
+  assert.equal(get('input').value, 'new draft');
+  assert.equal(calls.length, 2);
+  assert.match(messages().lastElementChild.children[0].textContent, /引导未送达/);
+  assert.match(get('error').textContent, /expired/);
 });

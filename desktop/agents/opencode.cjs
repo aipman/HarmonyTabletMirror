@@ -1,6 +1,7 @@
 'use strict';
 
 const { safeText } = require('../core/activity-log.cjs');
+const { toolTrace } = require('./tool-trace.cjs');
 const { name, version } = require('../../package.json');
 
 function launch(_options, env = process.env) {
@@ -67,6 +68,7 @@ function modelOptions({ configOptions, models } = {}, defaults) {
 
 function createAdapter({ rpc, cwd, url, token, emit, approve }) {
   let sessionId;
+  let nativeSteering = false;
   let turn;
   let selection;
   let preparing = false;
@@ -81,6 +83,7 @@ function createAdapter({ rpc, cwd, url, token, emit, approve }) {
     if (info?.protocolVersion !== 1 || info.agentCapabilities?.mcpCapabilities?.http !== true) {
       throw new Error('请升级 OpenCode 至支持 ACP v1 和 HTTP MCP 的版本');
     }
+    nativeSteering = info._meta?.steering?.supported === true;
     // ACP session/new has no per-server status. The MCP listener verifies the connection.
     const session = await rpc.request('session/new', {
       cwd,
@@ -177,19 +180,37 @@ function createAdapter({ rpc, cwd, url, token, emit, approve }) {
       return;
     }
     if (!turn?.prompting || turn.cancelled) return;
+    if (update?.sessionUpdate === 'agent_thought_chunk') {
+      // ACP thoughts are not public summaries. Report the phase, never their content.
+      if (!turn.thinking) emit({ type: 'phase', phase: 'thinking' });
+      turn.thinking = true;
+      return;
+    }
     if (update?.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text') {
+      turn.thinking = false;
       const text = update.content.text;
       if (typeof text === 'string' && text) emit({ type: 'text', text: text.replaceAll(token, '[redacted]') });
       return;
     }
     if (!['tool_call', 'tool_call_update'].includes(update?.sessionUpdate) || !update.toolCallId) return;
+    turn.thinking = false;
     const previous = turn.tools.get(update.toolCallId);
-    if (update.sessionUpdate === 'tool_call_update' && !update.status) return;
-    const status = ['completed', 'failed'].includes(update.status) ? update.status : 'running';
-    if (previous?.status === status) return;
-    const text = previous?.text || safeText(update.title, token) || safeText(update.kind, token) || 'OpenCode';
-    turn.tools.set(update.toolCallId, { text, status });
-    emit({ type: 'tool', text, status });
+    if (update.sessionUpdate === 'tool_call_update' && !update.status && !previous) return;
+    const state = update.status ?? previous?.status;
+    const status = ['completed', 'failed'].includes(state) ? state : 'running';
+    if (previous && previous.status !== 'running' && status !== previous.status) return;
+    const command = update.rawInput?.command ?? update.rawInput?.cmd;
+    const shell = previous?.text === '执行命令' || !!command || update.kind === 'execute';
+    const title = /^[\w.-]+$/.test(update.title || '') && safeText(update.title, token);
+    const text = shell ? '执行命令' : previous?.text || title || safeText(update.kind, token) || 'OpenCode';
+    const patch = toolTrace({ id: update.toolCallId, text, status, input: update.rawInput, command,
+      paths: !shell && Array.isArray(update.locations) ? update.locations.map(item => item?.path) : undefined,
+      output: shell ? undefined : update.rawOutput, exitCode: update.rawOutput?.metadata?.exit }, token);
+    // A pending call may acquire arguments or an exit code in a later patch.
+    if (previous && Object.keys(patch).every(key => previous[key] === patch[key])) return;
+    const event = { ...previous, ...patch };
+    turn.tools.set(update.toolCallId, event);
+    emit(event);
   });
 
   rpc.onClose(() => {
@@ -205,7 +226,7 @@ function createAdapter({ rpc, cwd, url, token, emit, approve }) {
   async function send(text, modelId, effort) {
     if (!sessionId) throw new Error('OpenCode 会话尚未就绪');
     if (turn || preparing) throw new Error('OpenCode 正在处理上一条消息');
-    turn = { tools: new Map(), done: Promise.withResolvers(), cancelled: false, prompting: false };
+    turn = { tools: new Map(), steers: new Set(), done: Promise.withResolvers(), cancelled: false, prompting: false };
     try {
       if (typeof modelId === 'string' && modelId.trim() && modelId !== selection.current) {
         await selectModel(modelId);
@@ -235,9 +256,47 @@ function createAdapter({ rpc, cwd, url, token, emit, approve }) {
       if (reply?.stopReason === 'max_tokens') throw new Error('OpenCode 已达到模型输出长度上限');
       if (reply?.stopReason !== 'end_turn') throw new Error('OpenCode 未完成本次请求');
     } finally {
+      // ACP steering is session-scoped. Drain in-flight requests before
+      // releasing the device or accepting a new turn in the same session.
+      turn.ending = true;
+      if (turn.steers.size) await Promise.allSettled(turn.steers);
       turn.done.resolve();
       turn = undefined;
     }
+  }
+
+  async function steer(text) {
+    const current = turn;
+    if (!sessionId || !current?.prompting || current.ending || current.cancelled) {
+      throw new Error('当前任务已结束或尚未就绪，请重新发送');
+    }
+    const params = { sessionId, prompt: [{ type: 'text', text }] };
+    if (nativeSteering) {
+      const task = rpc.request('_session/steering', params).catch(handleError);
+      current.steers.add(task);
+      try {
+        const reply = await task;
+        // promptRequired means the target turn has gone idle. Never issue a
+        // new prompt in its place, including for an unknown or failed response.
+        if (reply?.outcome === 'promptRequired') throw new Error('当前任务已结束或尚未就绪，请重新发送');
+        if (reply?.outcome !== 'injected') throw new Error('Agent 未确认收到引导，请检查会话后再试');
+        return { delivery: 'steered' };
+      } finally {
+        current.steers.delete(task);
+      }
+    }
+    // OpenCode v1 admits additional session/prompt messages while busy. Its
+    // only acknowledgement is the final stopReason, not a delivery receipt.
+    const failed = () => {
+      if (sessionId && turn === current && !current.cancelled) {
+        emit({ type: 'error', text: 'Agent 未确认收到引导，请检查会话后再试' });
+      }
+    };
+    const task = rpc.request('session/prompt', params, 0)
+      .then(reply => { if (reply?.stopReason !== 'end_turn') failed(); }, failed)
+      .finally(() => current.steers.delete(task));
+    current.steers.add(task);
+    return { delivery: 'submitted' };
   }
 
   async function cancel() {
@@ -247,7 +306,7 @@ function createAdapter({ rpc, cwd, url, token, emit, approve }) {
     if (turn.prompting) await rpc.notify('session/cancel', { sessionId });
   }
 
-  return { start, models, send, cancel };
+  return { start, models, send, steer, cancel };
 }
 
 module.exports = { launch, createAdapter };

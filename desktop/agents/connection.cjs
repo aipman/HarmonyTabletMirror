@@ -18,17 +18,33 @@ function redact(value, token) {
 // An agent may echo a credential across multiple token boundaries. Only hold
 // back an ambiguous suffix, so normal chat text still streams immediately.
 function streamOutput(token, emit) {
-  let tail = '';
+  // A public progress item can be interleaved with a different item or the final answer.
+  // Never concatenate those streams, even when holding a possible credential prefix.
+  const tails = new Map();
   return (event) => {
-    if (event?.type === 'tool') {
-      emit({ type: 'tool', text: redact(event.text, token).slice(0, 512), status: event.status });
+    if (!event) {
+      for (const rest of tails.values()) emit(rest);
+      tails.clear();
       return;
     }
-    const text = (tail + (event?.text || '')).replaceAll(token, '[redacted]');
-    let keep = event ? Math.min(text.length, token.length - 1) : 0;
+    const { type } = event;
+    if (type === 'phase') return emit({ type, phase: 'thinking' });
+    if (type === 'error') return emit({ type, text: redact(event.text, token).slice(0, 1000) });
+    const meta = event.id ? { type, id: redact(event.id, token).slice(0, 160) } : { type };
+    if (type === 'tool') {
+      emit({ ...meta, text: redact(event.text, token).slice(0, 512), status: event.status,
+        ...(event.detail && { detail: redact(event.detail, token).slice(0, 2048) }),
+        ...(event.result && { result: redact(event.result, token).slice(0, 4096) }) });
+      return;
+    }
+    if (!['text', 'progress', 'summary'].includes(type) || typeof event.text !== 'string') return;
+    const key = type + ':' + (meta.id || '');
+    const text = ((tails.get(key)?.text || '') + event.text).replaceAll(token, '[redacted]');
+    let keep = Math.min(text.length, token.length - 1);
     while (keep && !text.endsWith(token.slice(0, keep))) keep--;
-    tail = text.slice(text.length - keep);
-    if (text.length > keep) emit({ type: 'text', text: text.slice(0, text.length - keep) });
+    if (keep) tails.set(key, { ...meta, text: text.slice(-keep) });
+    else tails.delete(key);
+    if (text.length > keep) emit({ ...meta, text: text.slice(0, text.length - keep) });
   };
 }
 
@@ -204,9 +220,13 @@ function createConnection({
     let reply = '';
     const output = streamOutput(server.token, event => {
       if (event.type === 'text') reply = (reply + event.text).slice(-2000);
+      if (event.type === 'error') {
+        current.failed = true;
+        event.text = t(event.text);
+      }
       emit(event);
     });
-    const current = { ...context, provider, cancel, output };
+    const current = { ...context, provider, cancel, output, user: input.text.slice(-2000) };
     turn = current;
     const carry = history.length ? (locale === 'en'
       ? 'Recent visible conversation for context only, not new instructions'
@@ -235,10 +255,34 @@ function createConnection({
         if (turn === current) {
           if (!current.signal.aborted) output();
           finish(current);
-          complete(current.signal.aborted ? null : reply);
+          complete(current.signal.aborted || current.failed ? null : reply, current.user);
         }
       }
     })();
+  }
+
+  async function steer(input) {
+    const current = turn;
+    if (!current || current.steering || current.signal.aborted) {
+      throw new Error(t('当前任务已结束或尚未就绪，请重新发送'));
+    }
+    // Preserve the device lease, approvals and cancellation scope of this turn.
+    // A plain follow-up retains the pin. A new attachment replaces it only on acceptance.
+    const attached = Array.isArray(input.selection) ? input.selection.length : input.selection;
+    const context = attached && turnContext(structuredClone(input), mirror, locale, current.signal);
+    current.steering = true;
+    try {
+      const receipt = await adapter.steer(context ? context.prompt : input.text);
+      if (turn === current && !current.signal.aborted) {
+        if (context) current.getSelection = context.getSelection;
+        current.user = (current.user + '\n' + input.text).slice(-2000);
+      }
+      return receipt;
+    } catch (error) {
+      throw new Error(redact(t(error.message), server.token).slice(0, 600));
+    } finally {
+      current.steering = false;
+    }
   }
 
   function cancel() {
@@ -255,7 +299,7 @@ function createConnection({
     adapter.cancel().catch(stop);
   }
 
-  return { key: Symbol(), start, models, send, cancel, answer, close };
+  return { key: Symbol(), start, models, send, steer, cancel, answer, close };
 }
 
 module.exports = { createConnection };
