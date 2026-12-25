@@ -63,13 +63,13 @@ const confirmTools = new Set([
 const deviceTools = new Set([
   'connect', 'disconnect', 'set_keep_awake', 'install_hap', 'sign_install_capture',
   'tap', 'long_press', 'swipe', 'keyboard', 'input_text', 'system_key',
-  'execute_step', 'run_test', 'run_steps', 'run_sequence', 'stop_sequence',
+  'execute_step', 'run_test', 'run_steps', 'run_sequence', 'run_test_case', 'stop_sequence',
   'video_output_start', 'video_output_obs_connect', 'video_output_set_pure_mode',
   'video_output_set_monitor', 'video_output_stop', 'set_plugin_enabled',
 ]);
 
 const approvalFields = [
-  'deviceId', 'viewId', 'featureId', 'sampleId', 'groupId', 'sequenceId', 'revision', 'linkId',
+  'deviceId', 'viewId', 'featureId', 'sampleId', 'groupId', 'sequenceId', 'caseId', 'revision', 'linkId',
   'id', 'enabled', 'runId', 'port', 'obsPort', 'pureMode', 'includeAudio',
 ];
 

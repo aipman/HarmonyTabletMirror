@@ -3,6 +3,7 @@
 const path = require('node:path');
 const { createViewService } = require('./views/view-service.cjs');
 const { createSequenceService } = require('./sequences/sequence-service.cjs');
+const { createTestCaseService } = require('./test-cases/test-case-service.cjs');
 const { createUserSelection } = require('./user-selection.cjs');
 const { createVideoOutputService } = require('./video-output/video-output-service.cjs');
 const { visionError } = require('../contracts/errors.cjs');
@@ -12,7 +13,7 @@ const { visionError } = require('../contracts/errors.cjs');
 function createMirrorApi({
   device, currentSession = device?.currentSession, listDevices = device?.listDevices,
   requestCapture = device?.requestCapture, withInput = device?.withInput, file, legacyFile, onChanged, onRecognized,
-  plugins, resourcesPath, sequenceFile, onSequenceChanged, onVideoOutputChanged,
+  plugins, resourcesPath, sequenceFile, onSequenceChanged, testCaseFile, onTestCaseChanged, onVideoOutputChanged,
 }) {
   let preview = new AbortController();
   const output = createVideoOutputService({
@@ -46,8 +47,12 @@ function createMirrorApi({
     file: sequenceFile,
     currentSession, withInput, views, onChanged: onSequenceChanged,
   });
-  const library = require('./library/library-service.cjs').createLibraryService({ views, sequences, file, sequenceFile });
-  const selection = createUserSelection({ view: views.call, sequence: sequences.call });
+  testCaseFile ??= file && file !== ':memory:' ? path.join(path.dirname(file), 'test-cases.sqlite') : undefined;
+  const testCases = createTestCaseService({ file: testCaseFile, sequences, onChanged: onTestCaseChanged });
+  const library = require('./library/library-service.cjs').createLibraryService({
+    views, sequences, file, sequenceFile, testCaseFile,
+  });
+  const selection = createUserSelection({ view: views.call, sequence: sequences.call, testCase: testCases.call });
 
   async function capture(request, signal) {
     signal?.throwIfAborted();
@@ -94,7 +99,7 @@ function createMirrorApi({
     unsubscribe?.();
     output.close();
     await sequences.close();
-    const results = await Promise.allSettled([device?.close(), views.close()]);
+    const results = await Promise.allSettled([testCases.close(), device?.close(), views.close()]);
     const failure = results.find(result => result.status === 'rejected');
     if (failure) throw failure.reason;
   }
@@ -112,7 +117,7 @@ function createMirrorApi({
     validateKeyCode: device?.validateKeyCode, maxInputTextLength: device?.maxInputTextLength,
     ...(plugins && { listPlugins: plugins.list }),
     listDevices: async () => ({ devices: await listDevices(), activeDeviceId: currentSession()?.id ?? null }),
-    capture, captureReference, setKeepAwake, view: views.call, sequence: sequences.call,
+    capture, captureReference, setKeepAwake, view: views.call, sequence: sequences.call, testCase: testCases.call,
     videoOutput: output.call, library, ...selection, close,
   };
 }

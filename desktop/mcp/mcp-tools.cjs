@@ -7,6 +7,7 @@ const { translator, localizeDiagnostic } = require('../shared/i18n.js');
 const { viewSchemas, viewTools } = require('../contracts/view-contract.cjs');
 const { pluginTools } = require('../contracts/plugin-contract.cjs');
 const { sequenceSchemas, sequenceTools } = require('../contracts/sequence-contract.cjs');
+const { testCaseSchemas, testCaseTools } = require('../contracts/test-case-contract.cjs');
 const { defaultVideoOutputPort, defaultObsPort, videoOutputSchemas, videoOutputTools, obsGuidance } =
   require('../contracts/video-output-contract.cjs');
 const { libraryScope } = require('../contracts/library-contract.cjs');
@@ -33,6 +34,29 @@ function sequenceExamples(locale) {
     ] },
     run_sequence: { sequenceId: '<sequenceId>', revision: 1, background: true },
     sequence_status: { runId: '<runId>' },
+  };
+}
+
+function testCaseExamples(locale) {
+  const en = locale === 'en';
+  const version = { caseId: '<caseId>', revision: 1 };
+  return {
+    list_test_cases: { query: en ? 'Notifications' : '通知设置', limit: 10 },
+    get_test_case: { caseId: version.caseId },
+    save_test_case: {
+      title: en ? 'Notifications entry' : '通知设置入口',
+      preconditions: en ? 'Home is visible' : '已在首页',
+      steps: [{
+        action: en ? 'Open Profile' : '打开我的页面',
+        expectedResult: en ? 'Notifications is visible' : '可见通知设置',
+        sequenceId: '<sequenceId>', sequenceRevision: 1,
+      }],
+    },
+    run_test_case: version,
+    record_test_case_result: { ...version, results: [{
+      status: 'passed', actualResult: en ? 'Notifications was visible on Profile' : '我的页面显示通知设置',
+    }] },
+    list_test_case_runs: { caseId: version.caseId, limit: 5 },
   };
 }
 
@@ -109,6 +133,7 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
   const hasHost = Object.hasOwn(actions, 'listPlugins');
   const hasSelection = Object.hasOwn(actions, 'getUserSelection') && typeof actions.getUserSelection === 'function';
   const hasSequences = Object.hasOwn(actions, 'sequence') && typeof actions.sequence === 'function';
+  const hasTestCases = Object.hasOwn(actions, 'testCase') && typeof actions.testCase === 'function';
   const hasVideoOutput = Object.hasOwn(actions, 'videoOutput') && typeof actions.videoOutput === 'function';
   const hasLibraryDialog = typeof libraryDialog === 'function';
   // The device provider stays fixed for the lifetime of the MCP server.
@@ -221,10 +246,15 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
           ? 'Use export_library or import_library for a single SQLite file. With scope=all (default), include views and sequences. With scope=sequences, include sequences and their view dependencies. The user selects the file on the desktop and confirms a preview before merging. Never send a file path.'
           : '用 export_library 导出或 import_library 导入单个 SQLite 文件。默认 scope=all 包含视图库和步骤，scope=sequences 包含步骤及其依赖的视图。由用户在桌面端选择文件，导入时预览并确认后合并。请勿传文件路径。',
       }),
+      ...(hasTestCases && {
+        testCases: locale === 'en'
+          ? 'Search with list_test_cases and inspect get_test_case, including kind=testCase selections. Save steps with action and expectedResult. Bind sequenceId and sequenceRevision for automation. Verify prerequisites, the device and every sequence before run_test_case. Each sequence must end with assert_frame, recognize_view with viewId, or execute_step with linkId. Handle postconditions yourself. Only passed confirms success. Record actual manual observations with record_test_case_result. Read list_test_case_runs for history.'
+          : '用 list_test_cases 检索，按 caseId 用 get_test_case 读取，包括 kind=testCase 的选中项。每步保存 action 与 expectedResult。自动执行需逐步绑定 sequenceId 和 sequenceRevision。先核对设备、前置条件及每条序列，再调用 run_test_case。序列需以 assert_frame、指定 viewId 的 recognize_view 或带 linkId 的 execute_step 结束。自行处理后置条件。仅 passed 表示通过。人工实测用 record_test_case_result 记录，历史用 list_test_case_runs 查询。',
+      }),
       ...(hasSequences && {
         sequenceGuide: locale === 'en'
-          ? 'Check list_sequences and get_sequence for a reusable test. Inspect list_views and get_view_details. To verify a known screen, use a recognize_view step with viewId and timeoutMs. For a registered transition, execute_step with linkId already checks both ends. If you must tap coordinates, verify the source and wait for the expected destination. Use assert_frame for business expectations only. It does not search the view library. Replace example IDs, revision and regions before use.'
-          : '先用 list_sequences 和 get_sequence 查找可复用的用例，再用 list_views 和 get_view_details 核对页面与跳转。检查已知页面用 recognize_view 步骤，指定 viewId 和 timeoutMs。已有可执行跳转时，execute_step 带 linkId 会验证起点和终点。必须用坐标点击时，先核对起点，再等待预期页面。业务预期用 assert_frame，它不会查询视图库。示例 ID、版本和区域需按实际情况替换。',
+          ? 'Check list_sequences and get_sequence for a reusable sequence. Inspect list_views and get_view_details. To verify a known screen, use a recognize_view step with viewId and timeoutMs. For a registered transition, execute_step with linkId already checks both ends. If you must tap coordinates, verify the source and wait for the expected destination. Use assert_frame for business expectations only. It does not search the view library. Replace example IDs, revision and regions before use.'
+          : '先用 list_sequences 和 get_sequence 查找可复用的序列，再用 list_views 和 get_view_details 核对页面与跳转。检查已知页面用 recognize_view 步骤，指定 viewId 和 timeoutMs。已有可执行跳转时，execute_step 带 linkId 会验证起点和终点。必须用坐标点击时，先核对起点，再等待预期页面。业务预期用 assert_frame，它不会查询视图库。示例 ID、版本和区域需按实际情况替换。',
         sequences: locale === 'en'
           ? 'run_steps executes 1–128 steps immediately. It has no dryRun. After review, save_sequence stores the same steps without running them. For later runs call run_sequence with sequenceId and revision. For background=true, poll sequence_status by runId and inspect lastRun.status. Use stop_sequence to cancel. Raw inputs confirm dispatch only. Check the screen before retrying sent_unconfirmed.'
           : 'run_steps 会立即执行 1 至 128 步，不支持 dryRun。核对后用 save_sequence 保存同一份 steps，保存不会执行。下次用 sequenceId 和 revision 调用 run_sequence。后台运行传 background=true，按 runId 调用 sequence_status 查看 lastRun.status，或用 stop_sequence 取消。原始输入只确认已发送，遇到 sent_unconfirmed 先检查现场，勿直接重试。',
@@ -253,6 +283,7 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
           import_library: { scope: 'sequences' },
         }),
         ...(hasSequences && sequenceExamples(locale)),
+        ...(hasTestCases && testCaseExamples(locale)),
         ...(hasHost && {
           install_plugin: { directory: process.platform === 'win32' ? 'C:\\plugins\\example' : '/path/to/plugin' },
           set_plugin_enabled: { id: 'harmony.tree', enabled: true },
@@ -286,7 +317,7 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
   });
 
   if (hasSelection) {
-    add('get_user_selection', '只读查询用户选中的视图、序列、步骤、断言检查项和编号标记框，无需连接设备', z.strictObject({}), async () => {
+    add('get_user_selection', '只读查询用户选中的测试用例、视图、序列、步骤、断言检查项和编号标记框，无需连接设备', z.strictObject({}), async () => {
       const result = await actions.getUserSelection();
       const selections = result.selections ?? (result.selection ? [result.selection] : []);
       const selection = selections.at(-1) ?? null;
@@ -401,6 +432,29 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
       : '在桌面端选择 SQLite 文件，预览并确认后合并视图库和步骤，或仅合并步骤及其依赖。';
     add('export_library', exportDescription, libraryOptions, (args, signal) => transfer('exportLibrary', args, signal));
     add('import_library', importDescription, libraryOptions, (args, signal) => transfer('importLibrary', args, signal));
+  }
+
+  if (hasTestCases) {
+    for (const [tool, method, description] of testCaseTools) {
+      add(tool, description, testCaseSchemas[method], async (args, signal) => {
+        let evidence;
+        const result = await actions.testCase(method, args, {
+          signal, serviceSignal,
+          async saveEvidence(frame) {
+            evidence = await saveObservation(frame);
+            return evidence.uri;
+          },
+        });
+        // Recording a failed manual observation is itself a successful write.
+        if (method !== 'runTestCase') return reply('测试用例库操作完成。', result);
+        const failed = result.status !== 'passed';
+        const message = result.historySaved === false ? '用例已执行，但历史写入失败。请核对返回结果，勿直接重试。'
+          : result.status === 'sent_unconfirmed' ? '操作可能已发送，结果未确认。请检查现场，勿直接重试。'
+          : failed ? '测试用例未通过，请检查逐步实测结果。' : '测试用例通过。';
+        const response = reply(message, { ...result, ok: !failed }, evidence ? [resourceLink(evidence)] : []);
+        return failed ? { ...response, isError: true } : response;
+      });
+    }
   }
 
   if (hasSequences) {

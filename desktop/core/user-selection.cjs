@@ -17,18 +17,20 @@ const target = z.discriminatedUnion('kind', [
     frameWidth: z.number().int().positive(), frameHeight: z.number().int().positive(),
   }),
   z.strictObject({ kind: z.literal('view'), viewId: id, featureId: id.optional() }),
+  z.strictObject({ kind: z.literal('testCase'), caseId: id, revision: z.number().int().positive() }),
   z.strictObject({ kind: z.literal('sequence'), ...sequenceRef }),
   z.strictObject({
     kind: z.literal('step'), ...sequenceRef,
     stepIndex: z.number().int().min(0).max(127),
     checkIndex: z.number().int().min(0).max(15).optional(),
   }),
-]).refine(item => item.kind === 'view' || item.kind === 'region' || (item.sequenceId && item.revision) ||
+]).refine(item => ['view', 'region', 'testCase'].includes(item.kind) || (item.sequenceId && item.revision) ||
   (item.dirty && !item.sequenceId && !item.revision));
 const targets = z.array(target).max(selectionLimit);
 
 function identity(item) {
   if (item.kind === 'region') return item.number;
+  if (item.kind === 'testCase') return 'case/' + item.caseId;
   if (item.kind === 'view') return JSON.stringify([item.kind, item.viewId, item.featureId]);
   return JSON.stringify([item.kind, item.sequenceId, item.stepIndex, item.checkIndex]);
 }
@@ -42,7 +44,7 @@ function stepSummary(steps, index) {
 
 // Resolve only validated references on demand. Never include an editor's draft,
 // a template blob or an image of the desktop in the selection.
-function createUserSelection({ view, sequence }) {
+function createUserSelection({ view, sequence, testCase }) {
   let current = new Map();
 
   function setUserSelection(input) {
@@ -64,6 +66,12 @@ function createUserSelection({ view, sequence }) {
 
   async function resolve(item, read) {
     if (item.kind === 'region') return { ...item, region: { ...item.region } };
+    if (item.kind === 'testCase') {
+      if (!testCase) return null;
+      const data = await read('case:' + item.caseId, () => testCase('getTestCase', { caseId: item.caseId }));
+      if (data.revision !== item.revision) return null;
+      return { ...item, title: data.title, stepCount: data.steps.length };
+    }
     if (item.kind === 'view') {
       const { view: details, links } = await read('view:' + item.viewId,
         () => view('getViewDetails', { viewId: item.viewId }));
@@ -119,7 +127,7 @@ function createUserSelection({ view, sequence }) {
       try {
         return await resolve(item, read);
       } catch (error) {
-        if (['VIEW_NOT_FOUND', 'SEQUENCE_NOT_FOUND'].includes(error.code)) return null;
+        if (['VIEW_NOT_FOUND', 'SEQUENCE_NOT_FOUND', 'TEST_CASE_NOT_FOUND'].includes(error.code)) return null;
         throw error;
       }
     }));

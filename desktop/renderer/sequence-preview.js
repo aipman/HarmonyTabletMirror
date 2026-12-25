@@ -35,7 +35,7 @@ function createSequencePreview(el, readRegion, expand, selectCheck) {
   }
 
   function layout() {
-    const visible = !screen.hidden && screen.offsetWidth && screen.offsetHeight;
+    const visible = !el('panel').hidden && !screen.hidden && screen.offsetWidth && screen.offsetHeight;
     const enteredOriginal = !original && visible && stage.dataset.display === 'original';
     original = !!visible && stage.dataset.display === 'original';
     overlay.hidden = !region || !visible;
@@ -70,7 +70,7 @@ function createSequencePreview(el, readRegion, expand, selectCheck) {
 
   function show(row, index = 0, reveal = false) {
     clear();
-    if (!row?.checks?.[index] || el('panel').hidden) return;
+    if (!row?.checks?.[index]) return;
     current = row;
     check = row.checks[index];
     markSelection();
@@ -124,5 +124,5 @@ function createSequencePreview(el, readRegion, expand, selectCheck) {
   observer.observe(screen);
   observer.observe(stage);
   window.addEventListener('preview-changed', layout);
-  return { show, clear, refresh, markSelection, active: row => current === row };
+  return { show, clear, refresh, layout, markSelection, active: row => current === row };
 }

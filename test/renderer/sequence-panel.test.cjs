@@ -38,6 +38,7 @@ function panel(data = [], locale = 'en') {
   const tablet = {
     async setUserSelection(target) { state.target = structuredClone(target); },
     sequenceChanged(callback) { state.changed = callback; },
+    viewLibraryChanged(callback) { state.viewsChanged = callback; },
     async viewCall(method) {
       if (state.libraryError) throw new Error('broken library');
       if (method === 'listViewLibrary') return { apps: [{ appId: 'game', views: [{ name: 'Home', viewId: 'home' }] }] };
@@ -59,10 +60,21 @@ function panel(data = [], locale = 'en') {
     },
   };
   const window = { confirm: () => state.confirm, addEventListener(type, fn) { state[type] = fn; } };
+  const sidebar = {
+    close() {
+      ui.panel.hidden = true;
+      ui.panel['onsidebar-hide']();
+    },
+  };
+  ui.open.onclick = () => {
+    if (!ui.panel.hidden) return sidebar.close();
+    ui.panel.hidden = false;
+    return ui.panel['onsidebar-show']();
+  };
   const scripts = ['user-selection.js', 'sequence-preview.js', 'sequence-panel.js'].map(read);
   const references = runInNewContext([...scripts, 'userSelection'].join('\n'), {
     ResizeObserver: class { constructor(fn) { state.resize = fn; } observe() {} },
-    tablet, window, document, t: translator(locale), message: error => error.message,
+    tablet, window, document, sidebar, t: translator(locale), message: error => error.message,
     isReferenceClick: event => !!event?.ctrlKey,
     setTimeout(fn) { state.poll = fn; return 1; }, clearTimeout() {},
   });
@@ -269,7 +281,7 @@ test('the dock follows an individual check and the mirrored viewport without cha
   ] }]);
   assert.equal(ui.panel.tagName, 'aside');
   await ui.open.onclick();
-  assert.equal(ui.open['aria-expanded'], 'true');
+  assert.equal(ui.panel.hidden, false);
   assert.equal(ui.overlay.hidden, true);
   assert.match(ui['region-info'].text, /Full frame/);
   Object.assign(screen, { hidden: false, offsetWidth: 300, offsetHeight: 600, offsetLeft: 55, offsetTop: 0 });
@@ -283,6 +295,11 @@ test('the dock follows an individual check and the mirrored viewport without cha
   assert.equal(ui.outline.style.top, '88%');
   assert.equal(ui.swatch.style.backgroundColor, '#00AA60');
   assert.match(ui.expectation.text, /3.5%.*52/);
+  await ui.open.onclick();
+  assert.equal(ui.overlay.hidden, true);
+  await ui.open.onclick();
+  assert.equal(ui.marker.text, '1 · 2', 'return to the same assertion after switching workspaces');
+  assert.equal(ui.overlay.hidden, false);
   stage.dataset.display = 'original';
   Object.assign(stage, { scrollTop: 200, scrollLeft: 200, clientWidth: 320, clientHeight: 600 });
   Object.assign(screen, { offsetWidth: 866, offsetHeight: 1920, offsetLeft: 0 });
@@ -307,7 +324,6 @@ test('the dock follows an individual check and the mirrored viewport without cha
   assert.equal(ui.inspector.hidden, true);
   await ui.open.onclick();
   assert.equal(ui.panel.hidden, true);
-  assert.equal(ui.splitter.hidden, true);
   assert.ok(!calls.some(call => ['saveSequence', 'runSequence', 'runSteps'].includes(call.method)));
 });
 
@@ -334,12 +350,38 @@ test('editing and removing checks never leaves a stale or invalid region on the 
   assert.equal(ui.outline.style.left, '0%');
   button('Remove check').onclick();
   assert.equal(ui.marker.text, '1 · 1');
+  edit(field('region'), '0.5，0，0.5，1');
   state.confirm = false;
+  await ui.open.onclick();
+  assert.equal(ui.panel.hidden, true);
+  assert.equal(ui.overlay.hidden, true);
+  state.resize();
+  assert.equal(ui.overlay.hidden, true, 'an inactive step tab cannot mark the live screen');
+  await ui.open.onclick();
+  assert.equal(ui.panel.hidden, false);
+  assert.equal(ui.overlay.hidden, false);
+  assert.equal(field('region').value, '0.5，0，0.5，1');
   ui.close.onclick();
   assert.equal(ui.panel.hidden, false);
   button('Delete').onclick();
   assert.equal(ui.overlay.hidden, true);
   assert.equal(ui.inspector.hidden, true);
+});
+
+test('returning to the step tab refreshes changed sequences and view-dependent controls', async () => {
+  const { ui, state, data } = panel([{ sequenceId: 'a', name: 'First', revision: 1,
+    steps: [{ type: 'wait', durationMs: 30 }] }]);
+  await ui.open.onclick();
+  const row = ui.steps.children[0];
+  await ui.open.onclick();
+  state.viewsChanged();
+  await ui.open.onclick();
+  assert.notEqual(ui.steps.children[0], row);
+  await ui.open.onclick();
+  data[0] = { ...data[0], name: 'Updated', revision: 2 };
+  await state.changed({ sequenceId: 'a', revision: 2 });
+  await ui.open.onclick();
+  assert.equal(ui.name.value, 'Updated');
 });
 
 test('search selects a saved sequence and failed results locate the original check index', async () => {

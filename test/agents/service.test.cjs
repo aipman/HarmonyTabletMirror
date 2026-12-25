@@ -172,6 +172,24 @@ test('selection is fixed per turn, rechecks revision and can be omitted even wit
   assert.equal(await selection(), null);
 });
 
+test('an agent can inspect a case reference, but cannot silently follow a newer revision', async t => {
+  const { service, peers, mirror } = fixture(t);
+  await service.connect(target);
+  const definition = { title: 'Account', steps: [{ action: 'Open profile', expectedResult: 'Check unique result' }] };
+  const { caseId, revision } = await mirror.testCase('saveTestCase', definition);
+  const selection = { kind: 'testCase', caseId, revision };
+  await service.send({ ...target, text: '解释用例', selection });
+  const [peer] = peers;
+  assert.ok(peer.prompt.includes(caseId));
+  assert.ok(!peer.prompt.includes(definition.steps[0].expectedResult));
+  const read = async () => (await peer.call('get_user_selection')).structuredContent.selection;
+  assert.equal((await read()).title, definition.title);
+  const full = (await peer.call('get_test_case', { caseId })).structuredContent;
+  assert.deepEqual(full.steps, definition.steps);
+  await mirror.testCase('saveTestCase', { ...definition, caseId, revision, title: 'Edited' });
+  assert.equal(await read(), null);
+});
+
 test('a turn pins multiple numbered regions and step references independently of the live desktop', async t => {
   const { service, peers, mirror, updates } = fixture(t);
   await service.connect(target);
@@ -459,6 +477,9 @@ test('device state remains pinned to the owning session for a background run aft
   await assert.rejects(service.disconnect(target.provider), /占用/);
   await service.send({ ...other, text: 'question' });
   assert.ok((await peers[1].call('list_sequences')).structuredContent.ok);
+  assert.ok((await peers[1].call('list_test_cases')).structuredContent.ok);
+  const testRun = await peers[1].call('run_test_case', { caseId: randomUUID(), revision: 1 });
+  assert.equal(testRun.structuredContent.code, 'DEVICE_BUSY');
   assert.equal((await peers[1].call('tap', { x: 0.4, y: 0.7 })).structuredContent.code, 'DEVICE_BUSY');
   const released = once(updates, 'device');
   await service.close(target.sessionId);

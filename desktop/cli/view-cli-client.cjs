@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { localViewTools: viewTools } = require('../contracts/view-contract.cjs');
 const { sequenceTools } = require('../contracts/sequence-contract.cjs');
+const { testCaseTools } = require('../contracts/test-case-contract.cjs');
 const { defaultVideoOutputPort, defaultObsPort, videoOutputSchemas, videoOutputTools, obsGuidance } =
   require('../contracts/video-output-contract.cjs');
 const { visionError } = require('../contracts/errors.cjs');
@@ -56,7 +57,7 @@ async function callViewCli(directory, command, args = {}) {
   const bytes = Buffer.byteLength(body);
   if (bytes > maxRequest) throw visionError('INVALID_ARGUMENT', 'CLI 请求超出大小限制');
   // A foreground run can contain many long waits. Closing the CLI cancels its HTTP request.
-  const foreground = ['run_sequence', 'run_steps'].includes(command) && !args?.background;
+  const foreground = command === 'run_test_case' || (['run_sequence', 'run_steps'].includes(command) && !args?.background);
   const timeout = file ? 90_000 : ['run_test', 'navigate_to_view', 'replay_view_samples'].includes(command) ? 1_000_000 : 65_000;
   const response = await new Promise((resolve, reject) => {
     const request = http.request({
@@ -116,6 +117,7 @@ async function main(args) {
       '  capture_view_reference',
       '  record_video',
       ...sequenceTools.map(([name]) => '  ' + name),
+      ...testCaseTools.map(([name]) => '  ' + name),
       ...videoOutputTools.map(([name]) => '  ' + name),
       '',
       `Check local OBS without changing scenes. obsPort is the WebSocket port (default ${defaultObsPort}).`,
@@ -181,7 +183,8 @@ async function main(args) {
   }
   process.stdout.write(JSON.stringify(result, null, 2) + '\n');
   const outcome = command === 'sequence_status' ? result.lastRun?.status : result.status;
-  if (command !== 'stop_sequence' && ['not_executed', 'sent_unconfirmed', 'failed', 'cancelled'].includes(outcome)) {
+  if (!['stop_sequence', 'record_test_case_result'].includes(command) &&
+      ['not_executed', 'sent_unconfirmed', 'failed', 'cancelled'].includes(outcome)) {
     process.exitCode = 1;
   }
 }

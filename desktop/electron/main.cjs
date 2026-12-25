@@ -56,7 +56,8 @@ function traceDesktop(name, handler, args) {
   if (['version', 'mcp-config', 'activity-list', 'set-user-selection'].includes(name)) return handler(...args);
   if (name === 'sequence-call' && args[0] === 'sequenceStatus') return handler(...args);
   if (name === 'video-output-call' && args[0] === 'videoOutputStatus') return handler(...args);
-  const command = ['view-call', 'sequence-call', 'video-output-call'].includes(name) ? args[0] : name === 'control' ? args[1]?.kind ?? name : name;
+  const command = ['view-call', 'sequence-call', 'test-case-call', 'video-output-call'].includes(name) ? args[0]
+    : name === 'control' ? args[1]?.kind ?? name : name;
   return activity().run('desktop', '', command, () => handler(...args));
 }
 
@@ -188,6 +189,7 @@ function mcpConfig() {
 
 handle('view-call', (name, args) => mirror.view(name, args));
 handle('sequence-call', (name, args) => mirror.sequence(name, args));
+handle('test-case-call', (name, args) => mirror.testCase(name, args));
 handle('set-user-selection', target => mirror.setUserSelection(target));
 handle('video-output-call', (name, args) => {
   if (name === 'videoOutputObsDetect' || name === 'videoOutputObsConnect') {
@@ -318,6 +320,7 @@ app.whenReady().then(async () => {
   mirror = require('../core/mirror-api.cjs').createMirrorApi({
     file: path.join(app.getPath('userData'), 'visual-views.sqlite'),
     sequenceFile: path.join(app.getPath('userData'), 'step-sequences.sqlite'),
+    testCaseFile: path.join(app.getPath('userData'), 'test-cases.sqlite'),
     legacyFile: path.join(app.getPath('userData'), 'visual-views.json'),
     device, plugins, resourcesPath,
     requestCapture: device.requestCapture ?? ((request, signal) => {
@@ -326,6 +329,7 @@ app.whenReady().then(async () => {
     }),
     onChanged: change => event('view-library-changed', change),
     onSequenceChanged: change => event('sequence-changed', change),
+    onTestCaseChanged: change => event('test-case-changed', change),
     onVideoOutputChanged: status => event('video-output-changed', status),
     onRecognized: result => event('view-recognized', result),
   });
@@ -338,6 +342,7 @@ app.whenReady().then(async () => {
     directory: app.getPath('userData'),
     call: (name, args, context) => activity().run('cli', '', name, () => mirror.view(name, args, context)),
     sequence: (name, args, context) => activity().run('cli', '', name, () => mirror.sequence(name, args, context)),
+    testCase: (name, args, context) => activity().run('cli', '', name, () => mirror.testCase(name, args, context)),
     videoOutput: (name, args, context) => activity().run('cli', '', name, () => mirror.videoOutput(name, args, context)),
     capture: signal => activity().run('cli', '', 'capture_view_reference', () => mirror.captureReference(signal)),
     recordVideo: (options, signal) => activity().run('cli', '', 'record_video', () =>

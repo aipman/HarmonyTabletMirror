@@ -1,0 +1,71 @@
+#test-case-panel {
+  min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 8px;
+  padding: 2px; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; font-size: 13px;
+}
+#test-case-panel > :not(#test-case-body) { flex: none; }
+#test-case-panel .case-bar {
+  display: flex; gap: 5px; align-items: center; min-width: 0; flex-wrap: wrap;
+}
+#test-case-panel .case-bar > :is(strong, h2) { flex: 1; min-width: 0; }
+#test-case-heading { margin: 0; font-size: 14px; line-height: 1.25; overflow-wrap: anywhere; }
+#test-case-panel button { min-height: 28px; padding: 4px 7px; font-size: 12px; min-width: 0; }
+#test-case-panel :is(#test-case-back, #test-case-prev, #test-case-next) {
+  min-width: 27px; padding: 0 6px; font: 19px/1 system-ui;
+}
+#test-case-panel :is(input, textarea, select) {
+  width: 100%; min-width: 0; max-width: none; min-height: 30px;
+  font: inherit; color: #edf2f5; background: #10161a; border: 1px solid #3e4b55;
+  border-radius: 6px; padding: 5px 7px; line-height: 1.4;
+}
+#test-case-panel textarea { resize: vertical; }
+#test-case-panel :is(input, textarea):focus { outline: 1px solid #8ce2cd; outline-offset: 0; }
+#test-case-body {
+  flex: 1; min-height: 106px; min-width: 0; border: 0; margin: 0; padding: 1px;
+  overflow: auto; overscroll-behavior: contain; scrollbar-width: thin;
+}
+#test-case-panel :where(#test-case-list, #test-case-content, #test-case-steps, .case-card) {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px;
+  overflow-wrap: anywhere; margin: 0; list-style: none; padding: 0;
+}
+#test-case-panel #test-case-list button, #test-case-panel .case-card, #test-case-panel #test-case-selected {
+  text-align: left; padding: 9px; border-radius: 8px; border: 1px solid #35414a; background: #1b2228;
+}
+#test-case-panel #test-case-list :enabled:hover, #test-case-panel #test-case-selected:enabled:hover {
+  background: #252f37; border-color: #54736c;
+}
+#test-case-panel :is(#test-case-list, #test-case-selected) strong { font-size: 13px; line-height: 1.5; }
+#test-case-panel #test-case-selected {
+  font-weight: 650; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; font-size: 13px;
+}
+#test-case-panel [data-user-selected] { box-shadow: inset 3px 0 #7bc3ff, inset 0 0 0 1px #7bc3ff94; }
+#test-case-panel :where(small, .case-label, label, #test-case-count, #test-case-status) {
+  font-size: 12px; line-height: 1.45; color: #b2c1cb; overflow-wrap: anywhere;
+}
+#test-case-panel label { display: grid; gap: 4px; }
+#test-case-panel #test-case-list small {
+  display: flex; gap: 4px; flex-wrap: wrap; align-items: center; justify-content: space-between; margin-top: 4px;
+}
+#test-case-panel p { margin: 0; white-space: pre-wrap; line-height: 1.45; }
+#test-case-panel .case-label { color: #9cd1ff; margin-bottom: -6px; }
+#test-case-panel .case-note, #test-case-list > p {
+  padding: 10px; background: #18252d; border-radius: 7px; color: #c0dcf6;
+}
+#test-case-panel .case-result { color: #f2ce87; font-weight: 600; }
+#test-case-panel :is(#test-case-new, #test-case-add, [data-result="passed"]) { color: #a1efd7; }
+#test-case-panel :is(#test-case-remove, [data-stale], [data-result="failed"], [data-error="true"]) { color: #ffb7ad; }
+#test-case-panel details.case-card { display: block; }
+#test-case-panel details.case-card > :not(summary) { display: block; margin-top: 8px; }
+#test-case-panel details.case-card > .case-card { display: grid; background: #141b21; }
+#test-case-panel summary { cursor: pointer; }
+#test-case-panel summary .case-result { margin-right: 7px; }
+#test-case-panel summary small { display: block; margin-top: 3px; }
+#test-case-pages { justify-content: space-between; }
+#test-case-actions { padding-top: 6px; border-top: 1px solid #2c363d; }
+#test-case-actions button { flex: 1 1 auto; }
+#test-case-actions :is(#test-case-run, #test-case-save, #test-case-record) {
+  background: #a1efd7; color: #0d241d; font-weight: 650; border-color: #a1efd7;
+}
+#test-case-status:empty { display: none; }
+@container workspace (max-height: 310px) {
+  #test-case-body { min-height: auto; overflow: visible; }
+}

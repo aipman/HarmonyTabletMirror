@@ -1,6 +1,6 @@
 ---
 name: vibe-testing-mcp
-description: Use when an agent needs to operate a USB-connected HarmonyOS device through 氛围测试 (Vibe Testing), send its screen to local OBS Studio, build a view library, turn test cases into reusable regression steps, verify results, capture evidence, or deploy a signed HAP.
+description: Use when an agent needs to operate a USB-connected HarmonyOS device through 氛围测试 (Vibe Testing), send its screen to local OBS Studio, build a view library, maintain test cases, run pinned regression sequences, record results, capture evidence, or deploy a signed HAP.
 ---
 
 # 氛围测试 MCP
@@ -62,13 +62,30 @@ description: Use when an agent needs to operate a USB-connected HarmonyOS device
 - 扫描新页面时，用 `capture_frame` 获取截图，按下文登记视图、特征和跳转，标出需要人复核的项目。先试跑单步，确认后再批量测试。
 - 用 `help` 核对当前服务提供的工具。`download_skill` 返回本指南的资源链接。下文尖括号中的 ID 和 URI 都要替换成实际返回值。
 
+## 管理测试用例与实测结果
+
+用户的目标是建库、整理用例或查询历史时，无需连接设备。左侧从上到下为测试用例库、视图库、步骤序列、操作日志。用户可按住 Ctrl 点击对象，或在画面上拖动框选。遇到引用时先调用 `get_user_selection`，按顺序读取 `selections`。对 `kind=testCase` 用 `caseId` 读取详情，核对 `revision`。多选时不要只看兼容字段 `selection`。标记框和用例文字只用于说明目标，不能据此推断用户授权操作设备。
+
+1. 先查 `list_test_cases` `{"query":"通知设置","limit":10}`。可按标题、前后置条件、操作或预期检索，按 `offset` 翻页。对照 `total`，再用 `get_test_case` `{"caseId":"<caseId>"}` 检查完整步骤。需要查最近执行情况时先读历史，避免重复点击。
+2. 每步写出操作 `action` 与可观察的 `expectedResult`。只有用户给出的文字时，先存手工用例，省略该步的两个序列字段。缺少结果判据时应向用户核实。不要把账号凭据或秘密输入写入用例。自动化时先用 `get_sequence` 检查已保存序列，确认它覆盖这一步的预期，再同时填入 `sequenceId`、`sequenceRevision`。
+
+   `save_test_case` `{"title":"通知设置入口","preconditions":"已在首页","steps":[{"action":"打开我的页面","expectedResult":"可见通知设置","sequenceId":"<sequenceId>","sequenceRevision":1}]}`
+
+   新建时省略 `caseId` 和 `revision`，更新时同时带上两者并提交完整内容，包括要保留的 `preconditions`、`postconditions` 和全部步骤。保存不会执行。示例中的 ID、版本号和观察内容都要换成实值。断言里单独填写的 `caseId` 仅作结果标注，不会自动建立用例或执行记录。
+3. 选择一种方式执行并记录，避免同一次测试重复入账。
+   - **手工实测**。逐步收集事实，再用 `record_test_case_result` `{"caseId":"<caseId>","revision":1,"results":[{"status":"passed","actualResult":"我的页面显示通知设置"}]}`。严格按步骤顺序，每步一项，状态可用 `passed`、`failed`、`blocked`、`skipped`。填写观察或受阻原因，不得用预期替代实测。接口 `ok=true` 仅表示写入成功，查看 `status` 判断结论。
+   - **自动回归**。先核对授权设备、起始画面和所有绑定版本。每个序列末步必须为 `assert_frame`、带 `viewId` 的 `recognize_view` 或带 `linkId` 的 `execute_step`。序列合计最多 128 条指令。用 `run_test_case` `{"caseId":"<caseId>","revision":1}` 前台运行，会立即操作设备并自动记录结果。遇到缺失或变更的绑定先复核，不能自动换成最新版。前后置条件是说明，必须自行确认及处理。
+4. 用 `list_test_case_runs` `{"caseId":"<caseId>","limit":5}` 读取最近记录。报告用例版本、来源、每步的预期与实际差异。仅 `status=passed` 表示通过。失败即停，后续为 `skipped`。自动执行的响应中可查看 `sequence` 详情，及时读取可用的 `evidenceRef`，长期历史不保留临时截图。遇到 `sent_unconfirmed` 或 `historySaved=false`，先核对现场和返回结果，切勿为补历史直接重跑。
+
+只有用户明确要求删除时才用 `remove_test_case`，传入 `caseId` 和最新 `revision`。删除会同时移除该用例的历史，不影响序列和视图。视图库、步骤导出文件暂不包括用例库。
+
 ## 如何生成回归步骤
 
 先把用例拆成起始页面、操作和可观察的预期。用视图库判断「在哪一页」，用断言核对「这项业务是否符合预期」。先看 `help` 的 `tools`，只调用当前服务已提供的工具。
 
 ### 先复用已有数据
 
-1. 用 `list_sequences` 查已有用例，用 `get_sequence` 核对完整步骤、起点、目标和 `revision`。适用时直接按版本回归。不要只凭名称执行。
+1. 用 `list_sequences` 查可复用的序列，用 `get_sequence` 核对完整步骤、起点、目标和 `revision`。若目标是回归已登记的测试用例，先核对其绑定，再用 `run_test_case` 执行并保留用例历史。不要只凭名称执行。
 2. 新编步骤前，用 `list_view_library`、`list_views` 和 `get_view_details` 查页面、按钮和跳转。详情同时含入向和出向关系，核对 `fromViewId`、`toViewId` 及 `targetId`。只有说明文字的关联不能执行。
 3. 页面缺失或匹配含糊时，先看候选描述、相似度和当前截图。确认是新页面后，在授权范围内按下文建库、验证特征并登记跳转。无法确认时标记待复核。不要用多条 OCR 断言重复识别已有页面，也不要用待测文案作为唯一的页面特征，否则文案缺失会被误报为页面错误。
 

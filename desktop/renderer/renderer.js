@@ -191,8 +191,7 @@ function panelSplitter(panelId, handleId, property, direction) {
   observer.observe(stage);
 }
 
-panelSplitter('view-library', 'view-splitter', 'library', 1);
-panelSplitter('sequence-panel', 'sequence-splitter', 'sequence', -1);
+panelSplitter('workspace-sidebar', 'view-splitter', 'library', 1);
 panelSplitter('agent-panel', 'agent-splitter', 'agent', -1);
 
 const displayOriginal = document.querySelector('#display-original');

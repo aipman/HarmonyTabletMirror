@@ -7,6 +7,7 @@ const path = require('node:path');
 const { z } = require('zod');
 const { localViewTools: viewTools } = require('../contracts/view-contract.cjs');
 const { sequenceTools } = require('../contracts/sequence-contract.cjs');
+const { testCaseTools } = require('../contracts/test-case-contract.cjs');
 const { videoOutputTools } = require('../contracts/video-output-contract.cjs');
 const { visionError } = require('../contracts/errors.cjs');
 
@@ -28,6 +29,7 @@ function recordingOptions(args) {
 
 const methods = new Map(viewTools.map(([name, method]) => [name, method]));
 const sequences = new Map(sequenceTools.map(([name, method]) => [name, method]));
+const testCases = new Map(testCaseTools.map(([name, method]) => [name, method]));
 const outputs = new Map(videoOutputTools.map(([name, method]) => [name, method]));
 
 async function readRequest(request) {
@@ -52,7 +54,7 @@ function reply(response, status, value) {
   response.end(JSON.stringify(value));
 }
 
-async function startViewCli({ directory, call, capture, sequence, videoOutput, recordVideo }) {
+async function startViewCli({ directory, call, capture, sequence, testCase, videoOutput, recordVideo }) {
   const token = randomBytes(32).toString('base64url');
   const authorized = Buffer.from('Bearer ' + token);
   let inFlight = 0;
@@ -83,6 +85,7 @@ async function startViewCli({ directory, call, capture, sequence, videoOutput, r
       let result;
       if (method) result = await call(method, args, { signal: controller.signal });
       else if (sequence && sequences.has(command)) result = await sequence(sequences.get(command), args, { signal: controller.signal });
+      else if (testCase && testCases.has(command)) result = await testCase(testCases.get(command), args, { signal: controller.signal });
       else if (videoOutput && outputs.has(command)) result = await videoOutput(outputs.get(command), args, { signal: controller.signal });
       else if (command === 'capture_view_reference' && args && typeof args === 'object' &&
           !Array.isArray(args) && Object.keys(args).length === 0) {

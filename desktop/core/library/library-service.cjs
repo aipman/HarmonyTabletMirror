@@ -20,7 +20,7 @@ function previewDigest(source, scope, current) {
   return hash.digest('hex');
 }
 
-function createLibraryService({ views, sequences, file, sequenceFile }) {
+function createLibraryService({ views, sequences, file, sequenceFile, testCaseFile }) {
   const snapshot = current => ({ groups: current.groups, views: current.views, links: current.links,
     sequences: sequences.readLibrary() });
 
@@ -29,7 +29,7 @@ function createLibraryService({ views, sequences, file, sequenceFile }) {
       result: validateLibrary(selectLibrary(snapshot(current), args.scope)),
     }));
     signalCheck(signal);
-    const digest = await writeLibraryFile(args, data, [file, sequenceFile], signal);
+    const digest = await writeLibraryFile(args, data, [file, sequenceFile, testCaseFile], signal);
     return { scope: args.scope, counts: counts(data), skipped: counts(), renamed: counts(), digest };
   }
 

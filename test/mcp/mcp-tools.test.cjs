@@ -140,7 +140,7 @@ for (const locale of ['zh-CN', 'en']) {
 
   test(`downloaded ${locale} skill covers published tools and uses valid automation examples`, async () => {
     let guide;
-    const tools = createMcpTools({ sequence() {}, videoOutput() {} }, {
+    const tools = createMcpTools({ sequence() {}, testCase() {}, videoOutput() {} }, {
       async addArtifact({ data, name, mime }) {
         guide = data.toString('utf8');
         return { uri: 'vibe-testing://artifacts/guide', name, mime, bytes: data.length };
@@ -168,7 +168,9 @@ for (const locale of ['zh-CN', 'en']) {
     assert.match(help.obs, /video_output_obs_detect/);
     assert.equal(/[\u4e00-\u9fff]/.test(help.obs), locale === 'zh-CN');
     assert.equal(/[\u4e00-\u9fff]/.test(help.videoOutput), locale === 'zh-CN');
+    assert.equal(/\p{Script=Han}/u.test(help.testCases), locale === 'zh-CN');
     for (const name of ['assert_frame', 'run_steps', 'save_sequence', 'run_sequence', 'sequence_status',
+      'list_test_cases', 'get_test_case', 'save_test_case', 'run_test_case', 'record_test_case_result', 'list_test_case_runs',
       'video_output_start', 'video_output_set_pure_mode', 'video_output_obs_detect', 'video_output_obs_connect']) {
       assert.deepEqual(examples.get(name)?.[0], help.examples[name], 'Keep the guide and help aligned for ' + name);
     }

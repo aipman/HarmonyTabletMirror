@@ -14,13 +14,32 @@ const { callViewCli } = require('../../desktop/cli/view-cli-client.cjs');
 const client = require.resolve('../../desktop/cli/view-cli-client.cjs');
 const exec = promisify(execFile);
 
-async function start(t, sequence) {
+async function start(t, sequence, testCase) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'vibe-testing-cli-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
-  const server = await startViewCli({ directory, sequence, call: () => assert.fail('unexpected view call') });
+  const server = await startViewCli({ directory, sequence, testCase, call: () => assert.fail('unexpected view call') });
   t.after(() => server.close());
   return directory;
 }
+
+test('CLI routes test cases to the shared store and reports recorded failures as successful writes', async t => {
+  const { createMirrorApi } = require('../../desktop/core/mirror-api.cjs');
+  const api = createMirrorApi({});
+  t.after(() => api.close());
+  const directory = await start(t, api.sequence, api.testCase);
+  const call = (name, args = {}) => callViewCli(directory, name, args);
+  const { caseId, revision } = await call('save_test_case', {
+    title: 'CLI', steps: [{ action: 'Read screen', expectedResult: 'Visible' }],
+  });
+  assert.equal((await call('list_test_cases')).total, 1);
+  assert.equal((await call('get_test_case', { caseId })).title, 'CLI');
+  await assert.rejects(call('run_test_case', { caseId, revision }), { code: 'TEST_CASE_MANUAL' });
+  await exec(process.execPath, [client, '--profile', directory, 'record_test_case_result', JSON.stringify({
+    caseId, revision, results: [{ status: 'failed', actualResult: 'Empty' }],
+  })]);
+  assert.equal((await call('list_test_case_runs', { caseId })).runs[0].status, 'failed');
+  assert.equal((await call('remove_test_case', { caseId, revision })).removed, true);
+});
 
 test('CLI routes all sequence tools to the dedicated service and enforces the request body limit', async t => {
   const directory = await start(t, (name, args, { signal }) => {

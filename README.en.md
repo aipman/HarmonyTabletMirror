@@ -6,9 +6,9 @@
 
 The desktop app runs on Windows and macOS. The bundled device plugin supports HarmonyOS over USB. Other device types can be added through plugins.
 
-## Upgrading to 0.1.38
+## Upgrading from older versions
 
-FramePilot is now Vibe Testing. The npm package is `vibe-testing`. Open `氛围测试.app` on macOS (`com.vibetesting.mac`) or `VibeTesting.exe` on Windows.
+FramePilot became Vibe Testing in 0.1.38. The npm package is `vibe-testing`. Open `氛围测试.app` on macOS (`com.vibetesting.mac`) or `VibeTesting.exe` on Windows.
 
 - Quit the old app before upgrading. The desktop app and CLI reuse your view library, test sequences and settings. Existing scripts can keep using `hmt-view` alongside the new `vibe-testing` launcher.
 - Vibe Testing Capture uses the new HarmonyOS bundle ID `com.vibetesting.capture`. Stop the old stream, then sign and install the new capture app for the selected device. The old app remains installed. See the [upgrade instructions](USAGE.en.md#upgrading-from-an-earlier-version) for manually installed USB plugins.
@@ -32,6 +32,22 @@ FramePilot is now Vibe Testing. The npm package is `vibe-testing`. Open `氛围�
 3. Select the device in the desktop app and install **Vibe Testing Capture** if needed. Open it on the device and enable **Capture device audio** if desired. Tap **Start mirroring**, click **Connect** on the computer and allow screen recording when prompted on the device.
 
 See the [user guide](USAGE.en.md) for first-time signing, MCP setup, and packaging.
+
+## Test cases and regression runs
+
+Version **0.1.42** adds a separate test case library. Existing sequences remain available to bind to new cases. Upgrading does not automatically convert them.
+
+The left activity bar opens **Test cases, Views, Step sequences and Activity log**. Views opens by default. Click the active tab again to collapse it. Drag the divider to resize the sidebar. The preview stays in the middle and agent chat stays on the right. Control-click a saved case, view or step to reference it in chat. Control-drag on the preview to mark a region.
+
+A case describes the behavior to verify. The view library identifies screens and targets. A sequence implements device actions and checks. The case model combines [Azure Test Plans action and expected result pairs](https://learn.microsoft.com/en-us/azure/devops/test/create-test-cases?view=azure-devops), [TestRail preconditions and step results](https://support.testrail.com/hc/en-us/articles/14927678348052-Test-case-templates) and [Gherkin's Given, When and Then](https://cucumber.io/docs/gherkin/reference/).
+
+1. Write a case offline with a title, optional preconditions and postconditions, and ordered steps. Pair each `action` with an observable `expectedResult`. For example, open Profile and check that Notifications is visible. Saving never operates the device.
+2. For a manual run, record each observation and its status. For automation, bind each step to a reviewed `sequenceId` and `sequenceRevision`. Each sequence must end with `assert_frame`, `recognize_view` with a specific `viewId`, or `execute_step` with a `linkId`. Verify that the check covers the written expectation.
+3. Confirm the device and prerequisites before running. All bindings are checked before any input. A run executes up to 128 instructions in total, stops on failure and marks remaining steps as skipped. Review and rebind changed sequences. Handle textual preconditions and postconditions yourself.
+
+Desktop, MCP and CLI use the [same contract](desktop/contracts/test-case-contract.cjs) through `mirror.testCase(method, args, context)`. Use `list_test_cases` and `get_test_case` to inspect, `save_test_case` to create or replace, `run_test_case` for automatic execution, `record_test_case_result` for manual observations and `list_test_case_runs` for history. See the [agent examples](desktop/mcp-skill/SKILL.en.md#manage-test-cases-and-observations).
+
+Cases and snapshots of historical results live in `test-cases.sqlite` in the profile directory. Sequences remain in `step-sequences.sqlite`. Existing view and sequence exports exclude cases and history. `remove_test_case` deletes the case and its history, leaving views and sequences intact.
 
 ## Play device audio on your computer
 
@@ -77,6 +93,8 @@ Huawei documents the capture, hardware encoding, and port forwarding interfaces.
 | Directory | Purpose |
 | --- | --- |
 | [`desktop/`](desktop/) | Electron client, USB transport and device input, MCP server |
+| [`desktop/core/test-cases/`](desktop/core/test-cases/) | Test case definitions, sequence bindings and run history |
+| [`desktop/core/sequences/`](desktop/core/sequences/) | Sequence storage, execution and assertions |
 | [`device/`](device/) | HarmonyOS capture app, hardware H.264 encoding, device audio capture and transport protocol |
 | [`scripts/`](scripts/) | Desktop packaging and signing asset preparation |
 | [`test/`](test/) | Desktop tests |

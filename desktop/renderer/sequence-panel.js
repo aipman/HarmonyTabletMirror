@@ -19,6 +19,7 @@
   let links;
   let appIds = [];
   let libraryUnavailable = false;
+  let resume = false;
   let dirty = false;
   let busy = false;
   let executing = false;
@@ -145,7 +146,6 @@
     el('remove').disabled = locked || !selected;
     el('stop').disabled = !progress?.runId;
     el('close').disabled = busy;
-    el('open').disabled = busy;
     el('add').disabled = rows.length >= 128;
   }
 
@@ -570,13 +570,13 @@
     status(libraryUnavailable ? t('视图库读取失败，仍可编辑步骤。已有视图和跳转标识将保留。') : '', libraryUnavailable);
   }
 
-  async function refresh(preferred = selected?.sequenceId) {
+  async function refresh(preferred = selected?.sequenceId, reuse = false) {
     ({ sequences: catalog } = await call('listSequences'));
     const revisions = new Map(catalog.map(item => [item.sequenceId, item.revision]));
     userSelection.prune(target => (target.kind === 'sequence' || target.kind === 'step') &&
       !target.dirty && revisions.get(target.sequenceId) !== target.revision);
     const entry = catalog.find(item => item.sequenceId === preferred);
-    if (dirty) {
+    if (dirty || (reuse && selected && entry?.revision === selected.revision)) {
       showList();
       if (selected && entry?.revision !== selected.revision) {
         status(t('此序列已在别处更改。已保留本地编辑，刷新可重新载入。'), true);
@@ -586,7 +586,7 @@
     await select((entry ?? catalog[0])?.sequenceId);
   }
 
-  async function load() {
+  async function load(reuse = false) {
     links = undefined;
     libraryUnavailable = false;
     let apps = [];
@@ -599,7 +599,7 @@
     appIds = apps.map(app => app.appId);
     views = new Map(apps.flatMap(app => app.views.map(view =>
       [view.viewId, view.name + ' · ' + (app.appId === '@device' ? t('设备视图') : app.appId)])));
-    await refresh();
+    await refresh(selected?.sequenceId, reuse);
   }
 
   function revision() {
@@ -678,11 +678,10 @@
       const checks = [...(step?.checks ?? [])].sort((a, b) => Number(a.status === 'passed') - Number(b.status === 'passed'));
       row.outcome.textContent = [summary, ...checks.map(checkResult)].filter(Boolean).join('\n');
     });
-    if (panel.hidden) return;
     if (failure) {
       const failed = result.steps?.[failedIndex]?.checks?.find(check => check.status === 'failed');
       preview.show(rows[failedIndex], failed?.index ?? 0, true);
-      rows[failedIndex]?.item.scrollIntoView({ block: 'nearest' });
+      if (!panel.hidden) rows[failedIndex]?.item.scrollIntoView({ block: 'nearest' });
     } else {
       preview.show(rows[result.steps?.length - 1]);
     }
@@ -749,16 +748,24 @@
   }
 
   el('search').placeholder = t('搜索序列');
+  for (const name of ['import', 'export', 'refresh', 'close']) el(name).title = el(name).textContent.trim();
   el('search').addEventListener('input', showList);
   bindReference(el('picker'), () => picker(el('catalog').hidden), () => {
     if (selected || dirty) selectItem();
   });
-  el('open').addEventListener('click', async () => {
-    if (!panel.hidden) return close();
-    panel.hidden = el('splitter').hidden = false;
-    el('open').setAttribute('aria-expanded', 'true');
-    await action(load)();
-    await monitor();
+  panel.addEventListener('sidebar-show', async () => {
+    preview.layout();
+    // A tab switch keeps the active check, editor nodes and run results.
+    // Still refresh the catalog so another client's revision is detected.
+    await action(() => load(resume))();
+    resume = true;
+    if (!panel.hidden) await monitor();
+  });
+  panel.addEventListener('sidebar-hide', () => {
+    clearTimeout(timer);
+    generation++;
+    picker(false);
+    preview.layout();
   });
   el('refresh').addEventListener('click', action(async () => {
     if (!discard()) return;
@@ -814,16 +821,12 @@
   }));
   function close() {
     if (busy || !discard()) return;
+    resume = false;
     userSelection.prune(target => inEditor(target) && target.dirty);
     dirty = false;
     progress = undefined;
-    clearTimeout(timer);
-    generation++;
-    picker(false);
     preview.clear();
-    panel.hidden = el('splitter').hidden = true;
-    el('open').setAttribute('aria-expanded', 'false');
-    el('open').focus();
+    sidebar.close();
   }
   el('close').addEventListener('click', close);
   panel.addEventListener('keydown', event => {
@@ -834,9 +837,12 @@
       el('picker').focus();
     } else close();
   });
+  // The selectors in the retained editor contain names and links from the
+  // view library. Rebuild them on the next visit if that library changed.
+  tablet.viewLibraryChanged(() => { resume = false; });
   tablet.sequenceChanged(change => {
     if (!panel.hidden) return action(() => refresh())();
-    if (change?.sequenceId) userSelection.prune(target => target.sequenceId === change.sequenceId &&
+    if (change?.sequenceId) userSelection.prune(target => !target.dirty && target.sequenceId === change.sequenceId &&
       (change.removed || target.revision !== change.revision));
   });
 })();

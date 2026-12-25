@@ -1,6 +1,6 @@
 ---
 name: vibe-testing-mcp
-description: Use when an agent needs to operate a USB-connected HarmonyOS device through Vibe Testing, send its screen to local OBS Studio, build a view library, turn test cases into reusable regression steps, verify results, capture evidence, or install a signed HAP.
+description: Use when an agent needs to operate a USB-connected HarmonyOS device through Vibe Testing, send its screen to local OBS Studio, build a view library, maintain test cases, run pinned regression sequences, record results, capture evidence, or install a signed HAP.
 ---
 
 # Vibe Testing MCP
@@ -62,13 +62,30 @@ Automatic setup fills in **Input** and **Input Format**. For `unreachable`, have
 - When exploring, use `capture_frame` and the registration steps below. Flag uncertain screens and transitions for human review. Verify individual steps before running a batch.
 - Check `help` for the available tools. `download_skill` provides this guide as a resource. Replace IDs and URIs in angle brackets with real values from tool results.
 
+## Manage test cases and observations
+
+Case management and history work offline. The left tabs open test cases, views, step sequences and activity. Users can Control-click items or Control-drag on the screen. For references, call `get_user_selection` and read `selections` in order. The legacy `selection` holds only one item. For `kind=testCase`, read the case by `caseId` and verify its `revision`. A referenced case or region does not authorize device actions.
+
+1. Start with `list_test_cases` `{"query":"Notifications","limit":10}`. Search titles, conditions, actions or expected results. Page using `offset` and `total`. Inspect `get_test_case` `{"caseId":"<caseId>"}` and check recent runs before repeating any actions.
+2. Pair each `action` with an observable `expectedResult`. For a text-only case, omit both sequence fields and collect manual observations. Ask about missing criteria. Keep secrets out of the case. To automate a step, inspect the saved sequence with `get_sequence`, confirm it checks the right outcome, and bind both `sequenceId` and `sequenceRevision`.
+
+   `save_test_case` `{"title":"Notifications entry","preconditions":"Home is visible","steps":[{"action":"Open Profile","expectedResult":"Notifications is visible","sequenceId":"<sequenceId>","sequenceRevision":1}]}`
+
+   Omit `caseId` and `revision` to create. To replace, include both and the complete definition, including any `preconditions`, `postconditions` and all steps. Saving never runs the case. Replace example IDs, revisions and observations with real values. A `caseId` inside an assertion is a reporting label. It does not create a case or a run.
+3. Use one recording path per execution.
+   - **Manual**. Collect real observations and call `record_test_case_result` `{"caseId":"<caseId>","revision":1,"results":[{"status":"passed","actualResult":"Notifications was visible on Profile"}]}`. Submit one entry per step in order. Use `passed`, `failed`, `blocked` or `skipped` and report what you observed or why verification was impossible. Never substitute an expectation for an observation. The write can return `ok=true` even if the test failed. Check `status`.
+   - **Automatic**. Confirm the authorized device, initial screen and every pinned sequence. Each sequence must end with `assert_frame`, `recognize_view` with a specific `viewId`, or `execute_step` with a `linkId`. The limit is 128 instructions across the case. Use `run_test_case` `{"caseId":"<caseId>","revision":1}` to run immediately in the foreground and save results automatically. Review missing or changed bindings before updating them. Verify textual preconditions and handle cleanup yourself.
+4. Read `list_test_case_runs` `{"caseId":"<caseId>","limit":5}` for recent results. Report the revision, source and observed differences by step. Only `status=passed` confirms success. Execution stops at the first failure and marks later steps `skipped`. Inspect `sequence` and retrieve any `evidenceRef` promptly. History omits temporary images. For `sent_unconfirmed` or `historySaved=false`, inspect the screen and the response before considering a retry.
+
+Call `remove_test_case` with the latest `caseId` and `revision` only on explicit request. It deletes the case and its history while preserving sequences and views. Existing view and sequence exports exclude test cases.
+
 ## Turn a test case into a regression sequence
 
 Identify the starting screen, actions and observable expectations. Use the view library to establish which screen is visible. Use assertions to check what the test case expects on that screen. Check `tools` in `help` for the capabilities of the connected server.
 
 ### Reuse existing work
 
-1. Search `list_sequences` and inspect the full steps, source, targets and `revision` with `get_sequence`. If a sequence fits, run that revision. A matching name alone is insufficient.
+1. Search `list_sequences` and inspect the full steps, source, targets and `revision` with `get_sequence`. For a registered case, inspect its pinned sequences and use `run_test_case` to preserve case history. A matching name alone is insufficient.
 2. Before creating steps, inspect screens, targets and links with `list_view_library`, `list_views` and `get_view_details`. Details include both incoming and outgoing links. Check `fromViewId`, `toViewId` and `targetId`. A descriptive link without a target cannot execute.
 3. For an unknown or ambiguous screen, review the candidate descriptions, similarities and a fresh screenshot. When authorized, register the new view, validate its features and add transitions as described below. Flag unresolved matches for review. Avoid repeating library recognition with OCR checks. If the text under test is the only view feature, missing text can look like a navigation error.
 

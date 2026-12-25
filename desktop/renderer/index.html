@@ -6,6 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>氛围测试</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="test-case-panel.css">
   <link rel="stylesheet" href="agent-panel.css">
   <link rel="stylesheet" href="agent-markdown.css">
   <script defer src="../shared/i18n.js"></script>
@@ -26,6 +27,8 @@
   <script defer src="agent-markdown.js"></script>
   <script defer src="agent-input.js"></script>
   <script defer src="agent-panel.js"></script>
+  <script defer src="sidebar.js"></script>
+  <script defer src="test-case-panel.js"></script>
   <script defer src="sequence-preview.js"></script>
   <script defer src="sequence-panel.js"></script>
   <script defer src="view-browser.js"></script>
@@ -61,56 +64,184 @@
     </div>
   </header>
   <main>
-    <aside class="view-library" id="view-library" aria-labelledby="view-library-heading">
-      <div class="view-library-heading">
-        <h2 id="view-library-heading" data-i18n>视图库</h2>
-        <div class="view-library-actions">
-          <select id="view-quick-mode" aria-label="识别模式" data-i18n-aria>
-            <option value="normal" data-i18n>标准</option>
-            <option value="fast" data-i18n>快速（局部）</option>
-            <option value="exhaustive" data-i18n>穷举</option>
-          </select>
-          <button type="button" id="view-quick-recognize" disabled data-i18n>识别视图</button>
-          <button type="button" id="view-open" data-i18n>管理视图</button>
+    <div id="sidebar-tabs" role="tablist" aria-orientation="vertical" aria-label="工作区" data-i18n-aria>
+      <button type="button" role="tab" id="test-case-open" data-sidebar="cases" aria-label="测试用例库" data-i18n-aria
+        aria-controls="test-case-panel" aria-selected="false" tabindex="-1">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M8 4.5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-13a2 2 0 0 0-2-2h-2"/>
+          <rect x="8" y="2" width="8" height="5" rx="1.5"/>
+          <path d="m8 14 3 3 5-6"/>
+        </svg>
+      </button>
+      <button type="button" role="tab" id="view-library-open" data-sidebar="views" aria-label="视图库" data-i18n-aria
+        aria-controls="view-library" aria-selected="true">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="8" y="2.5" width="8" height="6" rx="1.5"/>
+          <rect x="2" y="15.5" width="7" height="6" rx="1.5"/><rect x="15" y="15.5" width="7" height="6" rx="1.5"/>
+          <path d="M12 8.5V12M5.5 15.5V12h13v3.5"/>
+        </svg>
+      </button>
+      <button type="button" role="tab" id="sequence-open" data-sidebar="steps" aria-label="步骤序列" data-i18n-aria
+        aria-controls="sequence-panel" aria-selected="false" tabindex="-1">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M10 5h11M10 12h11M10 19h11M3 3l3 2-3 2zM3 10l3 2-3 2zM3 17l3 2-3 2z"/>
+        </svg>
+      </button>
+      <button type="button" role="tab" id="activity-open" data-sidebar="activity" aria-label="操作日志" data-i18n-aria
+        aria-controls="activity-panel" aria-selected="false" tabindex="-1">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M3 11a9 9 0 1 1 1 6M3 5v6h6M12 7v5l3 2"/>
+        </svg>
+      </button>
+    </div>
+    <div id="workspace-sidebar">
+      <aside id="test-case-panel" hidden aria-labelledby="test-case-heading">
+        <div class="case-bar">
+          <button type="button" id="test-case-back" hidden aria-label="返回" data-i18n-aria>‹</button>
+          <h2 id="test-case-heading" data-i18n>测试用例库</h2>
+          <button type="button" id="test-case-refresh" data-i18n>刷新</button>
+          <button type="button" id="test-case-new" data-i18n>新建用例</button>
         </div>
-      </div>
-      <div class="view-browser">
-        <div class="view-browser-bar">
-          <button id="view-previous" type="button" aria-label="上一层" data-i18n-aria disabled>‹</button>
-          <button id="view-next" type="button" aria-label="下一层" data-i18n-aria disabled>›</button>
-          <span id="view-scope"></span>
-          <span id="view-level"></span>
-          <button id="view-matches" type="button" hidden></button>
+        <input id="test-case-search" type="search" maxlength="200" aria-label="搜索测试用例" data-i18n-aria>
+        <button type="button" id="test-case-selected" hidden data-reference-target="true"></button>
+        <fieldset id="test-case-body">
+          <div id="test-case-list"></div>
+          <div id="test-case-content" hidden></div>
+        </fieldset>
+        <div class="case-bar" id="test-case-pages" hidden>
+          <button type="button" id="test-case-prev" aria-label="上一页" data-i18n-aria>‹</button>
+          <span id="test-case-count"></span>
+          <button type="button" id="test-case-next" aria-label="下一页" data-i18n-aria>›</button>
         </div>
-        <div id="view-tree" tabindex="0" aria-label="视图层级" data-i18n-aria>
-          <div id="view-track"><div id="view-columns"></div></div>
+        <div class="case-bar" id="test-case-actions" hidden>
+          <button type="button" id="test-case-edit" data-i18n>编辑</button>
+          <button type="button" id="test-case-history" data-i18n>执行记录</button>
+          <button type="button" id="test-case-manual" data-i18n>手工测试</button>
+          <button type="button" id="test-case-run" data-i18n>自动执行</button>
+          <button type="button" id="test-case-remove" data-i18n>删除用例</button>
+          <button type="button" id="test-case-cancel" data-i18n>取消</button>
+          <button type="button" id="test-case-save" data-i18n>保存</button>
+          <button type="button" id="test-case-record" data-i18n>保存结果</button>
         </div>
-      </div>
-      <section id="view-details" aria-label="视图详情" data-i18n-aria>
-        <p id="view-details-empty" data-i18n>选择上方视图，查看识别条件和视图内容。</p>
-        <div id="view-details-heading" hidden></div>
-        <div id="view-details-body" hidden>
-          <p id="view-details-description"></p>
-          <details id="view-conditions" open>
-            <summary><span data-i18n>识别条件</span><span id="view-condition-count"></span></summary>
-            <div id="view-condition-list"></div>
-          </details>
-          <details id="view-contents" open>
-            <summary><span data-i18n>视图内容</span><span id="view-content-count"></span></summary>
-            <div id="view-content-list"></div>
-          </details>
+        <div id="test-case-status" role="status"></div>
+      </aside>
+      <aside class="view-library" id="view-library" aria-labelledby="view-library-heading">
+        <div class="view-library-heading">
+          <h2 id="view-library-heading" data-i18n>视图库</h2>
+          <div class="view-library-actions">
+            <select id="view-quick-mode" aria-label="识别模式" data-i18n-aria>
+              <option value="normal" data-i18n>标准</option>
+              <option value="fast" data-i18n>快速（局部）</option>
+              <option value="exhaustive" data-i18n>穷举</option>
+            </select>
+            <button type="button" id="view-quick-recognize" disabled data-i18n>识别视图</button>
+            <button type="button" id="view-open" data-i18n>管理视图</button>
+          </div>
         </div>
-      </section>
-      <p id="view-sidebar-status" role="status"></p>
-      <details class="activity-panel" open>
-        <summary data-i18n>操作日志</summary>
+        <div class="view-browser">
+          <div class="view-browser-bar">
+            <button id="view-previous" type="button" aria-label="上一层" data-i18n-aria disabled>‹</button>
+            <button id="view-next" type="button" aria-label="下一层" data-i18n-aria disabled>›</button>
+            <span id="view-scope"></span>
+            <span id="view-level"></span>
+            <button id="view-matches" type="button" hidden></button>
+          </div>
+          <div id="view-tree" tabindex="0" aria-label="视图层级" data-i18n-aria>
+            <div id="view-track"><div id="view-columns"></div></div>
+          </div>
+        </div>
+        <section id="view-details" aria-label="视图详情" data-i18n-aria>
+          <p id="view-details-empty" data-i18n>选择上方视图，查看识别条件和视图内容。</p>
+          <div id="view-details-heading" hidden></div>
+          <div id="view-details-body" hidden>
+            <p id="view-details-description"></p>
+            <details id="view-conditions" open>
+              <summary><span data-i18n>识别条件</span><span id="view-condition-count"></span></summary>
+              <div id="view-condition-list"></div>
+            </details>
+            <details id="view-contents" open>
+              <summary><span data-i18n>视图内容</span><span id="view-content-count"></span></summary>
+              <div id="view-content-list"></div>
+            </details>
+          </div>
+        </section>
+        <p id="view-sidebar-status" role="status"></p>
+      </aside>
+      <aside id="sequence-panel" hidden aria-labelledby="sequence-heading">
+        <div class="view-heading">
+          <h2 id="sequence-heading" data-i18n>步骤序列</h2>
+          <div class="view-row">
+            <button type="button" id="sequence-import" aria-label="导入步骤" data-i18n-aria>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15v5h16v-5M12 3v12m-5-5 5 5 5-5"/></svg>
+              <span data-i18n>导入步骤</span>
+            </button>
+            <button type="button" id="sequence-export" aria-label="导出步骤" data-i18n-aria>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15v5h16v-5M12 3v12M7 8l5-5 5 5"/></svg>
+              <span data-i18n>导出步骤</span>
+            </button>
+            <button type="button" id="sequence-refresh" aria-label="刷新" data-i18n-aria>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4v6h-6m6 0a8 8 0 1 0 0 5"/></svg>
+              <span data-i18n>刷新</span>
+            </button>
+            <button type="button" id="sequence-close" aria-label="关闭" data-i18n-aria>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 14 14M5 19 19 5"/></svg>
+              <span data-i18n>关闭</span>
+            </button>
+          </div>
+        </div>
+        <div class="sequence-layout">
+          <fieldset id="sequence-sidebar">
+            <button type="button" id="sequence-picker" aria-expanded="false" aria-controls="sequence-catalog"></button>
+            <button type="button" id="sequence-new" data-i18n>新建序列</button>
+            <div id="sequence-catalog" hidden>
+              <input id="sequence-search" type="search" aria-label="搜索序列" data-i18n-aria>
+              <div id="sequence-list"></div>
+            </div>
+          </fieldset>
+          <div id="sequence-inspector" hidden>
+            <div id="sequence-map" aria-hidden="true"><span id="sequence-map-region"></span></div>
+            <button type="button" id="sequence-locate">
+              <strong id="sequence-check-title"></strong>
+              <span><span id="sequence-swatch" aria-hidden="true" hidden></span><span id="sequence-expectation"></span></span>
+              <small id="sequence-region-info"></small>
+            </button>
+            <button type="button" id="sequence-prev" aria-label="上一个检查项" data-i18n-aria>‹</button>
+            <button type="button" id="sequence-next" aria-label="下一个检查项" data-i18n-aria>›</button>
+            <button type="button" id="sequence-clear" aria-label="隐藏断言区域" data-i18n-aria>×</button>
+          </div>
+          <fieldset id="sequence-editor">
+            <div class="sequence-fields">
+              <label><span data-i18n>序列名称</span><input id="sequence-name" maxlength="80" required></label>
+              <label><span data-i18n>说明（选填）</span><textarea id="sequence-description" rows="1" maxlength="1000"></textarea></label>
+            </div>
+            <div class="sequence-actions">
+              <strong id="sequence-count"></strong>
+              <select id="sequence-type" aria-label="操作类型" data-i18n-aria></select>
+              <button type="button" id="sequence-add" data-i18n>添加步骤</button>
+            </div>
+            <ol id="sequence-steps"></ol>
+            <p id="sequence-empty" data-i18n>选择一种操作，添加第一步。</p>
+          </fieldset>
+        </div>
+        <div class="sequence-bottom">
+          <div id="sequence-status" role="status" aria-live="polite"></div>
+          <div class="view-row">
+            <button type="button" id="sequence-remove" class="view-remove" data-i18n>删除序列</button>
+            <button type="button" id="sequence-save" data-i18n>保存</button>
+            <button type="button" id="sequence-run" data-i18n>执行</button>
+            <button type="button" id="sequence-stop" data-i18n>停止</button>
+          </div>
+        </div>
+      </aside>
+      <aside class="activity-panel" id="activity-panel" hidden aria-labelledby="activity-heading">
+        <h2 id="activity-heading" data-i18n>操作日志</h2>
         <div id="activity-items" role="log" aria-label="操作日志" data-i18n-aria>
           <p id="activity-empty" data-i18n>暂无操作</p>
         </div>
-      </details>
-    </aside>
+      </aside>
+    </div>
     <div id="view-splitter" role="separator" tabindex="0" aria-orientation="vertical"
-      aria-controls="view-library" aria-label="调整视图库宽度" data-i18n-aria></div>
+      aria-controls="workspace-sidebar" aria-label="调整侧栏宽度" data-i18n-aria></div>
     <section id="stage" data-display="fit" aria-label="设备画面" data-i18n-aria>
       <div id="placeholder">
         <strong data-i18n>等待设备画面</strong>
@@ -190,62 +321,6 @@
         <label><input type="checkbox" id="video-output-muted" disabled><span data-i18n>电脑静音</span></label>
       </div>
     </nav>
-    <div id="sequence-splitter" role="separator" tabindex="0" aria-orientation="vertical" hidden
-      aria-controls="sequence-panel" aria-label="调整步骤栏宽度" data-i18n-aria></div>
-    <aside id="sequence-panel" hidden aria-labelledby="sequence-heading">
-      <div class="view-heading">
-        <h2 id="sequence-heading" data-i18n>步骤序列</h2>
-        <div class="view-row">
-          <button type="button" id="sequence-import" data-i18n>导入步骤</button>
-          <button type="button" id="sequence-export" data-i18n>导出步骤</button>
-          <button type="button" id="sequence-refresh" data-i18n>刷新</button>
-          <button type="button" id="sequence-close" data-i18n>关闭</button>
-        </div>
-      </div>
-      <div class="sequence-layout">
-        <fieldset id="sequence-sidebar">
-          <button type="button" id="sequence-picker" aria-expanded="false" aria-controls="sequence-catalog"></button>
-          <button type="button" id="sequence-new" data-i18n>新建序列</button>
-          <div id="sequence-catalog" hidden>
-            <input id="sequence-search" type="search" aria-label="搜索序列" data-i18n-aria>
-            <div id="sequence-list"></div>
-          </div>
-        </fieldset>
-        <div id="sequence-inspector" hidden>
-          <div id="sequence-map" aria-hidden="true"><span id="sequence-map-region"></span></div>
-          <button type="button" id="sequence-locate">
-            <strong id="sequence-check-title"></strong>
-            <span><span id="sequence-swatch" aria-hidden="true" hidden></span><span id="sequence-expectation"></span></span>
-            <small id="sequence-region-info"></small>
-          </button>
-          <button type="button" id="sequence-prev" aria-label="上一个检查项" data-i18n-aria>‹</button>
-          <button type="button" id="sequence-next" aria-label="下一个检查项" data-i18n-aria>›</button>
-          <button type="button" id="sequence-clear" aria-label="隐藏断言区域" data-i18n-aria>×</button>
-        </div>
-        <fieldset id="sequence-editor">
-          <div class="sequence-fields">
-            <label><span data-i18n>序列名称</span><input id="sequence-name" maxlength="80" required></label>
-            <label><span data-i18n>说明（选填）</span><textarea id="sequence-description" rows="1" maxlength="1000"></textarea></label>
-          </div>
-          <div class="sequence-actions">
-            <strong id="sequence-count"></strong>
-            <select id="sequence-type" aria-label="操作类型" data-i18n-aria></select>
-            <button type="button" id="sequence-add" data-i18n>添加步骤</button>
-          </div>
-          <ol id="sequence-steps"></ol>
-          <p id="sequence-empty" data-i18n>选择一种操作，添加第一步。</p>
-        </fieldset>
-      </div>
-      <div class="sequence-bottom">
-        <div id="sequence-status" role="status" aria-live="polite"></div>
-        <div class="view-row">
-          <button type="button" id="sequence-remove" class="view-remove" data-i18n>删除序列</button>
-          <button type="button" id="sequence-save" data-i18n>保存</button>
-          <button type="button" id="sequence-run" data-i18n>执行</button>
-          <button type="button" id="sequence-stop" data-i18n>停止</button>
-        </div>
-      </div>
-    </aside>
     <div id="agent-splitter" role="separator" tabindex="0" aria-orientation="vertical" hidden
       aria-controls="agent-panel" aria-label="调整 Agent 面板宽度" data-i18n-aria></div>
     <section id="agent-panel" hidden aria-labelledby="agent-title">
@@ -312,7 +387,7 @@
         <div id="agent-history" tabindex="0" role="log" aria-label="Agent 对话" data-i18n-aria>
           <div id="agent-welcome">
             <h3 data-i18n>想在设备上做什么？</h3>
-            <p data-i18n>按住 Ctrl 点击视图或步骤，或按住 Ctrl 在画面上拖动框选。可将引用拖到消息中，连续按两次退格键移除。</p>
+            <p data-i18n>按住 Ctrl 点击用例、视图或步骤，或按住 Ctrl 在画面上拖动框选。可将引用拖到消息中，连续按两次退格键移除。</p>
             <button type="button" id="agent-example" data-i18n>检查当前设备的连接状态</button>
           </div>
           <div id="agent-messages"></div>
@@ -370,7 +445,6 @@
       <button type="button" id="video-output-open" aria-haspopup="dialog">
         <span data-i18n>视频输出</span><span id="video-output-count"></span>
       </button>
-      <button type="button" id="sequence-open" aria-controls="sequence-panel" aria-expanded="false" data-i18n>步骤</button>
       <button type="button" id="plugin-open" aria-haspopup="dialog" data-i18n>管理插件</button>
     </div>
   </footer>

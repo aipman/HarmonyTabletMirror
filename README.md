@@ -26,7 +26,7 @@
 | 只需要鸿蒙投屏和控制 | 核心版加独立的 `harmony-usb` 插件包 |
 | 在其他设备实现上开发或测试插件 | 核心版加自己的设备插件，或先安装[离线静态设备示例](examples/plugins/static-device/) |
 
-核心版包含桌面界面、共享 API、MCP、CLI、视图库、测试步骤、四种基础特征算法及插件管理。它不带鸿蒙 HDC、签名素材和设备驱动。插件压缩包需先解压，在「管理插件」中选择「从文件夹安装」，选中直接包含 `plugin.json` 的文件夹。一次可以安装多个插件，退出并重新启动氛围测试后统一生效。
+核心版包含桌面界面、共享 API、MCP、CLI、测试用例库、视图库、步骤序列、四种基础特征算法及插件管理。它不带鸿蒙 HDC、签名素材和设备驱动。插件压缩包需先解压，在「管理插件」中选择「从文件夹安装」，选中直接包含 `plugin.json` 的文件夹。一次可以安装多个插件，退出并重新启动氛围测试后统一生效。
 
 **只安装可信插件。** 插件可以使用桌面应用的本机权限。Worker 用于分担计算和隔离部分故障，无法限制插件访问文件或网络。
 
@@ -38,6 +38,39 @@
 4. 让 Agent 先调用 `help` 和 `list_plugins`。鸿蒙模式还可调用 `download_skill`。通过 `list_devices` 确认用户明确选定的设备，按需调用 `connect`，再用 `capture_frame` 检查画面。
 
 首次安装、签名依赖和平台环境见 [使用说明](使用说明.md) 或 [English user guide](USAGE.en.md)。
+
+## 用例库、视图库和步骤序列
+
+从 **0.1.42** 起，测试用例独立存储。升级会保留已有步骤序列，可直接在新用例中选择并绑定。旧序列不会自动变成测试用例。
+
+左侧图标栏从上到下是**测试用例库、视图库、步骤序列、操作日志**。默认显示视图库。再次点击当前图标可收起侧栏，拖动分隔线调宽。步骤编辑器在左侧，设备画面留在中间，Agent 对话在右侧。按住 Control（Windows 上为 Ctrl）点击已保存的用例、视图或步骤即可引用到对话中。也可以按住该键在画面上拖出编号框。
+
+用例库回答“做什么、看到什么算通过”。步骤序列负责可重复的设备操作与校验。视图库提供页面识别、按钮定位和跳转关系。可以在没有设备时先写用例，再逐步补全自动化。
+
+| 用例部分 | 示例 | 用途 |
+| --- | --- | --- |
+| 标题、前置条件 | 通知设置入口，已在首页 | 运行者先确认设备和起始状态 |
+| 第一步操作 | 打开“我的”页面 | 每步一个 `action`，可绑定一个已保存的序列版本 |
+| 第一步预期 | 能看到“通知设置” | 每步一个可观察的 `expectedResult`，明确检查对象 |
+| 后置条件 | 返回首页 | 由运行者处理和核对 |
+| 一次执行记录 | 第一步实际显示“通知设置”，已通过 | 保留当时的操作、预期、实测、版本及来源，后续编辑不会改写历史 |
+
+这个结构综合了 [Azure Test Plans 的逐步操作和预期](https://learn.microsoft.com/en-us/azure/devops/test/create-test-cases?view=azure-devops)、[TestRail 的前置条件与逐步记录](https://support.testrail.com/hc/en-us/articles/14927678348052-Test-case-templates) 和 [Gherkin 的 Given、When、Then](https://cucumber.io/docs/gherkin/reference/)。同一个用例可以多次执行。例如周一失败、周二修复后通过，两次实测都可追溯。
+
+1. 打开「测试用例库」新建用例。每步填写操作与预期，保存时不会操作设备。手工执行时为每步记录实际观察及通过、失败、阻塞或跳过状态。
+2. 在「步骤序列」创建并验证自动化路径。将用例步骤绑定到对应的 `sequenceId` 与 `sequenceRevision`。一个业务步骤可以包含多条指令，末条必须是 `assert_frame`、指定 `viewId` 的 `recognize_view` 或带 `linkId` 的 `execute_step`。确认校验内容覆盖文字预期。单纯点击成功无法证明页面正确。
+3. 全部步骤绑定后，核对前置条件和设备，再执行用例。所有序列合计最多 128 条指令。运行前统一检查绑定版本，某步失败即停止，后续记为跳过。序列更新后需重新核对并绑定。前后置条件是文本说明，自动执行只运行绑定的序列。
+
+桌面、MCP 和 CLI 共用 [测试用例契约](desktop/contracts/test-case-contract.cjs) 和 `mirror.testCase(method, args, context)`。
+
+| 操作 | MCP / CLI | 底层 API 方法 |
+| --- | --- | --- |
+| 检索、查看 | `list_test_cases`、`get_test_case` | `listTestCases`、`getTestCase` |
+| 新建或完整更新、删除 | `save_test_case`、`remove_test_case` | `saveTestCase`、`removeTestCase` |
+| 前台自动执行 | `run_test_case` | `runTestCase` |
+| 记录手工实测、查看历史 | `record_test_case_result`、`list_test_case_runs` | `recordTestCaseResult`、`listTestCaseRuns` |
+
+查阅 [Agent 用例操作示例](desktop/mcp-skill/SKILL.md#管理测试用例与实测结果)。用例和历史独立保存在用户数据目录的 `test-cases.sqlite`，绑定的序列在 `step-sequences.sqlite`。当前视图库和步骤导出的 SQLite 文件只包含原有视图和序列数据。删除用例会同时删除其运行历史，保留视图和序列。
 
 ## 在电脑上播放设备声音
 
@@ -72,6 +105,11 @@ flowchart TB
   Device -->|"设备时间戳"| Preview["本地预览 · 声音播放 · WebM 录像"]
   Output -->|"MPEG-TS / TCP"| OBS["OBS 媒体源"]
   API --> Views["视图服务 · 识别、定位、测试"]
+  API --> Cases["测试用例 · 操作与预期"]
+  Cases <--> CaseStore["SQLite · 用例和执行历史"]
+  Cases -->|校验绑定版本| Sequences["步骤序列 · 输入和断言"]
+  API --> Sequences
+  Sequences --> Views
   Host -.-> Device
   Host -.-> Views
   Views <--> Store["SQLite · 视图、特征、按钮和跳转"]
@@ -199,6 +237,8 @@ flowchart TB
 | [`desktop/contracts/`](desktop/contracts/) | 视图和插件命令、参数校验、错误定义、TypeScript 插件接口 |
 | [`desktop/core/`](desktop/core/) | 共享 API、[插件宿主](desktop/core/plugin-host.cjs) 和操作日志 |
 | [`desktop/core/views/`](desktop/core/views/) | 视图库、SQLite 存储、样本和自动化步骤 |
+| [`desktop/core/test-cases/`](desktop/core/test-cases/) | 测试用例、执行计划、逐步实测和历史 |
+| [`desktop/core/sequences/`](desktop/core/sequences/) | 序列存储、设备操作与结果校验 |
 | [`desktop/core/vision/`](desktop/core/vision/) | 像素处理、匹配算法、OCR、识别 Worker 和[单帧上下文](desktop/core/vision/frame-context.cjs) |
 | [`desktop/plugins/`](desktop/plugins/) | 鸿蒙 USB 驱动、签名安装、触控和组件树的具体实现 |
 | [`desktop/electron/`](desktop/electron/) | 应用启动、窗口、预加载脚本和 IPC |

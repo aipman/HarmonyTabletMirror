@@ -9,6 +9,7 @@ const { translator } = require('../../desktop/shared/i18n.js');
 const { createMcpTools } = require('../../desktop/mcp/mcp-tools.cjs');
 const { viewTools } = require('../../desktop/contracts/view-contract.cjs');
 const { sequenceTools } = require('../../desktop/contracts/sequence-contract.cjs');
+const { testCaseTools } = require('../../desktop/contracts/test-case-contract.cjs');
 const { videoOutputTools } = require('../../desktop/contracts/video-output-contract.cjs');
 
 const script = readFileSync(require.resolve('../../desktop/renderer/activity-panel.js'), 'utf8');
@@ -38,7 +39,8 @@ function panel(locale) {
 test('uses localized labels for each MCP tool and its desktop and CLI aliases', () => {
   const commands = new Set(createMcpTools({ getUserSelection() {} }, {}).map(tool => tool.name));
   for (const [tool] of sequenceTools) commands.add(tool);
-  const aliases = [...viewTools, ...sequenceTools, ...videoOutputTools];
+  for (const [tool] of testCaseTools) commands.add(tool);
+  const aliases = [...viewTools, ...sequenceTools, ...testCaseTools, ...videoOutputTools];
   for (const [tool] of videoOutputTools) commands.add(tool);
   const desktop = ['devices', 'install', 'install-signed', 'huawei-login', 'touch', 'key', 'longPress',
     'view-capture', 'capture_view_reference', 'mcp-change', 'mcp-copy', 'video-output-copy', 'video-output-copy-format',

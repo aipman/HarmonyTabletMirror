@@ -33,6 +33,85 @@ async function fixture(t, requestCapture) {
   return { client, call, sent, api };
 }
 
+test('HTTP MCP and desktop share cases, pinned sequences, per-step results and failure evidence', async t => {
+  let frames = 0;
+  const { api, client, call, sent } = await fixture(t, async () => ({
+    frameId: '1:' + ++frames, attempt: 1, capturedAt: Date.now(), mime: 'image/rgba',
+    width: 32, height: 32, data: Buffer.alloc(32 * 32 * 4, 255),
+  }));
+  const { testCaseTools } = require('../../desktop/contracts/test-case-contract.cjs');
+  const tools = (await client.listTools()).tools;
+  for (const [name] of testCaseTools) {
+    const tool = tools.find(tool => tool.name === name);
+    assert.ok(tool, name);
+    assert.doesNotMatch(tool.description, /\p{Script=Han}/u);
+  }
+  const check = async expected => {
+    const { sequenceId, revision } = await call('save_sequence', { name: expected, steps: [{
+      type: 'assert_frame', checks: [{ kind: 'color', expected, region: { x: 0, y: 0, width: 1, height: 1 } }],
+    }] });
+    return { action: 'Inspect the screen', expectedResult: expected, sequenceId, sequenceRevision: revision };
+  };
+  const white = await check('#ffffff');
+  const black = await check('#000000');
+  const definition = { title: 'Palette', steps: [white, black, white] };
+  await call('save_test_case', { ...definition, dryRun: true }, true);
+  assert.equal((await call('list_test_cases')).total, 0);
+  const { caseId, revision } = await call('save_test_case', definition);
+  const ref = { caseId, revision };
+  assert.equal((await api.testCase('getTestCase', { caseId })).title, definition.title);
+  assert.equal((await call('get_test_case', { caseId })).steps[1].sequenceId, black.sequenceId);
+  const list = await call('list_test_cases', { query: 'Inspect' });
+  assert.equal(list.testCases[0].automatedCount, 3);
+  await call('run_test_case', { ...ref, background: true }, true);
+  await call('run_test_case', { caseId }, true);
+  assert.equal(frames, 0);
+  const reply = await client.callTool({ name: 'run_test_case', arguments: ref });
+  const run = reply.structuredContent;
+  assert.equal(reply.isError, true);
+  assert.equal(run.ok, false);
+  assert.equal(run.status, 'failed');
+  assert.equal(run.historySaved, true);
+  assert.equal(frames, 2);
+  assert.deepEqual(run.results.map(item => item.status), ['passed', 'failed', 'skipped']);
+  assert.ok(run.results[1].evidenceRef);
+  assert.ok(reply.content.some(item => item.type === 'resource_link' && item.uri === run.results[1].evidenceRef));
+  const { runs } = await call('list_test_case_runs', { caseId });
+  assert.equal(runs[0].runId, run.runId);
+  assert.equal(runs[0].results[1].evidenceRef, undefined);
+  assert.equal(runs[0].results[1].checks[0].ratio, 0);
+  assert.equal(runs[0].results[1].checks[0].minRatio, 0.05);
+  assert.equal(runs[0].results[0].checks[0].ratio, 1);
+  const saved = await api.testCase('saveTestCase', { ...ref, title: 'Single check', steps: [white] });
+  assert.equal((await call('run_test_case', ref, true)).code, 'TEST_CASE_CONFLICT');
+  const passed = await call('run_test_case', { caseId, revision: saved.revision });
+  assert.equal(passed.status, 'passed');
+  assert.equal(frames, 3);
+  assert.deepEqual(sent, []);
+});
+
+test('manual observations are never mistaken for automatic execution or a passing case', async t => {
+  const { api, call, sent } = await fixture(t);
+  const { caseId, revision } = await call('save_test_case', {
+    title: 'Help', preconditions: 'Home', steps: [{ action: 'Open Help', expectedResult: 'FAQ visible' }],
+  });
+  const ref = { caseId, revision };
+  api.setUserSelection({ kind: 'testCase', ...ref });
+  assert.equal((await call('get_user_selection')).selection.title, 'Help');
+  assert.equal((await call('run_test_case', ref, true)).code, 'TEST_CASE_MANUAL');
+  const record = await call('record_test_case_result', {
+    ...ref, results: [{ status: 'failed', actualResult: 'Help was empty' }],
+  });
+  assert.equal(record.source, 'manual');
+  assert.equal(record.status, 'failed');
+  assert.equal(record.ok, true);
+  assert.equal((await call('list_test_cases')).testCases[0].latestStatus, 'failed');
+  assert.equal((await call('remove_test_case', ref)).removed, true);
+  assert.deepEqual((await call('get_user_selection')).selections, []);
+  assert.equal((await call('get_test_case', { caseId }, true)).code, 'TEST_CASE_NOT_FOUND');
+  assert.deepEqual(sent, []);
+});
+
 test('HTTP MCP shares sequences with the local API, reports failures and can stop background runs', async t => {
   const { client, call, sent, api } = await fixture(t);
   const tools = (await client.listTools()).tools;

@@ -14,6 +14,7 @@ const userSelection = (() => {
 
   function key(target) {
     if (target.kind === 'region') return 'region/' + target.number;
+    if (target.kind === 'testCase') return 'case/' + target.caseId;
     return JSON.stringify(target.kind === 'view'
       ? ['view', target.viewId, target.featureId]
       : [target.kind, target.sequenceId, target.stepIndex, target.checkIndex]);
