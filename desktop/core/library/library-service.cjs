@@ -4,33 +4,38 @@ const { createHash } = require('node:crypto');
 const { librarySchemas } = require('../../contracts/library-contract.cjs');
 const { signalCheck, visionError } = require('../../contracts/errors.cjs');
 const { readLibraryFile, writeLibraryFile } = require('./library-file.cjs');
-const { selectLibrary, validateLibrary, mergeLibrary } = require('./library-merge.cjs');
+const { selectLibrary, validateLibrary, mergeLibrary, countStaleBindings } = require('./library-merge.cjs');
 
-const keys = ['groups', 'views', 'links', 'sequences'];
-const counts = data => Object.fromEntries(keys.map(key => [key, data?.[key].length ?? 0]));
+function bindings(data) {
+  return data.testCases ? { staleBindings: countStaleBindings(data) } : {};
+}
 
-// Bind confirmation to the selected bytes, scope and destination. Editing either
+// Bind confirmation to the selected bytes, scope and destination. Editing any
 // library while the preview is open must trigger a new preview.
 function previewDigest(source, scope, current) {
   const hash = createHash('sha256').update(source).update(scope);
-  for (const key of keys) {
+  for (const key of Object.keys(current)) {
     hash.update(key);
     for (const item of current[key]) hash.update(JSON.stringify(item));
   }
   return hash.digest('hex');
 }
 
-function createLibraryService({ views, sequences, file, sequenceFile, testCaseFile }) {
-  const snapshot = current => ({ groups: current.groups, views: current.views, links: current.links,
-    sequences: sequences.readLibrary() });
+function createLibraryService({ views, sequences, testCases, file, sequenceFile, testCaseFile }) {
+  const snapshot = (current, includeCases) => ({
+    groups: current.groups, views: current.views, links: current.links, sequences: sequences.readLibrary(),
+    ...(includeCases && { testCases: testCases.readLibrary() }),
+  });
 
   async function exportLibrary(args, signal) {
     const data = await views.transferLibrary(signal, current => ({
-      result: validateLibrary(selectLibrary(snapshot(current), args.scope)),
+      result: validateLibrary(selectLibrary(snapshot(current, args.scope === 'project'), args.scope)),
     }));
     signalCheck(signal);
     const digest = await writeLibraryFile(args, data, [file, sequenceFile, testCaseFile], signal);
-    return { scope: args.scope, counts: counts(data), skipped: counts(), renamed: counts(), digest };
+    const counts = Object.fromEntries(Object.keys(data).map(key => [key, data[key].length]));
+    const empty = Object.fromEntries(Object.keys(data).map(key => [key, 0]));
+    return { scope: args.scope, counts, skipped: empty, renamed: { ...empty }, digest, ...bindings(data) };
   }
 
   async function importLibrary(args, signal) {
@@ -38,17 +43,21 @@ function createLibraryService({ views, sequences, file, sequenceFile, testCaseFi
     const source = await readLibraryFile(filePath, signal);
     const incoming = selectLibrary(validateLibrary(source.data), scope);
     return views.transferLibrary(signal, current => {
-      const local = snapshot(current);
+      // Even a sequences-only import must not reactivate a case whose old
+      // sequence ID was deleted locally and then reused in another project.
+      const local = snapshot(current, true);
       const digest = previewDigest(source.digest, scope, local);
       if (!dryRun && args.digest !== digest) {
         throw visionError('LIBRARY_CHANGED', '导入文件或本机数据已变化，请重新预览');
       }
       const { data, counts, renamed, skipped } = mergeLibrary(local, incoming);
-      const result = { scope, counts, renamed, skipped, digest, dryRun };
+      const result = { scope, counts, renamed, skipped, digest, dryRun, ...bindings(incoming) };
       if (dryRun || !Object.values(counts).some(Boolean)) return { result };
-      const added = Object.fromEntries(keys.map(key => [key, data[key].slice(local[key].length)]));
+      const added = Object.fromEntries(Object.keys(data).map(key => [key, data[key].slice(local[key].length)]));
       signalCheck(signal);
-      sequences.appendLibrary(added, file);
+      const commit = caseFile => sequences.appendLibrary(added, file, caseFile);
+      if (added.testCases?.length) testCases.appendLibrary(added.testCases, commit);
+      else commit();
       const next = counts.views || counts.links || counts.groups
         ? { groups: data.groups, views: data.views, links: data.links } : undefined;
       return { result, next };
@@ -64,7 +73,12 @@ function createLibraryService({ views, sequences, file, sequenceFile, testCaseFi
     } catch (error) {
       signalCheck(signal);
       if (error.code === 'EEXIST') throw visionError('LIBRARY_FILE_EXISTS', '目标数据库文件已经存在');
-      if (/^(LIBRARY_|STORE_|SEQUENCE_|BUSY|CANCELLED|LIMIT_REACHED|LINK_CONFLICT|INVALID_ARGUMENT)/.test(error.code)) throw error;
+      // SQLite reports writes to all attached databases via the sequence
+      // connection. Avoid identifying the wrong library on a failed merge.
+      if (method === 'importLibrary' && parsed.data.scope === 'project' && error.code === 'SEQUENCE_STORE_FAILED') {
+        throw visionError('LIBRARY_IO_FAILED', '无法读写数据库文件，请检查目录权限和存储空间');
+      }
+      if (/^(LIBRARY_|STORE_|SEQUENCE_|TEST_CASE_|BUSY|CANCELLED|LIMIT_REACHED|LINK_CONFLICT|INVALID_ARGUMENT)/.test(error.code)) throw error;
       throw visionError('LIBRARY_IO_FAILED', '无法读写数据库文件，请检查目录权限和存储空间');
     }
   };

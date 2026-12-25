@@ -64,8 +64,92 @@ function panel(t) {
   });
   const show = () => el('panel')['onsidebar-show']();
   const click = (item, ctrlKey = false) => (typeof item === 'string' ? el(item) : item).onclick({ ctrlKey });
-  return { el, fields, state, click, show, call: service.call };
+  return { el, fields, state, tablet, click, show, call: service.call };
 }
+
+test('project export works across filters and blocks a second transfer while the desktop dialog is open', async t => {
+  const { el, tablet, click, show } = panel(t);
+  await show();
+  assert.equal(el('transfer').hidden, false);
+  assert.match(el('export').title, /用例绑定.*执行记录不随文件迁移/);
+  el('search').value = '局部筛选';
+  const pending = Promise.withResolvers();
+  const calls = [];
+  tablet.exportLibrary = (...args) => { calls.push(args); return pending.promise; };
+  tablet.importLibrary = () => calls.push('import');
+  const exporting = click('export');
+  assert.ok(el('import').disabled && el('export').disabled && el('body').disabled);
+  await click('import');
+  assert.deepEqual(calls, [['project']]);
+  pending.resolve({ counts: { testCases: 60, views: 7, sequences: 42 }, staleBindings: 3 });
+  await exporting;
+  assert.match(el('status').textContent, /用例 60.*视图 7.*序列 42\n有 3 处步骤绑定已失效/);
+  assert.equal(el('search').value, '局部筛选');
+  assert.equal(el('export').disabled, false);
+});
+
+test('project import refreshes the catalog and resolves bindings, without running the imported case', async t => {
+  const { el, state, tablet, click, show, call } = panel(t);
+  await show();
+  el('search').value = '旧筛选';
+  const calls = [];
+  tablet.importLibrary = async (...args) => {
+    calls.push(args);
+    await call('saveTestCase', { title: '新用例', steps: [
+      { action: '打开', expectedResult: '主页', sequenceId: 'seq', sequenceRevision: 1 },
+    ] });
+    state.changed({ imported: 1 });
+    return { counts: { testCases: 1, views: 4, sequences: 2, groups: 1, links: 3 }, staleBindings: 0 };
+  };
+  await click('import');
+  assert.deepEqual(calls, [['project']]);
+  assert.equal(el('search').value, '');
+  assert.match(el('status').textContent, /用例 1.*视图 4.*序列 2.*分组 1.*跳转 3/);
+  assert.doesNotMatch(el('status').textContent, /失效/);
+  assert.match(el('list').text, /新用例/);
+  await click(el('list').firstElementChild);
+  assert.match(el('content').text, /Check home/);
+  assert.equal(el('run').disabled, false);
+  assert.equal(state.runs, 0);
+  assert.equal(el('transfer').hidden, true);
+  await click('edit');
+  el('title').set('未保存草稿');
+  await state.changed({ imported: 1 });
+  assert.equal(el('title').value, '未保存草稿');
+  assert.ok(el('import').disabled && el('export').disabled);
+});
+
+test('cancelled, failed and duplicate transfers preserve the current catalog', async t => {
+  const { el, tablet, click, show } = panel(t);
+  await show();
+  el('search').value = '保留筛选';
+  const before = el('list').firstElementChild;
+  tablet.importLibrary = tablet.exportLibrary = async () => null;
+  await click('import');
+  await click('export');
+  assert.equal(el('status').textContent, '');
+  tablet.exportLibrary = async () => { throw new Error('未能写入文件'); };
+  await click('export');
+  assert.equal(el('status').dataset.error, 'true');
+  assert.equal(el('status').textContent, '未能写入文件');
+  tablet.importLibrary = async () => ({ counts: { testCases: 0, views: 0, sequences: 0 }, staleBindings: 2 });
+  await click('import');
+  assert.match(el('status').textContent, /没有需要新增的内容。\n有 2 处步骤绑定已失效/);
+  assert.equal(el('list').firstElementChild, before);
+  assert.equal(el('search').value, '保留筛选');
+  assert.equal(el('import').disabled, false);
+});
+
+test('an external project import cannot interrupt a new unsaved case', async t => {
+  const { el, state, click, show } = panel(t);
+  await show();
+  await click('new');
+  el('title').set('新草稿');
+  await state.changed({ imported: 1 });
+  assert.equal(el('title').value, '新草稿');
+  assert.equal(el('transfer').hidden, true);
+  assert.equal(el('status').textContent, '');
+});
 
 test('author ordered steps, record manual results and preserve the original text in revision history', async t => {
   const { el, fields, state, click, show, call } = panel(t);

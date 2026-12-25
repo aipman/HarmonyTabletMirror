@@ -9,6 +9,7 @@ const { createMcpTools } = require('../../desktop/mcp/mcp-tools.cjs');
 
 const names = ['export_library', 'import_library'];
 const counts = { groups: 2, views: 3, links: 1, sequences: 4 };
+const projectCounts = { ...counts, testCases: 60 };
 const digest = 'ac'.repeat(32);
 const privatePath = '/private/example.sqlite';
 
@@ -16,8 +17,9 @@ test('HTTP MCP uses desktop file dialogs and rejects paths or unsupported scopes
   const calls = [];
   async function libraryDialog(method, scope, signal) {
     calls.push({ method, scope, signal });
-    return { scope, counts: { ...counts, path: privatePath }, skipped: counts, renamed: counts,
-      digest, filePath: privatePath };
+    const values = scope === 'project' ? projectCounts : counts;
+    return { scope, counts: { ...values, path: privatePath }, skipped: values, renamed: values,
+      staleBindings: 2, digest, filePath: privatePath };
   }
   const server = await startMcpServer({ host: '127.0.0.1', port: 0,
     tools: artifacts => createMcpTools({}, artifacts, 'en', undefined, { libraryDialog }) });
@@ -34,6 +36,7 @@ test('HTTP MCP uses desktop file dialogs and rejects paths or unsupported scopes
     assert.equal(inputSchema.additionalProperties, false);
     assert.deepEqual(Object.keys(inputSchema.properties), ['scope']);
     assert.equal(inputSchema.properties.scope.default, 'all');
+    assert.ok(inputSchema.properties.scope.enum.includes('project'));
     for (const args of [{ path: privatePath }, { scope: 'views' }, { scope: 'sequences', confirm: true }]) {
       const reply = await client.callTool({ name, arguments: args });
       assert.ok(reply.isError);
@@ -44,12 +47,16 @@ test('HTTP MCP uses desktop file dialogs and rejects paths or unsupported scopes
   for (const [name, method, args, scope] of [
     ['export_library', 'exportLibrary', {}, 'all'],
     ['import_library', 'importLibrary', { scope: 'sequences' }, 'sequences'],
+    ['export_library', 'exportLibrary', { scope: 'project' }, 'project'],
+    ['import_library', 'importLibrary', { scope: 'project' }, 'project'],
   ]) {
     const reply = await client.callTool({ name, arguments: args });
     assert.ok(!JSON.stringify(reply).includes(privatePath));
     const { message, ...result } = reply.structuredContent;
     assert.doesNotMatch(message, /[\u4e00-\u9fff]/);
-    assert.deepEqual(result, { ok: true, scope, counts, skipped: counts, renamed: counts, digest });
+    const values = scope === 'project' ? projectCounts : counts;
+    assert.deepEqual(result, { ok: true, scope, counts: values, skipped: values, renamed: values, digest,
+      ...(scope === 'project' && { staleBindings: 2 }) });
     const call = calls.shift();
     assert.equal(call.method, method);
     assert.equal(call.scope, scope);
@@ -70,6 +77,10 @@ test('library tools and bilingual help require a desktop dialog callback', async
       if (!libraryDialog) assert.equal(help.libraryUsage, undefined);
       else {
         assert.match(help.libraryUsage, /SQLite/);
+        assert.match(help.libraryUsage, /scope=project/);
+        assert.match(help.libraryUsage, /staleBindings/);
+        assert.equal(help.examples.export_library.scope, 'project');
+        assert.equal(help.examples.import_library.scope, 'project');
         assert.equal(/[\u4e00-\u9fff]/.test(help.libraryUsage), locale === 'zh-CN');
       }
     }
@@ -86,6 +97,23 @@ test('an import preview with all rows skipped reports no changes', async () => {
   assert.equal(result.scope, 'all');
   assert.deepEqual(result.skipped, counts);
   assert.equal(result.dryRun, undefined);
+});
+
+test('project imports reject missing case metadata and withhold private details', async () => {
+  const args = { scope: 'project' };
+  let result = { ...args, counts: projectCounts, digest, staleBindings: 0 };
+  const tools = createMcpTools({}, {}, 'en', undefined, {
+    libraryDialog: () => ({ ...result, path: privatePath }),
+  });
+  const tool = tools.find(tool => tool.name === 'import_library');
+  const reply = await tool.handler(args);
+  assert.equal(reply.structuredContent.staleBindings, 0);
+  for (const bad of [{ scope: 'all' }, { counts }, { renamed: counts }, { staleBindings: privatePath }]) {
+    result = { ...args, counts: projectCounts, digest, staleBindings: 0, ...bad };
+    const failure = await tool.handler(args);
+    assert.equal(failure.structuredContent.code, 'LIBRARY_IO_FAILED');
+    assert.ok(!JSON.stringify(failure).includes(privatePath));
+  }
 });
 
 test('library errors preserve cancellation and known codes without exposing file paths', async () => {
@@ -106,7 +134,7 @@ test('library errors preserve cancellation and known codes without exposing file
   await failure(() => null, 'CANCELLED');
   for (const code of ['BUSY', 'INVALID_ARGUMENT', 'LIBRARY_INVALID', 'LIBRARY_REFERENCE_MISSING', 'LIBRARY_CHANGED',
     'LIBRARY_TOO_LARGE', 'LIBRARY_FILE_EXISTS', 'LIBRARY_PATH_INVALID', 'LIBRARY_IO_FAILED',
-    'LINK_CONFLICT', 'LIMIT_REACHED', privatePath]) {
+    'TEST_CASE_CORRUPT', 'TEST_CASE_STORE_FAILED', 'LINK_CONFLICT', 'LIMIT_REACHED', privatePath]) {
     await failure(() => { throw Object.assign(new Error(privatePath), { code }); },
       code === privatePath ? 'LIBRARY_IO_FAILED' : code);
   }

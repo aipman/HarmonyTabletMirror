@@ -6,7 +6,7 @@ const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { visionError } = require('../../contracts/errors.cjs');
 
-const { sequenceTables, readSequences, insertViews, insertSequences } = require('../library/library-tables.cjs');
+const { sequenceTables, readSequences, insertViews, insertSequences, insertTestCases } = require('../library/library-tables.cjs');
 
 const applicationId = 0x46505345; // FPSE
 const fields = 'sequenceId, name, description, stepCount, revision, createdAt, updatedAt';
@@ -69,20 +69,26 @@ function openSequenceStore(file = ':memory:') {
 
   const change = run => query(() => transaction(db, run));
 
-  // Attach only the trusted working view database, never a file supplied by
-  // the user. SQLite's rollback journal commits both sets of inserts together.
-  function appendLibrary(rows, viewFile) {
-    const attach = viewFile && viewFile !== ':memory:' &&
+  // Only attach trusted working databases. The portable file is validated and
+  // closed before this transaction so its schema is never executed here.
+  function appendLibrary(rows, viewFile, caseFile) {
+    const visual = viewFile && viewFile !== ':memory:' &&
       (rows.groups.length || rows.views.length || rows.links.length);
     return query(() => {
-      if (attach) db.prepare('ATTACH DATABASE ? AS visual').run(viewFile);
+      if (visual) db.prepare('ATTACH DATABASE ? AS visual').run(viewFile);
       try {
-        transaction(db, () => {
-          if (attach) insertViews(db, rows, true);
-          if (rows.sequences.length) insertSequences(db, rows.sequences);
-        });
+        if (caseFile) db.prepare('ATTACH DATABASE ? AS cases').run(caseFile);
+        try {
+          transaction(db, () => {
+            if (visual) insertViews(db, rows, true);
+            if (rows.sequences.length) insertSequences(db, rows.sequences);
+            if (caseFile) insertTestCases(db, rows.testCases, true);
+          });
+        } finally {
+          if (caseFile) db.exec('DETACH DATABASE cases');
+        }
       } finally {
-        if (attach) db.exec('DETACH DATABASE visual');
+        if (visual) db.exec('DETACH DATABASE visual');
       }
     });
   }

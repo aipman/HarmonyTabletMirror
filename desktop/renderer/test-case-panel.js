@@ -52,6 +52,8 @@
       el(key).disabled = busy;
     }
     el('body').disabled = busy;
+    el('transfer').hidden = !catalog;
+    el('import').disabled = el('export').disabled = busy || !catalog;
     el('run').disabled = busy || !ready;
     el('record').disabled = el('selected').disabled = busy || removed;
     el('actions').hidden = !detail && !editing && !manual;
@@ -437,6 +439,31 @@
     return task(() => catalog(0))();
   }
 
+  function transferStatus({ staleBindings }, text) {
+    if (staleBindings) text += '\n' + t('有 {count} 处步骤绑定已失效，导入后仍需重新绑定。', { count: staleBindings });
+    status(text);
+  }
+
+  for (const id of ['import', 'export']) {
+    const button = el(id);
+    button.title = t('包含测试用例、视图库、已保存的步骤序列和用例绑定。执行记录不随文件迁移。');
+    button.setAttribute('aria-description', button.title);
+  }
+  el('export').onclick = task(async () => {
+    if (page !== 'catalog') return;
+    const result = await tablet.exportLibrary('project');
+    if (result) transferStatus(result, t('已导出到同一数据库。用例 {testCases} · 视图 {views} · 序列 {sequences}', result.counts));
+  });
+  el('import').onclick = task(async () => {
+    if (page !== 'catalog') return;
+    const result = await tablet.importLibrary('project');
+    if (!result) return;
+    if (!Object.values(result.counts).some(Boolean)) return transferStatus(result, t('没有需要新增的内容。'));
+    el('search').value = '';
+    await catalog(0);
+    transferStatus(result, t('已合并导入。用例 {testCases} · 视图 {views} · 序列 {sequences} · 分组 {groups} · 跳转 {links}', result.counts));
+  });
+
   el('search').placeholder = t('搜索测试用例');
   el('search').addEventListener('input', () => {
     clearTimeout(searchTimer);
@@ -510,7 +537,7 @@
     }
     if (panel.hidden) return;
     if (page === 'catalog') return task(refresh)();
-    if (selected?.caseId !== change.caseId) return;
+    if (!selected || selected.caseId !== change.caseId) return;
     if (page === 'detail' || page === 'history') return task(change.removed ? () => catalog() : refresh)();
     if (change.removed || change.revision !== selected.revision) status(t('用例已在别处修改，当前输入已保留。'), true);
   });

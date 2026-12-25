@@ -9,6 +9,17 @@
 #test-case-panel .case-bar > :is(strong, h2) { flex: 1; min-width: 0; }
 #test-case-heading { margin: 0; font-size: 14px; line-height: 1.25; overflow-wrap: anywhere; }
 #test-case-panel button { min-height: 28px; padding: 4px 7px; font-size: 12px; min-width: 0; }
+#test-case-transfer button {
+  flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+}
+#test-case-transfer svg {
+  width: 15px; height: 15px; stroke: currentColor; stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round; fill: none;
+}
+@container workspace (max-width: 230px) {
+  #test-case-transfer svg { display: none; }
+  #test-case-panel :is(#test-case-refresh, #test-case-new) { padding-inline: 3px; }
+}
 #test-case-panel :is(#test-case-back, #test-case-prev, #test-case-next) {
   min-width: 27px; padding: 0 6px; font: 19px/1 system-ui;
 }
@@ -65,6 +76,7 @@
 #test-case-actions :is(#test-case-run, #test-case-save, #test-case-record) {
   background: #a1efd7; color: #0d241d; font-weight: 650; border-color: #a1efd7;
 }
+#test-case-status { white-space: pre-line; }
 #test-case-status:empty { display: none; }
 @container workspace (max-height: 310px) {
   #test-case-body { min-height: auto; overflow: visible; }

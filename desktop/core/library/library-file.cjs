@@ -7,13 +7,20 @@ const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { visionError, signalCheck } = require('../../contracts/errors.cjs');
-const { viewTables, sequenceTables, insertViews, insertSequences, readSequences } = require('./library-tables.cjs');
+const {
+  viewTables, sequenceTables, testCaseTables, insertViews, insertSequences, insertTestCases, readSequences, readTestCases,
+} = require('./library-tables.cjs');
 
 const applicationId = 0x46504c42; // FPLB
 const maxBytes = 256 * 1024 * 1024;
 const schema = viewTables + sequenceTables + `
   CREATE TABLE library_info (scope TEXT NOT NULL, createdAt INTEGER NOT NULL) STRICT;
 `;
+// Preserve v1 for the two original exports so they still open in older clients.
+const formats = new Map([
+  [1, { schema, scopes: ['all', 'sequences'] }],
+  [2, { schema: schema + testCaseTables, scopes: ['project'] }],
+]);
 const invalid = () => visionError('LIBRARY_INVALID', '请选择氛围测试导出的有效数据库文件');
 const tooLarge = () => visionError('LIBRARY_TOO_LARGE', '数据库文件超过导入导出大小限制');
 const pathError = () => visionError('LIBRARY_PATH_INVALID', '请选择其他数据库文件位置');
@@ -28,50 +35,55 @@ async function checksum(file, signal) {
 function writeDatabase(file, data, scope) {
   const db = new DatabaseSync(file);
   try {
-    db.exec(`PRAGMA foreign_keys = ON; PRAGMA application_id = ${applicationId}; PRAGMA user_version = 1;`);
-    db.exec('BEGIN IMMEDIATE;' + schema);
+    const version = scope === 'project' ? 2 : 1;
+    db.exec(`PRAGMA foreign_keys = ON; PRAGMA application_id = ${applicationId}; PRAGMA user_version = ${version};`);
+    db.exec('BEGIN IMMEDIATE;' + formats.get(version).schema);
     db.prepare('INSERT INTO library_info VALUES (?, ?)').run(scope, Date.now());
     insertViews(db, data);
     insertSequences(db, data.sequences);
+    if (version === 2) insertTestCases(db, data.testCases);
     db.exec('COMMIT');
   } finally {
     db.close();
   }
 }
 
-// Verify the exact v1 schema before issuing any queries against a supplied table.
+// Verify the exact versioned schema before issuing any queries against a supplied table.
 // Never execute schema text taken from the portable database.
 function schemaRows(db) {
   return db.prepare('SELECT type, name, sql FROM sqlite_schema ORDER BY type, name').all();
 }
-let knownSchema;
 function verifyDatabase(db) {
   db.exec('PRAGMA trusted_schema = OFF; PRAGMA query_only = ON; PRAGMA cell_size_check = ON');
-  if (db.prepare('PRAGMA application_id').get().application_id !== applicationId ||
-      db.prepare('PRAGMA user_version').get().user_version !== 1) throw invalid();
-  if (!knownSchema) {
+  const version = db.prepare('PRAGMA user_version').get().user_version;
+  const format = formats.get(version);
+  if (db.prepare('PRAGMA application_id').get().application_id !== applicationId || !format) throw invalid();
+  if (!format.expected) {
     const model = new DatabaseSync(':memory:');
     try {
-      model.exec(schema);
-      knownSchema = JSON.stringify(schemaRows(model));
+      model.exec(format.schema);
+      format.expected = JSON.stringify(schemaRows(model));
     } finally { model.close(); }
   }
-  if (JSON.stringify(schemaRows(db)) !== knownSchema) throw invalid();
+  if (JSON.stringify(schemaRows(db)) !== format.expected) throw invalid();
   let remaining = 100_000;
-  for (const table of ['views', 'view_groups', 'view_links', 'view_features', 'sequences']) {
+  const tables = ['views', 'view_groups', 'view_links', 'view_features', 'sequences'];
+  if (version === 2) tables.push('test_cases');
+  for (const table of tables) {
     remaining -= db.prepare('SELECT COUNT(*) AS n FROM ' + table).get().n;
     if (remaining < 0) throw tooLarge();
   }
   const info = db.prepare('SELECT scope FROM library_info LIMIT 2').all();
-  if (info.length !== 1 || !['all', 'sequences'].includes(info[0].scope) ||
+  if (info.length !== 1 || !format.scopes.includes(info[0].scope) ||
       db.prepare('PRAGMA quick_check(1)').get().quick_check !== 'ok' ||
       db.prepare('PRAGMA foreign_key_check').get()) throw invalid();
+  return version;
 }
 
 function readDatabase(file) {
   const db = new DatabaseSync(file, { readOnly: true, allowExtension: false });
   try {
-    verifyDatabase(db);
+    const version = verifyDatabase(db);
     function parse(row, key) {
       const payload = JSON.parse(row.payload);
       if (typeof row.id !== 'string' || payload?.[key] !== row.id) throw invalid();
@@ -90,7 +102,10 @@ function readDatabase(file) {
     for (const row of db.prepare('SELECT * FROM view_features ORDER BY rowid').iterate()) {
       features.get(row.view_id).push(parse(row, 'featureId'));
     }
-    return { groups: all('view_groups', 'groupId'), views, links: all('view_links', 'linkId'), sequences: readSequences(db) };
+    return {
+      groups: all('view_groups', 'groupId'), views, links: all('view_links', 'linkId'), sequences: readSequences(db),
+      ...(version === 2 && { testCases: readTestCases(db) }),
+    };
   } finally { db.close(); }
 }
 

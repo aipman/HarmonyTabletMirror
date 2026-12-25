@@ -123,7 +123,8 @@
     '数据库导入导出参数无效': 'Invalid database import or export settings.',
     '导入文件中的视图或步骤数据无效': 'The imported views or sequences are invalid.',
     '导入文件中的视图、特征或跳转引用不完整': 'The database is missing a referenced view, feature or transition.',
-    '导入后数据量超出视图库或步骤库上限': 'Import would exceed the view or sequence library limit.',
+    '导入后数据量超出视图库、步骤库或用例库上限': 'Import would exceed the view, sequence or test case library limit.',
+    '导入文件中的测试用例数据无效': 'The file contains invalid test case data.',
     '请选择氛围测试导出的有效数据库文件': 'Select a valid database exported by Vibe Testing.',
     '数据库文件超过导入导出大小限制': 'The database exceeds the transfer size limit.',
     '请选择其他数据库文件位置': 'Choose a different database location.',
@@ -910,6 +911,18 @@
     '导出数据库': 'Export database',
     '导入数据库': 'Import database',
     '导出视图和步骤': 'Export views and steps',
+    '总导出': 'Export all',
+    '总导入': 'Import all',
+    '包含测试用例、视图库、已保存的步骤序列和用例绑定。执行记录不随文件迁移。':
+      'Includes test cases, views, saved sequences and case bindings. Run history stays on the original computer.',
+    '有 {count} 处步骤绑定已失效，导入后仍需重新绑定。':
+      'Rebind the affected steps after import ({count}).',
+    '用例 {testCases} · 分组 {groups} · 视图 {views} · 跳转 {links} · 序列 {sequences}':
+      'Cases {testCases} · Groups {groups} · Views {views} · Links {links} · Sequences {sequences}',
+    '已导出到同一数据库。用例 {testCases} · 视图 {views} · 序列 {sequences}':
+      'Exported to one database. Cases {testCases} · Views {views} · Sequences {sequences}',
+    '已合并导入。用例 {testCases} · 视图 {views} · 序列 {sequences} · 分组 {groups} · 跳转 {links}':
+      'Merged. Cases {testCases} · Views {views} · Sequences {sequences} · Groups {groups} · Links {links}',
     '导入视图和步骤': 'Import views and steps',
     '导出步骤': 'Export steps',
     '导入步骤': 'Import steps',

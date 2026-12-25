@@ -50,7 +50,7 @@ function createMirrorApi({
   testCaseFile ??= file && file !== ':memory:' ? path.join(path.dirname(file), 'test-cases.sqlite') : undefined;
   const testCases = createTestCaseService({ file: testCaseFile, sequences, onChanged: onTestCaseChanged });
   const library = require('./library/library-service.cjs').createLibraryService({
-    views, sequences, file, sequenceFile, testCaseFile,
+    views, sequences, testCases, file, sequenceFile, testCaseFile,
   });
   const selection = createUserSelection({ view: views.call, sequence: sequences.call, testCase: testCases.call });
 

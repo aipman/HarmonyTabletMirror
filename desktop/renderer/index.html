@@ -107,6 +107,16 @@
           <button type="button" id="test-case-refresh" data-i18n>刷新</button>
           <button type="button" id="test-case-new" data-i18n>新建用例</button>
         </div>
+        <div class="case-bar" id="test-case-transfer">
+          <button type="button" id="test-case-import">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15v5h16v-5M12 3v12m-5-5 5 5 5-5"/></svg>
+            <span data-i18n>总导入</span>
+          </button>
+          <button type="button" id="test-case-export">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15v5h16v-5M12 3v12M7 8l5-5 5 5"/></svg>
+            <span data-i18n>总导出</span>
+          </button>
+        </div>
         <input id="test-case-search" type="search" maxlength="200" aria-label="搜索测试用例" data-i18n-aria>
         <button type="button" id="test-case-selected" hidden data-reference-target="true"></button>
         <fieldset id="test-case-body">

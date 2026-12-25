@@ -60,17 +60,21 @@ function testCaseExamples(locale) {
   };
 }
 
-const libraryOptions = z.strictObject({ scope: libraryScope.default('all') });
 const count = z.number().int().nonnegative();
-const libraryCounts = z.object({ groups: count, views: count, links: count, sequences: count });
 // Project the desktop response onto public metadata only, including nested counts.
-const libraryResult = z.object({
-  scope: libraryScope, counts: libraryCounts, skipped: libraryCounts.optional(),
-  renamed: libraryCounts.optional(), digest: z.string().regex(/^[a-f0-9]{64}$/i),
-});
+const libraryResults = new Map(libraryScope.options.map(scope => {
+  const project = scope === 'project';
+  const counts = z.object({
+    groups: count, views: count, links: count, sequences: count, ...(project && { testCases: count }),
+  });
+  return [scope, z.object({
+    scope: z.literal(scope), counts, skipped: counts.optional(), renamed: counts.optional(),
+    digest: z.string().regex(/^[a-f0-9]{64}$/i), ...(project && { staleBindings: count }),
+  })];
+}));
 const libraryErrors = new Set(['BUSY', 'INVALID_ARGUMENT', 'LIBRARY_INVALID', 'LIBRARY_REFERENCE_MISSING', 'LIBRARY_CHANGED',
   'LIBRARY_TOO_LARGE', 'LIBRARY_FILE_EXISTS', 'LIBRARY_PATH_INVALID', 'LIBRARY_IO_FAILED',
-  'LINK_CONFLICT', 'LIMIT_REACHED']);
+  'TEST_CASE_CORRUPT', 'TEST_CASE_STORE_FAILED', 'LINK_CONFLICT', 'LIMIT_REACHED']);
 
 function resourceLink(artifact) {
   return {
@@ -136,6 +140,9 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
   const hasTestCases = Object.hasOwn(actions, 'testCase') && typeof actions.testCase === 'function';
   const hasVideoOutput = Object.hasOwn(actions, 'videoOutput') && typeof actions.videoOutput === 'function';
   const hasLibraryDialog = typeof libraryDialog === 'function';
+  const libraryScopes = locale === 'en'
+    ? 'scope=project includes test cases and bindings, views and sequences without run history. scope=all (default) includes views and sequences only. scope=sequences includes sequences and the views they depend on.'
+    : 'scope=project 总导出或总导入测试用例、绑定、视图库和步骤，不含执行记录。默认 scope=all 仅包含视图库和步骤。scope=sequences 包含步骤及其依赖的视图。';
   // The device provider stays fixed for the lifetime of the MCP server.
   const provider = hasHost ? actions.listPlugins().activeDevice : 'harmony.usb';
   const harmony = provider === 'harmony.usb';
@@ -243,8 +250,8 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
       }),
       ...(hasLibraryDialog && {
         libraryUsage: locale === 'en'
-          ? 'Use export_library or import_library for a single SQLite file. With scope=all (default), include views and sequences. With scope=sequences, include sequences and their view dependencies. The user selects the file on the desktop and confirms a preview before merging. Never send a file path.'
-          : '用 export_library 导出或 import_library 导入单个 SQLite 文件。默认 scope=all 包含视图库和步骤，scope=sequences 包含步骤及其依赖的视图。由用户在桌面端选择文件，导入时预览并确认后合并。请勿传文件路径。',
+          ? 'Use export_library or import_library for a single SQLite file. ' + libraryScopes + ' For projects, staleBindings counts invalid sequence bindings. Review these before running cases. The user selects the file on the desktop and confirms a preview before merging. Never send a file path.'
+          : '用 export_library 导出或 import_library 导入单个 SQLite 文件。' + libraryScopes + '总导出和总导入返回 staleBindings 失效绑定数，执行前应核对并重新绑定。由用户在桌面端选择文件，导入时预览并确认后合并。请勿传文件路径。',
       }),
       ...(hasTestCases && {
         testCases: locale === 'en'
@@ -279,8 +286,8 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
           video_output_set_monitor: { volume: 60, muted: false },
         }),
         ...(hasLibraryDialog && {
-          export_library: { scope: 'all' },
-          import_library: { scope: 'sequences' },
+          export_library: { scope: 'project' },
+          import_library: { scope: 'project' },
         }),
         ...(hasSequences && sequenceExamples(locale)),
         ...(hasTestCases && testCaseExamples(locale)),
@@ -405,13 +412,14 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
 
   if (hasLibraryDialog) {
     const en = locale === 'en';
+    const libraryOptions = z.strictObject({ scope: libraryScope.default('all').describe(libraryScopes) });
     async function transfer(method, args, signal) {
       const options = libraryOptions.safeParse(args);
       if (!options.success) throw visionError('INVALID_ARGUMENT', en ? 'Invalid library scope.' : '导入导出范围无效。');
       let result;
       try {
         result = await libraryDialog(method, options.data.scope, signal);
-        if (result !== null) result = libraryResult.parse(result);
+        if (result !== null) result = libraryResults.get(options.data.scope).parse(result);
       } catch (error) {
         if (signal?.aborted || error?.code === 'CANCELLED') throw visionError('CANCELLED', '操作已取消。');
         const code = libraryErrors.has(error?.code) ? error.code : 'LIBRARY_IO_FAILED';
@@ -425,11 +433,11 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
       return reply(en ? 'Library merged.' : '已导入并合并。', result);
     }
     const exportDescription = en
-      ? 'Export views and sequences or only sequences with their dependencies to a desktop-selected SQLite file.'
-      : '在桌面端选择 SQLite 文件，导出视图库和步骤，或仅导出步骤及其依赖。';
+      ? 'Export to a single desktop-selected SQLite file. Set scope=project to include test cases with views and sequences.'
+      : '在桌面端选择单个 SQLite 文件。总导出用 scope=project，包含测试用例、视图库和步骤。';
     const importDescription = en
-      ? 'Merge views and sequences or only sequences with dependencies from SQLite after desktop preview and confirmation.'
-      : '在桌面端选择 SQLite 文件，预览并确认后合并视图库和步骤，或仅合并步骤及其依赖。';
+      ? 'Merge a SQLite file after desktop preview and confirmation. Use scope=project for cases, views and sequences. Check staleBindings before running.'
+      : '在桌面端选择 SQLite 文件，预览并确认后合并。总导入用 scope=project，包含测试用例、视图库和步骤。执行前检查 staleBindings。';
     add('export_library', exportDescription, libraryOptions, (args, signal) => transfer('exportLibrary', args, signal));
     add('import_library', importDescription, libraryOptions, (args, signal) => transfer('importLibrary', args, signal));
   }

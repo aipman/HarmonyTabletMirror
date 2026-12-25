@@ -17,6 +17,8 @@ test('the preload bridge passes only the chosen scope to the main process', asyn
   runInNewContext(preload, { require: () => ({ contextBridge, ipcRenderer }), process });
   assert.deepEqual(bridge.exportLibrary('all', 'arbitrary.sqlite'), ['export-library', 'all']);
   assert.deepEqual(bridge.importLibrary('sequences', { dryRun: false }), ['import-library', 'sequences']);
+  assert.deepEqual(bridge.exportLibrary('project', 'arbitrary.sqlite'), ['export-library', 'project']);
+  assert.deepEqual(bridge.importLibrary('project', { dryRun: false }), ['import-library', 'project']);
 });
 
 async function fixture(t, locale = 'en') {
@@ -43,10 +45,12 @@ async function fixture(t, locale = 'en') {
   state.counts = { groups: 1, views: 3, links: 2, sequences: 4 };
   const library = async (name, args) => {
     state.calls.push([name, args]);
+    const cases = count => args.scope === 'project' ? { testCases: count } : {};
     return {
       ...args, counts: state.counts, digest: 'a'.repeat(64),
-      skipped: { groups: 0, views: 7, links: 0, sequences: 0 },
-      renamed: { groups: 0, views: 0, links: 0, sequences: 5 },
+      ...(args.scope === 'project' && { staleBindings: state.staleBindings }),
+      skipped: { groups: 0, views: 7, links: 0, sequences: 0, ...cases(6) },
+      renamed: { groups: 0, views: 0, links: 0, sequences: 5, ...cases(9) },
     };
   };
   const deps = { dialog, window: {}, userData, t: translator(locale), library };
@@ -84,6 +88,38 @@ test('reject untrusted scopes, unintended extensions and user data paths before 
   state.path = path.join(alias, 'step-sequences.sqlite');
   await assert.rejects(state.run('exportLibrary', 'sequences'));
   assert.equal(state.calls.length, 0);
+});
+
+test('project export and import include test cases in one database, with confirmation for case-only changes', async t => {
+  for (const locale of ['zh-CN', 'en']) {
+    const { state } = await fixture(t, locale);
+    state.counts = { ...state.counts, testCases: 60 };
+    state.staleBindings = 13;
+    const written = await state.run('exportLibrary', 'project');
+    assert.equal(written.counts.testCases, 60);
+    assert.equal(written.staleBindings, 13);
+    assert.equal(state.save.defaultPath, 'VibeTesting-project.sqlite');
+    assert.match(state.save.message, locale === 'en' ? /run history/i : /执行记录/);
+    assert.equal(written.filePath, undefined);
+    state.counts = { groups: 0, views: 0, links: 0, sequences: 0, testCases: 12 };
+    const imported = await state.run('importLibrary', 'project');
+    assert.equal(imported.counts.testCases, 12);
+    assert.equal(imported.staleBindings, 13);
+    assert.equal(imported.filePath, undefined);
+    assert.equal(state.open.message, state.save.message);
+    assert.equal(state.calls.length, 3);
+    assert.ok(state.calls.every(([, args]) => args.scope === 'project'));
+    assert.equal(state.calls[2][1].digest, 'a'.repeat(64));
+    const { detail, defaultId, cancelId } = state.confirmation;
+    assert.equal(defaultId, cancelId);
+    assert.match(detail, locale === 'en' ? /Cases 12.*Cases 6.*Cases 9/is : /用例 12.*用例 6.*用例 9/s);
+    assert.equal(/[\u4e00-\u9fff]/.test(detail), locale === 'zh-CN');
+    assert.match(detail, /13/);
+    state.staleBindings = 0;
+    const retry = await state.run('importLibrary', 'project');
+    assert.equal(retry.staleBindings, 0);
+    assert.equal(state.confirmation.detail.split('\n').length, detail.split('\n').length - 1);
+  }
 });
 
 test('preview additions, duplicates and conflicts before committing exactly the confirmed digest', async t => {

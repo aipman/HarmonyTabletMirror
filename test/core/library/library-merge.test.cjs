@@ -2,7 +2,8 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { validateLibrary, selectLibrary, mergeLibrary } = require('../../../desktop/core/library/library-merge.cjs');
+const { validateLibrary, selectLibrary, mergeLibrary, countStaleBindings } =
+  require('../../../desktop/core/library/library-merge.cjs');
 
 const empty = () => ({ groups: [], views: [], links: [], sequences: [] });
 const region = { x: 0.4, y: 0.2, width: 0.1, height: 0.1 };
@@ -30,6 +31,156 @@ function source() {
     sequences: [sequence([{ type: 'recognize_view', viewId: 'home', timeoutMs: 0 }, { type: 'execute_step', linkId: 'open' }])],
   };
 }
+
+function project() {
+  return { ...source(), testCases: [{
+    caseId: 'case', title: 'Check menu', revision: 2, stepCount: 2, automatedCount: 1,
+    createdAt: 21, updatedAt: 38, preconditions: 'Sign in', postconditions: 'Stay signed in',
+    steps: [
+      { action: 'Open settings', expectedResult: 'Settings', sequenceId: 'test', sequenceRevision: 4 },
+      { action: 'Review the label', expectedResult: 'English' },
+    ],
+  }] };
+}
+
+test('project scope includes manual and linked case steps without changing the two legacy scopes', () => {
+  const data = project();
+  assert.deepEqual(validateLibrary(selectLibrary(data, 'project')), data);
+  assert.deepEqual(selectLibrary(source(), 'project'), { ...source(), testCases: [] });
+  for (const scope of ['all', 'sequences']) {
+    const incoming = selectLibrary(data, scope);
+    assert.deepEqual(incoming, source());
+    const merged = mergeLibrary(data, incoming);
+    assert.equal(Object.hasOwn(merged.counts, 'testCases'), false);
+    assert.deepEqual(merged.data, source());
+  }
+  assert.equal(countStaleBindings(data), 0);
+  assert.equal(countStaleBindings(source()), 0);
+});
+
+test('project merge rewrites IDs all the way from a changed view to its linked case and is idempotent', () => {
+  const local = project(), incoming = project();
+  incoming.views[0].description = 'Updated';
+  const snapshot = structuredClone(incoming);
+  const preview = mergeLibrary(local, incoming);
+  assert.deepEqual(mergeLibrary(local, incoming), preview);
+  assert.deepEqual(incoming, snapshot);
+  assert.deepEqual(local, project());
+  assert.equal(preview.counts.testCases, 1);
+  assert.equal(preview.renamed.testCases, 1);
+  const { data } = preview;
+  const copy = data.testCases[1];
+  assert.notEqual(copy.caseId, 'case');
+  assert.equal(copy.title, 'Check menu (2)');
+  assert.equal(copy.steps[0].sequenceId, data.sequences[1].sequenceId);
+  assert.notEqual(copy.steps[0].sequenceId, 'test');
+  assert.equal(data.sequences[1].steps[0].viewId, data.views[2].viewId);
+  assert.deepEqual(copy.steps[1], incoming.testCases[0].steps[1]);
+  assert.deepEqual(validateLibrary(data), data);
+  const again = mergeLibrary(data, incoming);
+  assert.deepEqual(again.data, data);
+  assert.equal(again.skipped.testCases, 1);
+});
+
+test('equivalent local sequences keep their actual revision when a case is linked or deduplicated', () => {
+  const local = project(), incoming = project();
+  Object.assign(local.sequences[0], { sequenceId: 'existing', revision: 17 });
+  Object.assign(local.testCases[0].steps[0], { sequenceId: 'existing', sequenceRevision: 17 });
+  Object.assign(local.testCases[0], { caseId: 'local', revision: 6, updatedAt: 50 });
+  const reused = mergeLibrary(local, incoming);
+  assert.deepEqual(reused.data, local);
+  assert.equal(reused.skipped.testCases, 1);
+  local.testCases.length = 0;
+  const inserted = mergeLibrary(local, incoming).data;
+  assert.equal(inserted.testCases[0].steps[0].sequenceId, 'existing');
+  assert.equal(inserted.testCases[0].steps[0].sequenceRevision, 17);
+  assert.equal(countStaleBindings(inserted), 0);
+});
+
+test('a deleted sequence cannot be revived by importing its old ID in any scope', () => {
+  const local = project();
+  local.sequences.length = 0;
+  assert.equal(countStaleBindings(validateLibrary(local)), 1);
+  for (const scope of ['all', 'sequences', 'project']) {
+    const { data } = mergeLibrary(local, selectLibrary(project(), scope));
+    assert.notEqual(data.sequences[0].sequenceId, 'test');
+    if (scope === 'project') {
+      assert.equal(data.testCases[0].steps[0].sequenceId, 'test');
+      assert.equal(data.testCases[1].steps[0].sequenceId, data.sequences[0].sequenceId);
+      assert.equal(countStaleBindings(data), 1);
+    }
+  }
+});
+
+test('deleted and outdated source bindings stay non-executable even if a local revision matches', () => {
+  for (const deleted of [true, false]) {
+    const local = source(), data = project();
+    if (deleted) data.sequences.length = 0;
+    else data.sequences[0].revision++;
+    const imported = validateLibrary(data);
+    assert.equal(countStaleBindings(imported), 1);
+    const unchanged = mergeLibrary(empty(), imported);
+    assert.deepEqual(unchanged.data, data);
+    const first = mergeLibrary(local, imported);
+    assert.equal(countStaleBindings(first.data), 1);
+    const step = first.data.testCases[0].steps[0];
+    assert.notEqual(step.sequenceId, 'test');
+    assert.equal(step.sequenceRevision, 4);
+    assert.deepEqual(mergeLibrary(first.data, imported).data, first.data);
+  }
+});
+
+test('old pins follow a remapped sequence only when its revision has already advanced past them', () => {
+  const local = source(), incoming = project();
+  incoming.sequences[0].revision = 7;
+  Object.assign(local.sequences[0], { sequenceId: 'same', revision: 5 });
+  const newer = mergeLibrary(local, incoming).data;
+  assert.equal(newer.testCases[0].steps[0].sequenceId, 'same');
+  assert.equal(newer.testCases[0].steps[0].sequenceRevision, 4);
+  assert.equal(countStaleBindings(newer), 1);
+  local.sequences[0].revision = 3;
+  const older = mergeLibrary(local, incoming).data;
+  assert.equal(older.testCases[0].steps[0].sequenceId, 'test');
+  assert.equal(older.testCases[0].steps[0].sequenceRevision, 4);
+  assert.equal(countStaleBindings(older), 1);
+});
+
+test('manual cases remain independent and collision suffixes respect the title length limit', () => {
+  const incoming = project();
+  const entry = incoming.testCases[0];
+  entry.title = 'x'.repeat(150) + '🎨'.repeat(5);
+  entry.steps.shift();
+  entry.stepCount = 1;
+  entry.automatedCount = 0;
+  const local = structuredClone(incoming);
+  entry.preconditions = 'Sign out';
+  const merged = mergeLibrary(local, incoming);
+  const copy = merged.data.testCases[1];
+  assert.equal(copy.title, 'x'.repeat(150) + ' (2)');
+  assert.equal(copy.preconditions, 'Sign out');
+  assert.equal(copy.automatedCount, 0);
+  assert.deepEqual(copy.steps, entry.steps);
+  assert.deepEqual(validateLibrary(merged.data), merged.data);
+  assert.deepEqual(mergeLibrary(merged.data, incoming).data, merged.data);
+});
+
+test('invalid definitions and bindings that bypass normal case save rules are refused', () => {
+  for (const change of [
+    (c, d) => d.testCases.push(c),
+    c => { c.stepCount = 3; },
+    c => { c.automatedCount = 2; },
+    c => { c.steps[0].expectedResult = ''; },
+    c => { delete c.steps[0].sequenceRevision; },
+    c => { c.steps[0].unexpected = {}; },
+    (c, d) => { d.sequences[0].steps[1] = { type: 'wait', durationMs: 1 }; },
+    (c, d) => { d.sequences[0].steps[1] = { type: 'recognize_view', timeoutMs: 0 }; },
+    c => { c.steps = Array(65).fill(c.steps[0]); c.stepCount = c.automatedCount = 65; },
+  ]) {
+    const sample = project();
+    change(sample.testCases[0], sample);
+    assert.throws(() => validateLibrary(sample), { code: 'LIBRARY_INVALID' }, change.toString());
+  }
+});
 
 test('selects only steps and the closure of their references across applications', () => {
   const data = source();

@@ -5,13 +5,17 @@ const { z } = require('zod');
 const { visionError } = require('../../contracts/errors.cjs');
 const { viewSchemas, region } = require('../../contracts/view-contract.cjs');
 const { sequenceSchemas } = require('../../contracts/sequence-contract.cjs');
+const { testCaseSchemas } = require('../../contracts/test-case-contract.cjs');
+const { checkBoundSequence } = require('../test-cases/test-case-rules.cjs');
 const { maxViewsPerApp, maxFeaturesPerView, validateTransition, sameLinkSlot } = require('../views/view-rules.cjs');
 
 const tables = ['groups', 'views', 'links', 'sequences'];
-const counters = () => ({ groups: 0, views: 0, links: 0, sequences: 0 });
+const projectTables = [...tables, 'testCases'];
+const tablesFor = data => data && Object.hasOwn(data, 'testCases') ? projectTables : tables;
+const counters = keys => Object.fromEntries(keys.map(key => [key, 0]));
 const invalid = () => { throw visionError('LIBRARY_INVALID', '导入文件中的视图或步骤数据无效'); };
 const missing = () => { throw visionError('LIBRARY_REFERENCE_MISSING', '导入文件中的视图、特征或跳转引用不完整'); };
-const limit = () => { throw visionError('LIMIT_REACHED', '导入后数据量超出视图库或步骤库上限'); };
+const limit = () => { throw visionError('LIMIT_REACHED', '导入后数据量超出视图库、步骤库或用例库上限'); };
 
 const id = viewSchemas.getViewDetails.shape.viewId;
 const featureSchema = viewSchemas.createViewFeature.shape.feature.safeExtend({
@@ -26,6 +30,11 @@ const schemas = {
   links: viewSchemas.linkViews.extend({ linkId: id }),
   sequences: sequenceSchemas.saveSequence.extend({
     sequenceId: id, revision: z.number().int().positive(), stepCount: z.number().int().positive(),
+    createdAt: timestamp, updatedAt: timestamp,
+  }),
+  testCases: testCaseSchemas.saveTestCase.safeExtend({
+    ...testCaseSchemas.removeTestCase.shape,
+    stepCount: z.number().int().positive(), automatedCount: z.number().int().nonnegative(),
     createdAt: timestamp, updatedAt: timestamp,
   }),
 };
@@ -60,7 +69,7 @@ function validateSignature({ kind, signature, params }) {
 
 function checkLimits(data) {
   let count = 0;
-  for (const key of tables) {
+  for (const key of tablesFor(data)) {
     if (!Array.isArray(data?.[key])) invalid();
     count += data[key].length;
   }
@@ -100,9 +109,42 @@ function linkIndex() {
   };
 }
 
+// Older bindings may point to a deleted or modified sequence. Preserve them
+// as unresolved, and apply the normal save rules to each executable binding.
+function validateCases(rows, sequences) {
+  try {
+    const cases = rows.map(row => schemas.testCases.parse(row));
+    indexBy(cases, 'caseId');
+    for (const { steps, stepCount, automatedCount } of cases) {
+      if (stepCount !== steps.length || steps.filter(s => s.sequenceId).length !== automatedCount) invalid();
+      let count = 0;
+      for (const step of steps) {
+        if (!step.sequenceId) continue;
+        const target = sequences.get(step.sequenceId);
+        if (target?.revision === step.sequenceRevision) count = checkBoundSequence(target.steps, count);
+      }
+    }
+    return cases;
+  } catch {
+    throw visionError('LIBRARY_INVALID', '导入文件中的测试用例数据无效');
+  }
+}
+
+function countStaleBindings(data) {
+  if (!data.testCases?.length) return 0;
+  const sequences = indexBy(data.sequences, 'sequenceId');
+  let count = 0;
+  for (const { steps } of data.testCases) {
+    for (const step of steps) {
+      if (step.sequenceId && sequences.get(step.sequenceId)?.revision !== step.sequenceRevision) count++;
+    }
+  }
+  return count;
+}
+
 function validateLibrary(input) {
   checkLimits(input);
-  if (Object.keys(input).some(key => !tables.includes(key))) invalid();
+  if (Object.keys(input).some(key => !projectTables.includes(key))) invalid();
   const data = {};
   try {
     for (const key of tables) data[key] = input[key].map(row => schemas[key].parse(row));
@@ -116,7 +158,7 @@ function validateLibrary(input) {
   const groups = indexBy(data.groups, 'groupId');
   const views = indexBy(data.views, 'viewId');
   const links = indexBy(data.links, 'linkId');
-  indexBy(data.sequences, 'sequenceId');
+  const sequences = indexBy(data.sequences, 'sequenceId');
   const featureIds = new Set();
   for (const view of data.views) {
     if (view.groupId && groups.get(view.groupId)?.appId !== view.appId) missing();
@@ -143,11 +185,13 @@ function validateLibrary(input) {
       if ((step.viewId && !views.has(step.viewId)) || (step.linkId && !links.get(step.linkId)?.targetId)) missing();
     }
   }
+  if (input.testCases) data.testCases = validateCases(input.testCases, sequences);
   return data;
 }
 
 function selectLibrary(data, scope) {
-  if (scope === 'all') return data;
+  if (scope === 'project') return { testCases: [], ...data };
+  if (scope === 'all') return Object.fromEntries(tables.map(key => [key, data[key]]));
   if (scope !== 'sequences') invalid();
   const linkIds = new Set(), viewIds = new Set();
   let allViews = false;
@@ -193,6 +237,10 @@ function sequenceContent({ description, steps }) {
   return { description, steps };
 }
 
+function caseContent({ preconditions, postconditions, steps }) {
+  return { preconditions, postconditions, steps };
+}
+
 // Match persisted JSON semantics across process boundaries. Object property
 // order and optional fields omitted during serialization are not differences.
 function fingerprint(value) {
@@ -203,8 +251,8 @@ function fingerprint(value) {
   return createHash('sha256').update(json).digest('hex');
 }
 
-function nameIndex(rows, incoming, content, maxLength) {
-  const key = (row, name = row.name) => JSON.stringify([row.appId, name]);
+function nameIndex(rows, incoming, content, maxLength, field = 'name') {
+  const key = (row, name = row[field]) => JSON.stringify([row.appId, name]);
   const reserved = new Set(incoming.map(row => key(row)));
   const occupied = new Set(), exact = new Map(), aliases = new Map(), next = new Map();
   function register(row) {
@@ -212,15 +260,15 @@ function nameIndex(rows, incoming, content, maxLength) {
     const digest = fingerprint(content(row));
     occupied.add(id);
     exact.set(id + digest, row);
-    const alias = /^(.*) \([1-9][0-9]*\)$/s.exec(row.name);
+    const alias = /^(.*) \([1-9][0-9]*\)$/s.exec(row[field]);
     if (alias && !reserved.has(id)) aliases.set(key(row, alias[1]) + digest, row);
   }
   rows.forEach(register);
   function find(row) {
     const id = key(row);
-    if (!occupied.has(id)) return { name: row.name };
+    if (!occupied.has(id)) return { name: row[field] };
     // Leave room for ' (100000)' without splitting a surrogate pair.
-    const stem = row.name.slice(0, maxLength - 9).replace(/[\uD800-\uDBFF]$/, '');
+    const stem = row[field].slice(0, maxLength - 9).replace(/[\uD800-\uDBFF]$/, '');
     const prefix = key(row, stem);
     const digest = fingerprint(content(row));
     const existing = exact.get(id + digest) ?? aliases.get(prefix + digest);
@@ -235,9 +283,30 @@ function nameIndex(rows, incoming, content, maxLength) {
   return { register, find };
 }
 
+function remapBinding(step, mappings, sequenceIds) {
+  if (!step.sequenceId) return step;
+  const mapping = mappings.get(step.sequenceId);
+  if (mapping) {
+    const { originalRevision, target } = mapping;
+    if (originalRevision === step.sequenceRevision) {
+      return { ...step, sequenceId: target.sequenceId, sequenceRevision: target.revision };
+    }
+    // Only a strictly older revision is guaranteed to stay stale after edits.
+    if (step.sequenceRevision < target.revision) return { ...step, sequenceId: target.sequenceId };
+  }
+  if (!sequenceIds.has(step.sequenceId)) return step;
+  // An unrelated local sequence may have the same ID and revision, now
+  // or in the future. Keep a stable orphan ID across preview and re-import.
+  let n = 0, sequenceId;
+  do { sequenceId = 'missing-' + fingerprint([step.sequenceId, step.sequenceRevision, n++]); }
+  while (sequenceIds.has(sequenceId));
+  return { ...step, sequenceId };
+}
+
 function mergeLibrary(current, incoming) {
-  const data = Object.fromEntries(tables.map(key => [key, [...current[key]]]));
-  const counts = counters(), skipped = counters(), renamed = counters();
+  const keys = tablesFor(incoming);
+  const data = Object.fromEntries(keys.map(key => [key, [...(current[key] ?? [])]]));
+  const counts = counters(keys), skipped = counters(keys), renamed = counters(keys);
   const renameIds = { groups: new Map(), views: new Map(), links: new Map() };
   const used = {
     groups: new Set(data.groups.map(g => g.groupId)), views: new Set(data.views.map(v => v.viewId)),
@@ -251,6 +320,9 @@ function mergeLibrary(current, incoming) {
       if (step.viewId) used.views.add(step.viewId);
       if (step.linkId) used.links.add(step.linkId);
     }
+  }
+  for (const { steps } of current.testCases ?? []) {
+    for (const step of steps) if (step.sequenceId) used.sequences.add(step.sequenceId);
   }
   const add = (key, row) => {
     data[key].push(row);
@@ -304,6 +376,7 @@ function mergeLibrary(current, incoming) {
     renameIds.links.set(item.linkId, existing?.linkId ?? link.linkId);
   }
   const sequences = nameIndex(data.sequences, incoming.sequences, sequenceContent, 80);
+  const bindings = new Map();
   for (const item of incoming.sequences) {
     const steps = item.steps.map(step => ({ ...step,
       ...(step.linkId && { linkId: renameIds.links.get(step.linkId) }),
@@ -311,6 +384,7 @@ function mergeLibrary(current, incoming) {
     }));
     const { existing, name } = sequences.find({ ...item, steps });
     if (existing) {
+      bindings.set(item.sequenceId, { originalRevision: item.revision, target: existing });
       skipped.sequences++;
       continue;
     }
@@ -318,9 +392,27 @@ function mergeLibrary(current, incoming) {
     const copy = { ...item, name, steps, sequenceId: reserveId(used.sequences, item.sequenceId) };
     add('sequences', copy);
     sequences.register(copy);
+    bindings.set(item.sequenceId, { originalRevision: item.revision, target: copy });
+  }
+  if (incoming.testCases?.length) {
+    const sequenceIds = new Set(data.sequences.map(s => s.sequenceId));
+    const caseIds = new Set(data.testCases.map(c => c.caseId));
+    const cases = nameIndex(data.testCases, incoming.testCases, caseContent, 160, 'title');
+    for (const item of incoming.testCases) {
+      const steps = item.steps.map(step => remapBinding(step, bindings, sequenceIds));
+      const { existing, name: title } = cases.find({ ...item, steps });
+      if (existing) {
+        skipped.testCases++;
+        continue;
+      }
+      if (title !== item.title) renamed.testCases++;
+      const copy = { ...item, title, steps, caseId: reserveId(caseIds, item.caseId) };
+      add('testCases', copy);
+      cases.register(copy);
+    }
   }
   checkLimits(data);
   return { data, counts, skipped, renamed };
 }
 
-module.exports = { selectLibrary, mergeLibrary, validateLibrary };
+module.exports = { selectLibrary, mergeLibrary, validateLibrary, countStaleBindings };

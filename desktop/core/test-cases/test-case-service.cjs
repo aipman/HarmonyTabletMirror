@@ -1,10 +1,12 @@
 'use strict';
 
 const { randomUUID } = require('node:crypto');
+const { statSync } = require('node:fs');
 const { visionError, signalCheck } = require('../../contracts/errors.cjs');
 const { steps } = require('../../contracts/sequence-contract.cjs');
 const { testCaseSchemas } = require('../../contracts/test-case-contract.cjs');
 const { openTestCaseStore } = require('./test-case-store.cjs');
+const { checkBoundSequence } = require('./test-case-rules.cjs');
 
 function snapshot(record, source) {
   const { caseId, revision, title, preconditions, postconditions } = record;
@@ -93,14 +95,9 @@ function createTestCaseService({ file, sequences, onChanged }) {
       }
       const parsed = steps.safeParse(sequence.steps);
       if (!parsed.success) throw visionError('SEQUENCE_CORRUPT', '保存的步骤格式无效，请检查步骤序列');
-      const last = parsed.data.at(-1);
-      if (!(last.type === 'assert_frame' || (last.type === 'recognize_view' && last.viewId) ||
-          (last.type === 'execute_step' && last.linkId))) {
-        throw visionError('TEST_CASE_UNVERIFIED', '绑定的序列必须以画面断言、指定视图识别或跳转校验结束');
-      }
       const start = instructions.length;
-      const end = instructions.push(...parsed.data);
-      if (end > 128) throw visionError('INVALID_ARGUMENT', '测试用例的自动化指令总数不能超过 128 条');
+      const end = checkBoundSequence(parsed.data, start);
+      instructions.push(...parsed.data);
       ranges.push({ start, end });
     }
     return { instructions, ranges };
@@ -177,7 +174,22 @@ function createTestCaseService({ file, sequences, onChanged }) {
     finally { database?.close(); database = undefined; }
   }
 
-  return { call, close };
+  function readLibrary() {
+    signalCheck(lifetime.signal);
+    // Previewing an older library must not create an empty case database.
+    if (!database && (!file || file === ':memory:' || !statSync(file, { throwIfNoEntry: false }))) return [];
+    return store().readLibrary();
+  }
+
+  function appendLibrary(rows, commit) {
+    signalCheck(lifetime.signal);
+    if (active) throw visionError('BUSY', '不能更改运行中的测试用例');
+    store().appendLibrary(rows, commit);
+    try { onChanged?.({ imported: rows.length }); }
+    catch (error) { console.error('Unable to notify test case change:', error.code); }
+  }
+
+  return { call, close, readLibrary, appendLibrary };
 }
 
 module.exports = { createTestCaseService };

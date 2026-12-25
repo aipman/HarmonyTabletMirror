@@ -4,7 +4,8 @@ const path = require('node:path');
 const { z } = require('zod');
 
 // File paths are local API inputs. The renderer and MCP may only request a scope.
-const libraryScope = z.enum(['all', 'sequences']);
+// "all" predates the test case library. Keep its original transfer scope.
+const libraryScope = z.enum(['all', 'sequences', 'project']);
 const scope = libraryScope.default('all');
 const filePath = z.string().refine(value =>
   path.isAbsolute(value) && !value.includes('\0') && path.extname(value).toLowerCase() === '.sqlite');

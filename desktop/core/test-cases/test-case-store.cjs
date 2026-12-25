@@ -6,6 +6,7 @@ const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { visionError } = require('../../contracts/errors.cjs');
 const { testCaseSchemas } = require('../../contracts/test-case-contract.cjs');
+const { testCaseTables, readTestCases, insertTestCases } = require('../library/library-tables.cjs');
 
 const applicationId = 0x56545443; // VTTC
 const fields = 'caseId, title, revision, stepCount, automatedCount, createdAt, updatedAt';
@@ -46,13 +47,7 @@ function openDatabase(file) {
         throw visionError('STORE_VERSION', '测试用例库格式或版本不受支持');
       }
       db.exec(`
-        CREATE TABLE test_cases (
-          caseId TEXT PRIMARY KEY, title TEXT NOT NULL, revision INTEGER NOT NULL,
-          stepCount INTEGER NOT NULL, automatedCount INTEGER NOT NULL,
-          createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL,
-          preconditions TEXT NOT NULL, postconditions TEXT NOT NULL, steps TEXT NOT NULL
-        ) STRICT;
-        CREATE INDEX cases_updated ON test_cases(updatedAt DESC);
+        ${testCaseTables}
         CREATE TABLE case_runs (
           runId TEXT PRIMARY KEY, caseId TEXT NOT NULL REFERENCES test_cases(caseId) ON DELETE CASCADE,
           revision INTEGER NOT NULL, status TEXT NOT NULL, snapshot TEXT NOT NULL
@@ -152,6 +147,16 @@ function openTestCaseStore(file = ':memory:') {
   }
 
   return {
+    readLibrary: () => access(() => readTestCases(db, parse)),
+    appendLibrary(rows, commit) {
+      if (file !== ':memory:') return commit(file);
+      // Private in-memory databases cannot be attached by path. Hold the case
+      // transaction open until the sequence and view inserts have succeeded.
+      write(() => {
+        insertTestCases(db, rows);
+        commit();
+      });
+    },
     list: args => access(() => list(args)),
     get: args => access(() => read(args)),
     save: args => write(() => save(args)),
