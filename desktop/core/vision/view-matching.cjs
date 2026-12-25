@@ -2,6 +2,7 @@
 
 const { visionError } = require('../../contracts/errors.cjs');
 const { decode, pixelRect, normalize, grayscale, cropPng, detectViewport } = require('./view-pixels.cjs');
+const { renderInspection } = require('./view-inspection.cjs');
 
 const screen = { x: 0, y: 0, width: 1, height: 1 };
 const denseSearchLimit = 7000;
@@ -62,6 +63,19 @@ function chroma(delta) {
   return Math.abs(delta) <= 10 ? 0 : delta;
 }
 
+// Extraction and inspection sample exactly the grid used by patternMatch.
+function samplePattern(frame, box, size, kind, params) {
+  const values = shrink(grayscale(frame, box), box, size);
+  return kind === 'contour' ? gradient(values, size.width, size.height, params.edgeThreshold) : values;
+}
+
+function sampleChroma({ width, data }, box, size, x, y) {
+  const px = box.x + Math.floor((x + 0.5) * box.width / size.width);
+  const py = box.y + Math.floor((y + 0.5) * box.height / size.height);
+  const at = (py * width + px) * 4;
+  return [chroma(data[at] - data[at + 1]), chroma(data[at + 2] - data[at + 1])];
+}
+
 function makePattern(kind, params, rect, region, samples) {
   const scale = Math.min(1, 44 / Math.max(rect.width, rect.height));
   const size = { width: Math.round(rect.width * scale), height: Math.round(rect.height * scale) };
@@ -71,11 +85,7 @@ function makePattern(kind, params, rect, region, samples) {
     throw visionError('INVALID_FRAME', '颜色特征需要彩色截图');
   }
   const boxes = samples.map(frame => pixelRect(region, frame));
-  const patterns = samples.map((frame, index) => {
-    const box = boxes[index];
-    const values = shrink(grayscale(frame, box), box, size);
-    return kind === 'contour' ? gradient(values, size.width, size.height, params.edgeThreshold) : values;
-  });
+  const patterns = samples.map((frame, index) => samplePattern(frame, boxes[index], size, kind, params));
   const points = [];
   let sum = 0;
   let squares = 0;
@@ -89,13 +99,7 @@ function makePattern(kind, params, rect, region, samples) {
       if (!patterns.every(sample => Math.abs(sample[i] - value) <= tolerance)) continue;
       const point = [x, y, value];
       if (useColor) {
-        const colors = samples.map(({ width, data }, index) => {
-          const box = boxes[index];
-          const px = box.x + Math.floor((x + 0.5) * box.width / size.width);
-          const py = box.y + Math.floor((y + 0.5) * box.height / size.height);
-          const at = (py * width + px) * 4;
-          return [chroma(data[at] - data[at + 1]), chroma(data[at + 2] - data[at + 1])];
-        });
+        const colors = samples.map((frame, index) => sampleChroma(frame, boxes[index], size, x, y));
         const [rg, bg] = colors[0];
         if (!colors.every(([r, b]) => Math.abs(r - rg) <= tolerance && Math.abs(b - bg) <= tolerance)) continue;
         point.push(rg, bg);
@@ -176,15 +180,10 @@ function rank(candidates, frame, threshold, gap = 0.05) {
   return { ...result, status: other ? 'ambiguous' : 'matched' };
 }
 
-function colorMatch(frame, search, feature, sizes, buffers, slot) {
-  const { threshold, colorTolerance } = feature.params;
+function selectColor(frame, search, feature, selected) {
+  const { colorTolerance } = feature.params;
   const [r, g, b] = feature.signature;
   const { width, height } = search;
-  // Flood fill consumes every selected pixel, so the arrays can be reused for the next color.
-  const selected = buffers.selected ??= new Uint8Array(width * height);
-  const areas = sizes.map(size => size.width * size.height);
-  const minimum = Math.min(...areas) * 0.1;
-  const matches = [];
   let any = false;
   for (let y = 0; y < height; y++) {
     let pixel = ((y + search.y) * frame.width + search.x) * 4;
@@ -197,7 +196,18 @@ function colorMatch(frame, search, feature, sizes, buffers, slot) {
       }
     }
   }
-  if (!any) return rank(matches, frame, threshold);
+  return any;
+}
+
+function colorMatch(frame, search, feature, sizes, buffers, slot) {
+  const { threshold } = feature.params;
+  const { width, height } = search;
+  // Flood fill consumes every selected pixel, so the arrays can be reused for the next color.
+  const selected = buffers.selected ??= new Uint8Array(width * height);
+  const areas = sizes.map(size => size.width * size.height);
+  const minimum = Math.min(...areas) * 0.1;
+  const matches = [];
+  if (!selectColor(frame, search, feature, selected)) return rank(matches, frame, threshold);
   const queue = buffers.queue ??= new Int32Array(selected.length);
   function enqueue(index, end) {
     if (!selected[index]) return end;
@@ -416,15 +426,18 @@ function portraitRetry(feature, frame, viewport) {
   return { item, sizes };
 }
 
-async function match(frame, feature, { readText, restrict, searchMode, cache = {}, plugins } = {}) {
+function compatibleAlgorithm(feature, plugins) {
   const algorithm = algorithms.find(item => item.kind === feature.kind) ?? plugins?.get(feature.kind);
-  if (!algorithm || algorithm.algorithmId !== feature.algorithmId || algorithm.version !== feature.algorithmVersion) {
-    return { status: 'unavailable', reason: 'algorithm_version' };
-  }
+  if (algorithm && algorithm.algorithmId === feature.algorithmId && algorithm.version === feature.algorithmVersion) return algorithm;
+}
+
+async function match(frame, feature, { readText, restrict, searchMode, cache = {}, plugins } = {}, trace) {
+  const algorithm = compatibleAlgorithm(feature, plugins);
+  if (!algorithm) return { status: 'unavailable', reason: 'algorithm_version' };
   const mode = searchMode ?? feature.params.searchMode ?? defaultSearchMode(feature, algorithm);
   const native = sameLayout(feature.aspect, frame);
   const limit = restrict ?? screen;
-  async function searchAt(item, searchStage, retry) {
+  async function runSearch(item, searchStage, retry, details) {
     const full = searchStage === 'full';
     const region = full ? limit : intersection(item.searchRegion ?? item.region, limit);
     if (!region) return { status: 'miss', reason: 'outside_search', searchStage };
@@ -441,7 +454,7 @@ async function match(frame, feature, { readText, restrict, searchMode, cache = {
     let result;
     if (item.kind === 'text') {
       const params = full ? { ...item.params, textMode: 'sparse' } : item.params;
-      result = await textMatch(frame, search, params, readText, buffers);
+      result = await textMatch(frame, search, params, readText, buffers, details);
     } else {
       const rect = item.region;
       const width = Math.round((rect.x + rect.width) * frame.width) - Math.round(rect.x * frame.width);
@@ -470,6 +483,14 @@ async function match(frame, feature, { readText, restrict, searchMode, cache = {
     return { ...result, searchStage, searchedRegion: normalize(search, frame) };
   }
 
+  // Local, mapped and full searches can all miss. Keep the exact input of
+  // the returned attempt, which is not necessarily the last attempt made.
+  const searchAt = trace ? async (item, stage, retry) => {
+    const details = { region: item.region };
+    const result = await runSearch(item, stage, retry, details);
+    trace.set(result, details);
+    return result;
+  } : runSearch;
   if (!('viewport' in cache)) cache.viewport = detectViewport(frame);
   const mapped = needsMapping(feature, frame, cache.viewport) ? mapWindow(feature, frame, cache.viewport) : feature;
   if (mode !== 'full' && native && mapped !== feature) {
@@ -494,13 +515,22 @@ async function match(frame, feature, { readText, restrict, searchMode, cache = {
   return searchAt(mapped, 'full');
 }
 
-async function textMatch(frame, search, params, readText, buffers) {
+async function textMatch(frame, search, params, readText, buffers, details) {
   const expected = normalizedText(params.expectedText);
   const scale = search.height < 110 && search.width <= 1500 ? 2 : 1;
   const image = buffers.png ??= cropPng(frame, search, scale);
   const lines = await readText(image, params);
+  if (details) details.recognizedText = '';
   const matches = [];
   for (const line of lines) {
+    if (details && !matches.length && details.recognizedText.length < 120) {
+      const { x0, y0, x1, y1 } = line.bbox;
+      const area = normalize({ x: search.x + x0 / scale, y: search.y + y0 / scale,
+        width: (x1 - x0) / scale, height: (y1 - y0) / scale }, frame);
+      if (intersection(area, details.region)) {
+        details.recognizedText = [details.recognizedText, line.text].filter(Boolean).join(' · ').slice(0, 120);
+      }
+    }
     const text = normalizedText(line.text);
     if (params.textMatch === 'contains' ? !text.includes(expected) : text !== expected) continue;
     const single = text === expected;
@@ -518,12 +548,27 @@ async function textMatch(frame, search, params, readText, buffers) {
     matches.push({ score: Math.max(0, Math.min(1, line.confidence / 100)),
       x: search.x + bounds.x0 / scale, y: search.y + bounds.y0 / scale,
       width: (bounds.x1 - bounds.x0) / scale, height: (bounds.y1 - bounds.y0) / scale });
+    if (details) matches.at(-1).text = line.text.slice(0, 120);
     // The same phrase twice within one line is also ambiguous.
     if (text.indexOf(expected, start + expected.length) !== -1) {
+      if (details) details.recognizedText = matches.at(-1).text;
       return { status: 'ambiguous', reason: 'repeated_text' };
     }
   }
-  return rank(matches, frame, params.threshold);
+  const result = rank(matches, frame, params.threshold);
+  if (details && matches.length) details.recognizedText = matches[0].text;
+  return result;
 }
 
-module.exports = { algorithms, extract, match, sameLayout, separate, defaultSearchMode, normalizedText };
+async function inspect(frame, feature, options) {
+  const trace = new WeakMap();
+  const result = frame ? await match(frame, feature, options, trace)
+    : compatibleAlgorithm(feature, options?.plugins) ? { status: 'reference' }
+      : { status: 'unavailable', reason: 'algorithm_version' };
+  const details = trace.get(result) ?? { region: feature.region };
+  if (frame && !contains(screen, details.region)) details.region = intersection(details.region, screen);
+  const inspection = renderInspection(frame, feature, result, details, { selectColor, samplePattern, sampleChroma });
+  return { ...result, inspection };
+}
+
+module.exports = { algorithms, extract, match, inspect, sameLayout, separate, defaultSearchMode, normalizedText };

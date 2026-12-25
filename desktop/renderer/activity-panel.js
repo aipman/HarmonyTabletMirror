@@ -30,7 +30,7 @@ const activityName = (() => {
     create_library_snapshot: '创建视图库快照', list_library_snapshots: '查看视图库快照',
     export_library: '导出数据库', import_library: '导入数据库',
     restore_library_snapshot: '恢复视图库快照', reveal_view_snapshot: '定位快照文件',
-    get_view_details: '查看视图详情', list_views: '查看视图列表', link_views: '关联视图',
+    get_view_details: '查看视图详情', inspect_view_feature: '查看特征判定', list_views: '查看视图列表', link_views: '关联视图',
     remove_view: '删除视图', unlink_views: '解除关联',
     create_view_group: '新建分组', rename_view_group: '重命名视图组', remove_view_group: '移除分组',
     move_view: '移动视图', list_feature_algorithms: '查看特征算法', probe_view_features: '试验特征',

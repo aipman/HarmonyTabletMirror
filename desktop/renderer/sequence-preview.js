@@ -12,28 +12,6 @@ function createSequencePreview(el, readRegion, expand, selectCheck) {
   let region;
   let original = false;
 
-  function place(target) {
-    const { x, y, width, height } = region;
-    Object.assign(target.style, {
-      left: x * 100 + '%', top: y * 100 + '%', width: width * 100 + '%', height: height * 100 + '%',
-    });
-  }
-
-  function revealRegion() {
-    if (overlay.hidden || stage.dataset.display !== 'original') return;
-    // Scroll only the preview, never the window or the step editor.
-    const left = screen.offsetLeft + region.x * screen.offsetWidth;
-    const top = screen.offsetTop + region.y * screen.offsetHeight;
-    const width = region.width * screen.offsetWidth;
-    const height = region.height * screen.offsetHeight;
-    if (left < stage.scrollLeft || left + width > stage.scrollLeft + stage.clientWidth) {
-      stage.scrollLeft = left + (width - stage.clientWidth) / 2;
-    }
-    if (top < stage.scrollTop + 26 || top + height > stage.scrollTop + stage.clientHeight) {
-      stage.scrollTop = top + (height - stage.clientHeight) / 2;
-    }
-  }
-
   function layout() {
     const visible = !el('panel').hidden && !screen.hidden && screen.offsetWidth && screen.offsetHeight;
     const enteredOriginal = !original && visible && stage.dataset.display === 'original';
@@ -45,16 +23,12 @@ function createSequencePreview(el, readRegion, expand, selectCheck) {
     const size = full ? t('整幅画面') : percent(region.width) + ' × ' + percent(region.height);
     el('region-info').textContent = [visible ? t('当前画面定位') : t('区域示意'), size].join(' · ');
     if (!visible) return;
-    // Both elements share the same scrolling origin in 1:1 mode, including letterboxing in fit mode.
-    Object.assign(overlay.style, {
-      left: screen.offsetLeft + 'px', top: screen.offsetTop + 'px',
-      width: screen.offsetWidth + 'px', height: screen.offsetHeight + 'px',
-    });
+    alignPreviewOverlay(overlay, screen);
     const nearTop = region.y * screen.offsetHeight < 26;
     outline.dataset.end = String(region.x + region.width / 2 > 0.5);
     outline.dataset.below = String(nearTop);
     outline.dataset.inside = String(nearTop && (1 - region.y - region.height) * screen.offsetHeight < 26);
-    if (enteredOriginal) revealRegion();
+    if (enteredOriginal) revealPreviewRegion(stage, screen, overlay, region);
   }
 
   function clear() {
@@ -96,10 +70,10 @@ function createSequencePreview(el, readRegion, expand, selectCheck) {
       return;
     }
     el('map-region').hidden = false;
-    place(el('map-region'));
-    place(outline);
+    placePreviewBox(el('map-region'), region);
+    placePreviewBox(outline, region);
     layout();
-    if (reveal) revealRegion();
+    if (reveal) revealPreviewRegion(stage, screen, overlay, region);
   }
 
   function refresh() {

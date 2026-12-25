@@ -26,6 +26,8 @@ function createViewService({ file, legacyFile, capture, withInput, isCurrent = (
   }
   const features = plugins?.features ?? [];
   const matcher = createMatcher(features);
+  // A slow OCR preview must not occupy the live recognition worker during a test.
+  const inspector = createMatcher(features);
   const frames = createFrameContext({ providers: plugins?.enrichers, currentSession, resourcesPath, isCurrent });
   let database;
   let persistence;
@@ -498,6 +500,17 @@ function createViewService({ file, legacyFile, capture, withInput, isCurrent = (
       }, context.signal);
       return { ...saved, ...(prepared.preview ? { preview: prepared.preview } : {}) };
     },
+    async inspectViewFeature({ featureId, referenceOnly }, { signal }) {
+      const data = await store();
+      const feature = getFeature(data, featureId);
+      const frame = referenceOnly ? null : await capture(signal);
+      const result = await inspector.run('inspect', { feature, frame }, signal);
+      signalCheck(signal);
+      if (frame && !isCurrent(frame)) throw visionError('SESSION_CHANGED', '投屏会话或画面方向已变化，请重新识别');
+      if (data !== await store()) throw visionError('LIBRARY_CHANGED', '视图库已更新，请重试');
+      return { featureId, kind: feature.kind, threshold: feature.params.threshold, ...result,
+        ...(frame && { frameId: frame.frameId, capturedAt: frame.capturedAt, width: frame.width, height: frame.height }) };
+    },
     async testViewFeature({ featureId, frameRef, searchMode }, context) {
       const feature = getFeature(await store(), featureId);
       const [frame] = await loadFrames([frameRef], context);
@@ -614,7 +627,7 @@ function createViewService({ file, legacyFile, capture, withInput, isCurrent = (
   async function close() {
     closed = true;
     automation.stop();
-    await Promise.all([matcher.close(), frames.close()]);
+    await Promise.all([matcher.close(), inspector.close(), frames.close()]);
     await sampleStore?.close();
     await writeTail;
     await database?.catch(() => {});

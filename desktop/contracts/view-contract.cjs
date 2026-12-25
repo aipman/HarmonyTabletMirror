@@ -101,6 +101,8 @@ const viewSchemas = {
   addViewFeatureVariant: z.strictObject({ featureId: id, frameRef, sampleFrameRefs, region: region.optional(),
     searchRegion: region.optional(), params }),
   testViewFeature: z.strictObject({ featureId: id, frameRef, searchMode: searchMode.optional() }),
+  // Opt-in visual diagnostics. Keep images out of the normal recognition and library responses.
+  inspectViewFeature: z.strictObject({ featureId: id, referenceOnly: z.boolean().default(false) }),
   setViewFeatureRole: z.strictObject({ featureId: id, role }),
   updateViewFeature: z.strictObject({
     featureId: id, role: role.optional(), params: params.optional(),

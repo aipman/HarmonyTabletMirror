@@ -33,7 +33,7 @@ function node(tagName) {
       this.capture?.(event);
       if (!event.stopped) await this.onclick(event);
     },
-    focus() {}, showModal() { this.open = true; }, closest() {}, getContext() {}, scrollTo() {},
+    focus() {}, showModal() { this.open = true; }, closest() {}, getContext() {}, scrollTo() {}, scrollIntoView() {},
   };
 }
 
@@ -41,17 +41,28 @@ async function panel() {
   const ui = Object.fromEntries([...read('index.html').matchAll(/<(\w+)[^>]* id="([\w-]+)"/g)]
     .map(([, tag, id]) => [id, node(tag)]));
   ui['view-search-mode'].append(node('option'));
+  Object.assign(ui.screen, { offsetWidth: 500, offsetHeight: 800, offsetLeft: 60, offsetTop: 12 });
+  Object.assign(ui.stage, { clientWidth: 700, clientHeight: 850 });
   const document = { createElement: node, createDocumentFragment: () => node('fragment'),
     activeElement: node('body'), getElementById: id => ui[id] };
   const views = ['home', 'settings'].map((id, index) => ({
     viewId: id, appId: 'app' + index, name: id, groupId: null, targets: [],
-    features: ['one', 'two'].map(featureId => ({ featureId, kind: 'text', role: 'required', params: { threshold: 0.8 } })),
+    features: ['one', 'two'].map(featureId => ({ featureId, kind: 'text', role: 'required',
+      params: { threshold: 0.8, expectedText: 'hello' }, region: { x: 0.2, y: 0.1, width: 0.3, height: 0.2 } })),
   }));
-  const state = { reads: [], links: [] };
+  const state = { reads: [], links: [], inspections: [] };
   const tablet = {
     mcpSession() {}, viewLibraryChanged(fn) { state.refresh = fn; }, viewRecognized(fn) { state.recognized = fn; },
     async setUserSelection(target) { state.target = structuredClone(target); },
-    async viewCall(method, { viewId }) {
+    async viewCall(method, { viewId, featureId, referenceOnly }) {
+      if (method === 'inspectViewFeature') {
+        state.inspections.push({ featureId, referenceOnly });
+        if (state.inspect) return state.inspect(featureId);
+        return { status: referenceOnly ? 'reference' : 'miss', threshold: 0.8, score: 0.6,
+          bounds: { x: 0.3, y: 0.2, width: 0.2, height: 0.15 },
+          searchedRegion: { x: 0, y: 0, width: 1, height: 1 },
+          inspection: { legend: 'text', region: views[0].features[0].region, recognizedText: 'hello' } };
+      }
       if (method === 'listViewLibrary') return { apps: views.map(({ appId, features, ...view }) =>
         ({ appId, groups: [], views: [view] })) };
       if (method === 'listFeatureAlgorithms') return { algorithms: [{ kind: 'text', defaults: {} }] };
@@ -60,7 +71,7 @@ async function panel() {
       return { view: structuredClone(views.find(view => view.viewId === viewId)), links: state.links };
     },
   };
-  const scripts = ['user-selection.js', 'view-browser.js', 'view-panel.js'].map(read);
+  const scripts = ['user-selection.js', 'view-browser.js', 'preview-geometry.js', 'feature-inspector.js', 'view-panel.js'].map(read);
   const observer = class { observe() {} };
   const references = runInNewContext([...scripts, 'userSelection'].join('\n'), {
     hmtI18n, locale: 'en', t: hmtI18n.translator('en'), document, window: node(), tablet,
@@ -116,7 +127,28 @@ test('browsing and editing leave chat untouched, control-click toggles a referen
   await item('one').click(true);
   assert.deepEqual(state.target, { kind: 'view', viewId: 'home', featureId: 'one' });
   assert.ok(!ui['view-panel'].open);
+  assert.deepEqual(state.inspections, []);
   await item('two').click();
+  assert.ok(!ui['view-panel'].open);
+  assert.deepEqual(state.inspections, [{ featureId: 'two', referenceOnly: false }]);
+  assert.equal(ui['feature-overlay'].hidden, false);
+  assert.equal(ui['feature-overlay'].style.top, '12px');
+  assert.equal(ui['feature-overlay'].style.width, '500px');
+  assert.equal(ui['feature-region'].style.left, '20%');
+  assert.equal(ui['feature-search'].style.width, '100%');
+  assert.equal(ui['feature-bounds'].style.left, '30%');
+  assert.equal(ui['feature-overlay'].dataset.status, 'miss');
+  const region = ui['feature-key'].children.find(item => item.dataset.box === 'region');
+  await region.click();
+  assert.equal(ui['feature-bounds'].hidden, true);
+  assert.equal(ui['feature-region'].hidden, false);
+  assert.equal(ui['feature-search'].hidden, true);
+  await region.click();
+  assert.equal(ui['feature-bounds'].hidden, false);
+  assert.equal(ui['feature-search'].hidden, false);
+  assert.match(ui['feature-result'].textContent, /60%.*80%/);
+  assert.match(ui['feature-legend'].textContent, /hello/);
+  await ui['feature-edit'].click();
   assert.ok(ui['view-panel'].open);
   assert.equal(ui['view-feature'].value, 'two');
   ui['view-feature'].onchange();
@@ -127,6 +159,44 @@ test('browsing and editing leave chat untouched, control-click toggles a referen
   assert.deepEqual(state.target[2], { kind: 'view', viewId: 'home' });
   await ui['view-details-heading'].children[0].click(true);
   assert.equal(state.target.length, 2);
+});
+
+test('the inspector coalesces rapid clicks and ignores a late response after switching views', async () => {
+  const { ui, item, state } = await panel();
+  await item('home').click();
+  const first = Promise.withResolvers();
+  const last = Promise.withResolvers();
+  state.inspect = id => id === 'one' ? first.promise : last.promise;
+  const pending = item('one').click();
+  await item('two').click();
+  await item('two').click();
+  assert.equal(ui['feature-region'].style.left, '20%');
+  assert.deepEqual(state.inspections.map(x => x.featureId), ['one']);
+  first.resolve({ status: 'matched', inspection: { region: { x: 0.9 } } });
+  await settled();
+  assert.deepEqual(state.inspections.map(x => x.featureId), ['one', 'two']);
+  assert.equal(ui['feature-region'].style.left, '20%');
+  await item('app1').click();
+  last.resolve({ status: 'matched', inspection: {} });
+  await pending;
+  assert.equal(ui['feature-inspector'].hidden, true);
+  assert.equal(ui['feature-overlay'].hidden, true);
+});
+
+test('a bound link previews the source target offline and keeps navigation explicit', async () => {
+  const { ui, views, state, item, entries } = await panel();
+  ui.screen.hidden = true;
+  views[0].features[0].targetId = 'save';
+  state.links = [{ fromViewId: 'home', toViewId: 'settings', targetId: 'save', action: 'tap' }];
+  await item('home').click();
+  await entries('settings').at(-1).click();
+  assert.deepEqual(state.inspections, [{ featureId: 'one', referenceOnly: true }]);
+  assert.equal(ui['feature-overlay'].hidden, true);
+  assert.equal(ui['feature-follow'].hidden, false);
+  assert.deepEqual(state.reads, ['home']);
+  await ui['feature-follow'].click();
+  assert.deepEqual(state.reads, ['home', 'settings']);
+  assert.equal(ui['feature-inspector'].hidden, true);
 });
 
 test('tree groups destinations while details separate recognition groups from buttons and actions', async () => {

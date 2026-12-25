@@ -90,6 +90,43 @@ function frame(blockX, frameId) {
   return { data, width, height, mime: 'image/rgba', frameId, capturedAt: Date.now(), sessionId: 'first' };
 }
 
+test('inspection uses one live frame, keeps visual evidence private and rejects a changed screen', async t => {
+  const { createViewService } = require('../../../desktop/core/views/view-service.cjs');
+  let captures = 0;
+  let current = true;
+  const service = createViewService({
+    capture: async () => frame(32, 'shot-' + ++captures), isCurrent: () => current,
+    onRecognized: () => assert.fail('inspection is not view recognition'),
+  });
+  t.after(() => service.close());
+  const { viewId } = await service.call('createView', { appId: 'game', name: 'Inspector' });
+  const { featureId } = await service.call('createViewFeature', {
+    viewId, frameRef: 'source', feature: { kind: 'color', role: 'required', region, searchRegion, targetId: 'button' },
+  }, { readFrame: async () => frame(10, 'source') });
+  const reference = await service.call('inspectViewFeature', { featureId, referenceOnly: true });
+  assert.equal(reference.status, 'reference');
+  assert.equal(captures, 0);
+  assert.equal(reference.inspection.crop, undefined);
+  assert.equal(reference.inspection.color, '#f00000');
+  const live = await service.call('inspectViewFeature', { featureId });
+  assert.equal(captures, 1);
+  assert.equal(live.frameId, 'shot-1');
+  assert.equal(live.width, 100);
+  assert.equal(live.status, 'matched');
+  assert.equal(live.bounds.x, 0.32);
+  assert.equal(live.inspection.region.x, 0.1);
+  assert.equal(live.inspection.reference, reference.inspection.reference);
+  assert.match(live.inspection.candidate, /^data:image\/png;base64,/);
+  assert.match(live.inspection.crop, /^data:image\/png;base64,/);
+  const plain = await service.call('testViewFeature', { featureId, frameRef: 'same' },
+    { readFrame: async () => frame(32, 'same') });
+  assert.equal(plain.score, live.score);
+  assert.equal(plain.inspection, undefined);
+  assert.equal(live.signature, undefined);
+  current = false;
+  await assert.rejects(service.call('inspectViewFeature', { featureId }), { code: 'SESSION_CHANGED' });
+});
+
 test('locates a relocated visual button and reuses definitions after restart', async t => {
   const { createViewService } = require('../../../desktop/core/views/view-service.cjs');
   const directory = await mkdtemp(path.join(os.tmpdir(), 'hmt-view-test-'));

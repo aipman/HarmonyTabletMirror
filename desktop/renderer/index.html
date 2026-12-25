@@ -6,6 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>氛围测试</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="feature-inspector.css">
   <link rel="stylesheet" href="test-case-panel.css">
   <link rel="stylesheet" href="agent-panel.css">
   <link rel="stylesheet" href="agent-markdown.css">
@@ -29,9 +30,11 @@
   <script defer src="agent-panel.js"></script>
   <script defer src="sidebar.js"></script>
   <script defer src="test-case-panel.js"></script>
+  <script defer src="preview-geometry.js"></script>
   <script defer src="sequence-preview.js"></script>
   <script defer src="sequence-panel.js"></script>
   <script defer src="view-browser.js"></script>
+  <script defer src="feature-inspector.js"></script>
   <script defer src="view-sample-panel.js"></script>
   <script defer src="view-panel.js"></script>
   <script defer src="activity-panel.js"></script>
@@ -165,6 +168,21 @@
             </details>
           </div>
         </section>
+        <section id="feature-inspector" aria-labelledby="feature-title" hidden>
+          <div class="feature-toolbar">
+            <strong id="feature-title"></strong>
+            <button type="button" id="feature-follow" hidden></button>
+            <button type="button" id="feature-refresh" data-i18n>复测</button>
+            <button type="button" id="feature-edit" data-i18n>编辑</button>
+            <button type="button" id="feature-close" aria-label="关闭" data-i18n-aria>×</button>
+          </div>
+          <div class="feature-reading">
+            <div id="feature-result" role="status"></div>
+            <div id="feature-images"></div>
+            <div id="feature-legend"></div>
+            <div id="feature-key"></div>
+          </div>
+        </section>
         <p id="view-sidebar-status" role="status"></p>
       </aside>
       <aside id="sequence-panel" hidden aria-labelledby="sequence-heading">
@@ -263,6 +281,12 @@
         <div id="sequence-outline"><span id="sequence-marker"></span></div>
       </div>
       <div id="recognition-outline" aria-hidden="true" hidden><span></span></div>
+      <div id="feature-overlay" aria-hidden="true" hidden>
+        <div id="feature-search" hidden></div>
+        <div id="feature-region" hidden></div>
+        <div id="feature-bounds" hidden></div>
+        <span id="feature-marker"></span>
+      </div>
       <div id="region-layer" role="group" aria-label="画面标记框" data-i18n-aria hidden></div>
     </section>
     <canvas id="audio-waveform" role="img" aria-label="设备音频波形，左、右声道最近 6 秒，最新声音在右侧" data-i18n-aria hidden></canvas>
@@ -550,6 +574,14 @@
       <p id="plugin-restart" role="status" hidden data-i18n>请退出并重新打开桌面应用，使更改生效。</p>
       <p id="plugin-status" role="status"></p>
     </div>
+  </dialog>
+  <dialog id="feature-zoom" aria-labelledby="feature-zoom-title">
+    <form method="dialog" class="feature-toolbar">
+      <strong id="feature-zoom-title"></strong>
+      <button type="submit" data-i18n>关闭</button>
+    </form>
+    <div id="feature-comparison"></div>
+    <p id="feature-explanation"></p>
   </dialog>
   <dialog id="view-panel" aria-labelledby="view-heading">
     <div class="view-heading">

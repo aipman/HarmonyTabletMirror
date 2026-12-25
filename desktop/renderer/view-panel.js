@@ -133,6 +133,7 @@
 
   function renderTree(focusLast = false) {
     browser.render({ apps, appId: trail[0]?.view.appId ?? value('app'), trail, matches: recognizedViews, partial, focusLast });
+    inspector.sync(selected());
     browser.markSelection(userSelection.has);
   }
 
@@ -182,6 +183,18 @@
     else delete element('feature').dataset.userSelected;
   }
 
+  const edit = run(async (viewId, featureId) => {
+    if (viewId !== selected()?.viewId) {
+      const index = trail.findIndex(item => item.view.viewId === viewId);
+      await showView(viewId, { parents: trail.slice(0, index) });
+    }
+    await openPanel();
+    if (featureId) {
+      refreshFeatures(featureId);
+      element('feature').focus();
+    }
+  });
+  const inspector = createFeatureInspector({ call, edit });
   const browser = createViewBrowser({
     selectView,
     chooseApp: run(chooseApp),
@@ -192,17 +205,7 @@
       await openPanel();
       element(appId ? 'name' : 'app').focus();
     }),
-    edit: run(async (viewId, featureId) => {
-      if (viewId !== selected()?.viewId) {
-        const index = trail.findIndex(item => item.view.viewId === viewId);
-        await showView(viewId, { parents: trail.slice(0, index) });
-      }
-      await openPanel();
-      if (featureId) {
-        refreshFeatures(featureId);
-        element('feature').focus();
-      }
-    }),
+    edit, inspect: inspector.show,
     followLink: run(async (index, viewId) => {
       const ancestors = trail.slice(0, index + 1);
       const existing = ancestors.findIndex(item => item.view.viewId === viewId);

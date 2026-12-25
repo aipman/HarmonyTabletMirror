@@ -2,7 +2,7 @@
 
 const { parentPort, workerData } = require('node:worker_threads');
 const { createFeaturePlugins } = require('./feature-plugins.cjs');
-const { extract, match, sameLayout, separate } = require('./view-matching.cjs');
+const { extract, match, inspect, sameLayout, separate } = require('./view-matching.cjs');
 const { decode, cropPng, pixelRect } = require('./view-pixels.cjs');
 const { createLocalOcr } = require('./view-ocr.cjs');
 const { assertFrame } = require('./frame-assertions.cjs');
@@ -239,6 +239,9 @@ const operations = {
   },
   async test({ frame, feature, searchMode }) {
     return matcher(decode(frame), searchMode)(feature);
+  },
+  async inspect({ frame, feature }) {
+    return inspect(frame && decode(frame), feature, { readText: ocr.readText, plugins });
   },
   async probe({ frame, references, samples, features }) {
     const decoded = decode(frame);

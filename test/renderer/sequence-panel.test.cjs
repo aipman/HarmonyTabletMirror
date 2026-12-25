@@ -71,7 +71,7 @@ function panel(data = [], locale = 'en') {
     ui.panel.hidden = false;
     return ui.panel['onsidebar-show']();
   };
-  const scripts = ['user-selection.js', 'sequence-preview.js', 'sequence-panel.js'].map(read);
+  const scripts = ['user-selection.js', 'preview-geometry.js', 'sequence-preview.js', 'sequence-panel.js'].map(read);
   const references = runInNewContext([...scripts, 'userSelection'].join('\n'), {
     ResizeObserver: class { constructor(fn) { state.resize = fn; } observe() {} },
     tablet, window, document, sidebar, t: translator(locale), message: error => error.message,

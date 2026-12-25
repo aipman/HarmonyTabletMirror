@@ -6,7 +6,7 @@ function templateColorWeightText(feature) {
 }
 
 // Each level has a fixed scroll step. Its visible width can change without moving the scroll bar.
-function createViewBrowser({ chooseApp, chooseView, register, edit, followLink, selectView }) {
+function createViewBrowser({ chooseApp, chooseView, register, edit, inspect, followLink, selectView }) {
   const tree = document.getElementById('view-tree');
   const track = document.getElementById('view-track');
   const columns = document.getElementById('view-columns');
@@ -268,8 +268,10 @@ function createViewBrowser({ chooseApp, chooseView, register, edit, followLink, 
       row(list, t('登记视图'), '', () => register(app.appId, ''), 'add').classList.add('view-add');
     }
 
-    function linkedView(list, index, other, title, subtitle) {
-      const button = row(list, title, subtitle, () => followLink(index, other.viewId), other.viewId);
+    function linkedView(list, index, other, title, subtitle, target) {
+      const follow = () => followLink(index, other.viewId);
+      const button = row(list, title, subtitle, target
+        ? () => inspect(trail[index].view, target, { title, follow }) : follow, other.viewId);
       button.dataset.linkedView = other.viewId;
       selectableView(button, other);
       highlight(button, other);
@@ -346,7 +348,7 @@ function createViewBrowser({ chooseApp, chooseView, register, edit, followLink, 
           Number.isFinite(params.threshold) && t('阈值 {score}%', { score: Math.round(params.threshold * 100) })]
           .filter(Boolean).join(' · ');
         const button = row(conditions, viewFeatureLabel(item.kind), summary,
-          () => edit(view.viewId, item.featureId), item.featureId);
+          () => inspect(view, item), item.featureId);
         button.dataset.role = item.role;
         button.dataset.roleLabel = t(roles[item.role]);
         if (item.variantOf) button.dataset.variantOf = item.variantOf;
@@ -368,7 +370,7 @@ function createViewBrowser({ chooseApp, chooseView, register, edit, followLink, 
           const label = [targetId, item.state].filter(Boolean).join(' · ');
           const summary = [viewFeatureLabel(item.kind), item.variantOf && t('替代外观'), templateColorWeightText(item),
             item.role === 'draft' && t('待验证')].filter(Boolean).join(' · ');
-          const button = row(contents, label, summary, () => edit(view.viewId, item.featureId), item.featureId);
+          const button = row(contents, label, summary, () => inspect(view, item), item.featureId);
           button.dataset.targetId = targetId;
           selectableView(button, view, item);
         }
@@ -381,7 +383,11 @@ function createViewBrowser({ chooseApp, chooseView, register, edit, followLink, 
         const title = t(outgoing ? '前往 {name}' : '来自 {name}', { name: other.name });
         const scope = other.appId === '@device' ? t('设备视图') : other.appId;
         const action = [other.appId !== view.appId && scope, link.action, link.targetId, link.fromState].filter(Boolean).join(' · ');
-        linkedView(contents, trail.length - 1, other, title, action);
+        // Only preview links with an unambiguous source feature. Incoming links
+        // refer to a different screen, and tree links always navigate directly.
+        const sources = outgoing && link.targetId ? targets.get(link.targetId)?.filter(item =>
+          item.role !== 'draft' && (!link.fromState || item.state === link.fromState)) : undefined;
+        linkedView(contents, trail.length - 1, other, title, action, sources?.length === 1 ? sources[0] : undefined);
       }
       if (!links.length && !targets.size) contents.append(textNode('p', [t('暂无按钮'), t('暂无跳转')].join(' · ')));
       detailsBody.scrollTop = oldTop;
