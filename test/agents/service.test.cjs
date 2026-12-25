@@ -169,6 +169,8 @@ test('selection is fixed per turn, rechecks revision and can be omitted even wit
   mirror.setUserSelection(null);
   assert.ok(peer.prompt.includes(sequenceId));
   assert.match(peer.prompt, /氛围测试任务请只用 vibe_testing MCP/);
+  assert.match(peer.prompt, /list_library_items.*create_library_items.*remove_library_items.*clear_library/);
+  assert.match(peer.prompt, /scope=project.*dryRun=false.*digest/);
   assert.ok(!peer.prompt.includes('durationMs'));
   const selection = async () => (await peer.call('get_user_selection')).structuredContent.selection;
   assert.equal((await selection()).step.durationMs, 10);
@@ -690,6 +692,13 @@ test('full access grants one-time ACP and private MCP calls but still requires a
   assert.equal((await peer.ask('session/request_permission', request)).outcome.optionId, 'yes');
   const result = await peer.call('remove_test_case', { caseId, revision });
   assert.equal(result.structuredContent.removed, true);
+  const scope = { scope: 'views' };
+  await peer.call('create_library_items', { views: [{ appId: 'example.app', name: 'Home' }] });
+  assert.ok((await peer.call('clear_library', { ...scope, dryRun: false })).isError);
+  const preview = (await peer.call('clear_library', scope)).structuredContent;
+  assert.equal(preview.counts.views, 1);
+  const commit = await peer.call('clear_library', { ...scope, dryRun: false, digest: preview.digest });
+  assert.equal(commit.structuredContent.dryRun, false);
   assert.equal(events.some(e => e.type === 'approval'), false);
   const choice = once(updates, 'approval');
   const connection = peer.call('connect', { deviceId: 'other-device' });

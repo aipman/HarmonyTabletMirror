@@ -38,7 +38,7 @@ function openDatabase(file) {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(file);
   try {
-    db.exec('PRAGMA busy_timeout = 500; PRAGMA secure_delete = ON');
+    db.exec('PRAGMA busy_timeout = 500; PRAGMA secure_delete = ON; PRAGMA foreign_keys = ON');
     transaction(db, () => {
       const id = db.prepare('PRAGMA application_id').get().application_id;
       const version = db.prepare('PRAGMA user_version').get().user_version;
@@ -59,6 +59,65 @@ function openDatabase(file) {
   }
 }
 
+// Recheck the previewed rows while holding the write lock on all attached
+// databases. Never delete a newer revision or cascade to unreviewed children.
+function removeLibraryRows(db, rows, visual, cases) {
+  const changed = () => { throw visionError('LIBRARY_CHANGED', '库中数据已变化，请重新预览后再确认'); };
+  function remove(sql) {
+    const statement = db.prepare(sql);
+    return (...args) => {
+      if (statement.run(...args).changes !== 1) changed();
+    };
+  }
+
+  if (visual) {
+    const link = remove('DELETE FROM visual.view_links WHERE id = ? AND payload = ?');
+    const feature = remove('DELETE FROM visual.view_features WHERE id = ? AND view_id = ? AND payload = ?');
+    const view = remove(`DELETE FROM visual.views WHERE id = ? AND payload = ?
+      AND NOT EXISTS (SELECT 1 FROM visual.view_features WHERE view_id = ?)`);
+    const group = remove('DELETE FROM visual.view_groups WHERE id = ? AND payload = ?');
+    for (const row of rows.links) link(row.linkId, JSON.stringify(row));
+    for (const { features, ...row } of rows.views) {
+      for (const item of features) feature(item.featureId, row.viewId, JSON.stringify(item));
+      view(row.viewId, JSON.stringify(row), row.viewId);
+    }
+    for (const row of rows.groups) group(row.groupId, JSON.stringify(row));
+
+    // Link endpoints and group IDs live inside JSON and have no SQL foreign keys.
+    if (rows.views.length) {
+      const ids = new Set(rows.views.map(row => row.viewId));
+      for (const { payload } of db.prepare('SELECT payload FROM visual.view_links').iterate()) {
+        const { fromViewId, toViewId } = JSON.parse(payload);
+        if (ids.has(fromViewId) || ids.has(toViewId)) changed();
+      }
+    }
+    if (rows.groups.length) {
+      const ids = new Set(rows.groups.map(row => row.groupId));
+      for (const { payload } of db.prepare('SELECT payload FROM visual.views').iterate()) {
+        if (ids.has(JSON.parse(payload).groupId)) changed();
+      }
+    }
+  }
+  if (rows.sequences.length) {
+    const sequence = remove('DELETE FROM sequences WHERE sequenceId = ? AND revision = ?');
+    for (const row of rows.sequences) sequence(row.sequenceId, row.revision);
+  }
+  if (cases) {
+    const expected = new Map((rows.runs ?? []).map(run => [run.runId, run]));
+    const runs = db.prepare('SELECT runId, revision FROM cases.case_runs WHERE caseId = ?');
+    const test = remove('DELETE FROM cases.test_cases WHERE caseId = ? AND revision = ?');
+    for (const row of rows.testCases) {
+      for (const { runId, revision } of runs.iterate(row.caseId)) {
+        const run = expected.get(runId);
+        if (!run || run.caseId !== row.caseId || run.revision !== revision) changed();
+        expected.delete(runId);
+      }
+      test(row.caseId, row.revision); // Foreign key cascade removes only this case's runs.
+    }
+    if (expected.size) changed();
+  }
+}
+
 function openSequenceStore(file = ':memory:') {
   const db = access(() => openDatabase(file));
 
@@ -71,7 +130,7 @@ function openSequenceStore(file = ':memory:') {
 
   // Only attach trusted working databases. The portable file is validated and
   // closed before this transaction so its schema is never executed here.
-  function appendLibrary(rows, viewFile, caseFile) {
+  function writeLibrary(rows, viewFile, caseFile, remove) {
     const visual = viewFile && viewFile !== ':memory:' &&
       (rows.groups.length || rows.views.length || rows.links.length);
     return query(() => {
@@ -80,6 +139,7 @@ function openSequenceStore(file = ':memory:') {
         if (caseFile) db.prepare('ATTACH DATABASE ? AS cases').run(caseFile);
         try {
           transaction(db, () => {
+            if (remove) return removeLibraryRows(db, rows, visual, caseFile);
             if (visual) insertViews(db, rows, true);
             if (rows.sequences.length) insertSequences(db, rows.sequences);
             if (caseFile) insertTestCases(db, rows.testCases, true);
@@ -116,7 +176,8 @@ function openSequenceStore(file = ':memory:') {
 
   return {
     readLibrary: () => query(() => readSequences(db)),
-    appendLibrary,
+    appendLibrary: (rows, viewFile, caseFile) => writeLibrary(rows, viewFile, caseFile, false),
+    removeLibrary: (rows, viewFile, caseFile) => writeLibrary(rows, viewFile, caseFile, true),
     list: () => query(() => ({
       sequences: db.prepare(`SELECT ${fields} FROM sequences ORDER BY updatedAt DESC`).all().map(row => ({ ...row })),
     })),

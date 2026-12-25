@@ -598,3 +598,22 @@ test('Control-click on a different sequence preserves the current draft and leav
   assert.equal(state.target.sequenceId, 'a');
   assert.equal(ui.name.value, 'unsaved');
 });
+
+test('a batch removal preserves an edited sequence as a new draft and drops deleted saved references', async () => {
+  const { ui, state, data } = panel(['a', 'b'].map(sequenceId => ({
+    sequenceId, name: sequenceId, revision: 5, steps: [{ type: 'wait', durationMs: 30 }],
+  })));
+  await ui.open.onclick();
+  edit(ui.name, 'draft');
+  assert.equal(ui.manage.disabled, true);
+  ctrlClick(ui.picker);
+  ctrlClick(ui.list.children[1]);
+  data.length = 0;
+  await state.changed({ removedSequenceIds: ['a', 'b'] });
+  assert.deepEqual(state.target, { kind: 'sequence', dirty: true });
+  assert.equal(ui.name.value, 'draft');
+  assert.equal(ui.remove.disabled, true);
+  await ui.save.onclick();
+  assert.equal(data[0].name, 'draft');
+  assert.equal(data[0].revision, 1);
+});

@@ -1,11 +1,13 @@
 ---
 name: vibe-testing-mcp
-description: Use when an agent needs to operate a USB-connected HarmonyOS device through Vibe Testing, send its screen to local OBS Studio, build a view library, maintain test cases, run pinned regression sequences, record results, capture evidence, or install a signed HAP.
+description: Use when an agent needs to operate a USB-connected HarmonyOS device through Vibe Testing, send its screen to local OBS Studio, manage views, sequences and test cases offline or in bulk, run pinned regression sequences, record results, capture evidence, or install a signed HAP.
 ---
 
 # Vibe Testing MCP
 
 Turn a goal into a reproducible check. Confirm the starting view, explore only the authorized path, and save the actions and assertions once verified. Reuse the sequence on later runs. If the expected screen is missing, keep the evidence and report the failed check before retrying any action.
+
+Local library management works without a device. Check `help` for available tools. Use the device sections only when the corresponding tools are available.
 
 ## Connect a device
 
@@ -58,6 +60,7 @@ Automatic setup fills in **Input** and **Input Format**. For `unreachable`, have
 
 ## Choose the workflow
 
+- For local lists, bulk creation, deletion or clearing, see “Manage libraries in bulk” below.
 - With an existing library, use `recognize_view` `{"mode":"fast"}` for candidates and `get_view_details` for targets and links. If the source and button are known, go straight to `execute_step`. It checks the source, locates the target, taps once and waits for the outcome.
 - When exploring, use `capture_frame` and the registration steps below. Flag uncertain screens and transitions for human review. Verify individual steps before running a batch.
 - Check `help` for the available tools. `download_skill` provides this guide as a resource. Replace IDs and URIs in angle brackets with real values from tool results.
@@ -226,3 +229,13 @@ curl --fail --request POST \
 - If capture has no frame, wait for the user to allow screen recording and for the desktop to receive video.
 - If live touch is unavailable or its result is unclear, check the client's touch status and take a new frame before retrying.
 - If installation fails, keep the device's signing, compatibility, or permission error. Ask the user to unlock a locked device.
+
+## Manage libraries in bulk
+
+- List one library with `list_library_items` `{"scope":"testCases","limit":20,"offset":0}`. Choose `views`, `sequences` or `testCases`. Use `query` for names or IDs. Use `items[].id` and `total` to page through results, up to 200 at a time. Verify the ID and revision of each selection, especially for duplicate names.
+- Create views with `create_library_items` `{"views":[{"appId":"example.app","name":"Home"},{"appId":"example.app","name":"Profile"}]}`. Review `created` and `reusedViews`. Each app can hold up to 64 views. A matching name in the same app reuses the view without overwriting it. Add recognition features with `create_view_feature` using a verified frame.
+- Save a check with `create_library_items` `{"sequences":[{"name":"Verify home","steps":[{"type":"recognize_view","viewId":"<viewId>"}]}]}`. Use the saved ID and actual revision in a subsequent call such as `create_library_items` `{"testCases":[{"title":"Home opens","steps":[{"action":"Check the home screen","expectedResult":"Home is recognized","sequenceId":"<sequenceId>","sequenceRevision":1}]}]}`. Omit both binding fields for manual steps. A request can mix 1–200 new items and saves all or none. References must already exist. IDs are assigned by the server. No steps run. Sequences and cases with identical names are distinct, so check the list before retrying.
+- To delete only selected items, preview with `remove_library_items` `{"caseIds":["<caseId>"],"dryRun":true}`. Combine `viewIds`, `sequenceIds` and `caseIds` for 1–1000 IDs in total. For an entire library, preview with `clear_library` `{"scope":"sequences","dryRun":true}`. It ignores the current UI search. Use `project` only for an explicit request to clear all three libraries.
+- Report `counts` and `examples` for deletions, plus `affected` and `affectedExamples` for retained dependencies. Removing a view deletes its features and incoming and outgoing links. Clearing views also removes groups. Retained sequences and cases may need new references. Removing a case deletes its run history. Clearing all three libraries preserves private samples, view snapshots, settings and exported files.
+- When available, offer `export_library` `{"scope":"project"}` before clearing. The file contains definitions and bindings. It excludes run history. Repair any missing view or link references in saved sequences before exporting. Preview a merge with `import_library` `{"scope":"project"}`.
+- Both removal tools default to preview. After the user confirms the scope and impact, repeat the same tool and selection with `dryRun` set to `false` and the returned `digest`. For `LIBRARY_CHANGED` or missing IDs, refresh and confirm a new preview. For `BUSY`, wait for the run to end. Never widen a selection to work around an error.

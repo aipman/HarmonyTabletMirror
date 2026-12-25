@@ -11,6 +11,7 @@ const { testCaseSchemas, testCaseTools } = require('../contracts/test-case-contr
 const { defaultVideoOutputPort, defaultObsPort, videoOutputSchemas, videoOutputTools, obsGuidance } =
   require('../contracts/video-output-contract.cjs');
 const { libraryScope } = require('../contracts/library-contract.cjs');
+const { managementSchemas, managementTools } = require('../contracts/library-management-contract.cjs');
 const input = require('../contracts/input-contract.cjs');
 const { visionError } = require('../contracts/errors.cjs');
 
@@ -140,6 +141,7 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
   const hasTestCases = Object.hasOwn(actions, 'testCase') && typeof actions.testCase === 'function';
   const hasVideoOutput = Object.hasOwn(actions, 'videoOutput') && typeof actions.videoOutput === 'function';
   const hasLibraryDialog = typeof libraryDialog === 'function';
+  const hasManagement = Object.hasOwn(actions, 'library') && typeof actions.library === 'function';
   const libraryScopes = locale === 'en'
     ? 'scope=project includes test cases and bindings, views and sequences without run history. scope=all (default) includes views and sequences only. scope=sequences includes sequences and the views they depend on.'
     : 'scope=project 总导出或总导入测试用例、绑定、视图库和步骤，不含执行记录。默认 scope=all 仅包含视图库和步骤。scope=sequences 包含步骤及其依赖的视图。';
@@ -225,10 +227,15 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
     }, content);
   }
 
+  const deviceGuide = harmony
+    ? '先调用 list_devices 核对用户明确选定的 USB 设备。在设备上的「氛围测试采集端」点击「开启投屏」，再用设备 ID 调用 connect 并同意系统录屏授权。用 capture_frame 检查画面。点击文本框后，用 input_text 直接输入中文等文字，用 keyboard 发送 Enter 等物理按键。调用 download_skill 获取详细用法。'
+    : provider ? '先调用 list_devices 查找用户指定的设备，再用设备 ID 调用 connect。用 capture_frame 检查画面，用 recognize_view 获取识别结果。'
+      : '请先通过 install_plugin 安装设备插件，或用 set_plugin_enabled 启用已有设备插件，重启后调用 list_devices。';
+  const libraryGuide = locale === 'en'
+    ? 'See libraryManagement for offline tasks. Use download_skill and follow only the tools listed in help.tools. Only device tasks require this setup. '
+    : '库管理可离线进行，见 libraryManagement。用 download_skill 查阅指南，以 help.tools 列出的工具为准。执行设备任务时，';
   add('help', '查看氛围测试的设备连接、画面采集、视图识别和插件用法', {}, () => reply(
-    harmony ? '先调用 list_devices 核对用户明确选定的 USB 设备。在设备上的「氛围测试采集端」点击「开启投屏」，再用设备 ID 调用 connect 并同意系统录屏授权。用 capture_frame 检查画面。点击文本框后，用 input_text 直接输入中文等文字，用 keyboard 发送 Enter 等物理按键。调用 download_skill 获取详细用法。'
-      : provider ? '先调用 list_devices 查找用户指定的设备，再用设备 ID 调用 connect。用 capture_frame 检查画面，用 recognize_view 获取识别结果。'
-        : '请先通过 install_plugin 安装设备插件，或用 set_plugin_enabled 启用已有设备插件，重启后调用 list_devices。',
+    hasManagement ? libraryGuide + t(deviceGuide) : deviceGuide,
     {
       product: t('氛围测试'),
       tools: definitions.map(tool => tool.name),
@@ -252,6 +259,18 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
         libraryUsage: locale === 'en'
           ? 'Use export_library or import_library for a single SQLite file. ' + libraryScopes + ' For projects, staleBindings counts invalid sequence bindings. Review these before running cases. The user selects the file on the desktop and confirms a preview before merging. Never send a file path.'
           : '用 export_library 导出或 import_library 导入单个 SQLite 文件。' + libraryScopes + '总导出和总导入返回 staleBindings 失效绑定数，执行前应核对并重新绑定。由用户在桌面端选择文件，导入时预览并确认后合并。请勿传文件路径。',
+      }),
+      ...(hasManagement && {
+        libraryManagement: (locale === 'en'
+          ? 'No device required. Page through list_library_items by scope (testCases, views, sequences). Use items[].id for caseIds, viewIds or sequenceIds. ' +
+            'create_library_items saves 1–200 records together or none on error. Omit each new record’s own ID and revision. Same-name views in the same app appear in reusedViews. Duplicate case and sequence names create new records. Check saved IDs before binding. ' +
+            'remove_library_items takes 1–1000 IDs. clear_library clears an entire scope regardless of search, or project for all three. Both default to a read-only preview. Review counts, examples and affected (retained sequences and cases with broken references). Only with explicit approval of this scope, repeat the same request with dryRun=false and its digest. On LIBRARY_CHANGED, preview and confirm again.'
+          : '无需设备。用 list_library_items 按 scope（testCases、views、sequences）分页查询，items[].id 对应 caseIds、viewIds 或 sequenceIds。' +
+            'create_library_items 每次新建 1–200 项，不传记录自身 ID 或版本，出错则整批不写入。同应用同名视图会复用并列在 reusedViews，同名用例和步骤序列仍会新建。绑定前核对已保存的 ID。' +
+            'remove_library_items 接受 1–1000 个 ID。clear_library 清空整个指定库或用 project 清空三库，不受搜索条件限制。两者默认只预览。检查 counts、examples 和 affected（保留但引用失效的序列和用例）。仅在用户明确同意该范围后，原参数追加 dryRun=false 和预览 digest 提交。遇 LIBRARY_CHANGED 重新预览并确认。') +
+          (hasLibraryDialog ? (locale === 'en'
+            ? ' Offer a backup with export_library scope=project before deletion. Exports exclude run history.'
+            : '删除前建议用 export_library 的 scope=project 总导出备份，导出不含执行记录。') : ''),
       }),
       ...(hasTestCases && {
         testCases: locale === 'en'
@@ -289,6 +308,15 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
           export_library: { scope: 'project' },
           import_library: { scope: 'project' },
         }),
+        ...(hasManagement && {
+          list_library_items: { scope: 'testCases', limit: 20, offset: 0 },
+          create_library_items: { views: [
+            { appId: 'example.app', name: locale === 'en' ? 'Home' : '首页' },
+            { appId: 'example.app', name: locale === 'en' ? 'Profile' : '我的' },
+          ] },
+          remove_library_items: { caseIds: ['<caseId>'], dryRun: true },
+          clear_library: { scope: 'sequences', dryRun: true },
+        }),
         ...(hasSequences && sequenceExamples(locale)),
         ...(hasTestCases && testCaseExamples(locale)),
         ...(hasHost && {
@@ -316,7 +344,7 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
       .describe(t('仅接受本服务的 artifact.uri，不接受文件路径、下载网址或上传标识')),
   }, async ({ uris }) => reply('已处理临时文件释放请求。', await artifacts.releaseArtifacts(uris)));
 
-  if (harmony) add('download_skill', '下载氛围测试的 Agent 使用说明 SKILL.md', {}, async () => {
+  if (harmony || hasManagement) add('download_skill', '下载氛围测试的 Agent 使用说明 SKILL.md', {}, async () => {
     const artifact = await artifacts.addArtifact({
       name: 'SKILL.md', mime: 'text/markdown', data: await readFile(skillPath),
     });
@@ -440,6 +468,25 @@ function createMcpTools(actions, artifacts, locale = 'zh-CN', serviceSignal, { c
       : '在桌面端选择 SQLite 文件，预览并确认后合并。总导入用 scope=project，包含测试用例、视图库和步骤。执行前检查 staleBindings。';
     add('export_library', exportDescription, libraryOptions, (args, signal) => transfer('exportLibrary', args, signal));
     add('import_library', importDescription, libraryOptions, (args, signal) => transfer('importLibrary', args, signal));
+  }
+
+  if (hasManagement) {
+    // Only publish management methods. File transfer keeps its native picker
+    // and must never accept a path through MCP.
+    const en = locale === 'en';
+    for (const [tool, method, description] of managementTools) {
+      add(tool, description, managementSchemas[method], async (args, signal) => {
+        const result = await actions.library(method, args, { signal });
+        if (method === 'listLibraryItems') return reply(en ? 'Library items listed.' : '已获取库条目。', result);
+        if (method === 'createLibraryItems') return reply(en ? 'Batch created.' : '已批量新建。', result);
+        if (result.dryRun) {
+          return reply(en
+            ? 'Preview only. Check counts and affected references. After user approval, repeat with dryRun=false and this digest.'
+            : '仅预览。核对删除数量和受影响的引用，用户同意后原参数追加 dryRun=false 和本次 digest 提交。', result);
+        }
+        return reply(en ? 'Deletion completed.' : '删除完成。', result);
+      });
+    }
   }
 
   if (hasTestCases) {

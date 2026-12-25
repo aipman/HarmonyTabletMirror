@@ -37,6 +37,7 @@ contextBridge.exposeInMainWorld('tablet', {
   viewCall: (name, args) => ipcRenderer.invoke('view-call', name, args),
   sequenceCall: (name, args) => ipcRenderer.invoke('sequence-call', name, args),
   testCaseCall: (name, args) => ipcRenderer.invoke('test-case-call', name, args),
+  manageLibrary: (name, args) => ipcRenderer.invoke('manage-library', name, args),
   setUserSelection: target => ipcRenderer.invoke('set-user-selection', target),
   exportLibrary: scope => ipcRenderer.invoke('export-library', scope),
   importLibrary: scope => ipcRenderer.invoke('import-library', scope),

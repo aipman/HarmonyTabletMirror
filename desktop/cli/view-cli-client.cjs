@@ -8,6 +8,7 @@ const path = require('node:path');
 const { localViewTools: viewTools } = require('../contracts/view-contract.cjs');
 const { sequenceTools } = require('../contracts/sequence-contract.cjs');
 const { testCaseTools } = require('../contracts/test-case-contract.cjs');
+const { managementTools } = require('../contracts/library-management-contract.cjs');
 const { defaultVideoOutputPort, defaultObsPort, videoOutputSchemas, videoOutputTools, obsGuidance } =
   require('../contracts/video-output-contract.cjs');
 const { visionError } = require('../contracts/errors.cjs');
@@ -118,6 +119,7 @@ async function main(args) {
       '  record_video',
       ...sequenceTools.map(([name]) => '  ' + name),
       ...testCaseTools.map(([name]) => '  ' + name),
+      ...managementTools.map(([name]) => '  ' + name),
       ...videoOutputTools.map(([name]) => '  ' + name),
       '',
       `Check local OBS without changing scenes. obsPort is the WebSocket port (default ${defaultObsPort}).`,
@@ -151,6 +153,13 @@ async function main(args) {
       'While streaming, set pureMode=false to restore preview. Stopping the output also restores preview.',
       `  echo '{"pureMode":true}' | ${launcher} video_output_set_pure_mode -`,
       `  echo '{"pureMode":false}' | ${launcher} video_output_set_pure_mode -`,
+      '',
+      'Manage saved cases, views and sequences offline. Back up with Export all in the desktop app before clearing.',
+      '  vibe-testing list_library_items \'{"scope":"testCases","limit":20}\'',
+      '  vibe-testing create_library_items \'{"views":[{"appId":"example.app","name":"Home"}]}\'',
+      '  vibe-testing remove_library_items \'{"caseIds":["<caseId>"],"dryRun":true}\'',
+      '  vibe-testing clear_library \'{"scope":"project","dryRun":true}\'',
+      'Check counts and affected references. Only after user approval, repeat with dryRun=false and the preview digest.',
       '',
       'Run saved steps in order. Use the returned runId to check progress or stop a background run.',
       '  vibe-testing run_sequence \'{"sequenceId":"<id>","background":true}\'',

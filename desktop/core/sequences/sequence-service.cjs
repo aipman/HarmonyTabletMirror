@@ -95,12 +95,18 @@ function createSequenceService({ file, currentSession, withInput, views, onChang
     await active?.done;
     database?.close();
   }
-  function appendLibrary(rows, viewFile, caseFile) {
+  function checkLibraryIdle() {
     if (closed) throw visionError('CANCELLED', '步骤服务已关闭');
     if (active) throw visionError('BUSY', '已有步骤序列正在执行');
-    store().appendLibrary(rows, viewFile, caseFile);
+  }
+
+  function changeLibrary(method, rows, viewFile, caseFile) {
+    checkLibraryIdle();
+    store()[method](rows, viewFile, caseFile);
     if (rows.sequences.length) {
-      try { onChanged?.({ imported: rows.sequences.length }); }
+      const change = method === 'appendLibrary' ? { imported: rows.sequences.length }
+        : { removedSequenceIds: rows.sequences.map(row => row.sequenceId) };
+      try { onChanged?.(change); }
       catch (error) { console.error('Unable to notify sequence change:', error.code); }
     }
   }
@@ -110,7 +116,11 @@ function createSequenceService({ file, currentSession, withInput, views, onChang
     return store().readLibrary();
   }
 
-  return { call, close, readLibrary, appendLibrary };
+  return {
+    call, close, readLibrary, checkLibraryIdle,
+    appendLibrary: (rows, viewFile, caseFile) => changeLibrary('appendLibrary', rows, viewFile, caseFile),
+    removeLibrary: (rows, viewFile, caseFile) => changeLibrary('removeLibrary', rows, viewFile, caseFile),
+  };
 }
 
 module.exports = { createSequenceService };

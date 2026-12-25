@@ -174,22 +174,34 @@ function createTestCaseService({ file, sequences, onChanged }) {
     finally { database?.close(); database = undefined; }
   }
 
-  function readLibrary() {
+  function readLibrary(method) {
     signalCheck(lifetime.signal);
     // Previewing an older library must not create an empty case database.
     if (!database && (!file || file === ':memory:' || !statSync(file, { throwIfNoEntry: false }))) return [];
-    return store().readLibrary();
+    return store()[method]();
   }
 
-  function appendLibrary(rows, commit) {
+  function checkLibraryIdle() {
     signalCheck(lifetime.signal);
     if (active) throw visionError('BUSY', '不能更改运行中的测试用例');
-    store().appendLibrary(rows, commit);
-    try { onChanged?.({ imported: rows.length }); }
+  }
+
+  function changeLibrary(method, rows, commit) {
+    checkLibraryIdle();
+    store()[method](rows, commit);
+    const change = method === 'appendLibrary' ? { imported: rows.length }
+      : { removedCaseIds: rows.map(row => row.caseId) };
+    try { onChanged?.(change); }
     catch (error) { console.error('Unable to notify test case change:', error.code); }
   }
 
-  return { call, close, readLibrary, appendLibrary };
+  return {
+    call, close, checkLibraryIdle,
+    readLibrary: () => readLibrary('readLibrary'),
+    readRunIndex: () => readLibrary('readRunIndex'),
+    appendLibrary: (rows, commit) => changeLibrary('appendLibrary', rows, commit),
+    removeLibrary: (rows, commit) => changeLibrary('removeLibrary', rows, commit),
+  };
 }
 
 module.exports = { createTestCaseService };

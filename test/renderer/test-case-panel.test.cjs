@@ -289,3 +289,23 @@ test('search across pages, then keep a submitted result visible if refreshing ru
   assert.equal(saved.latestStatus, 'blocked');
   assert.equal((await call('listTestCaseRuns', { caseId: saved.caseId })).total, 1);
 });
+
+test('a batch removal while bindings refresh preserves the edited case and clears its reference', async t => {
+  const { el, fields, state, show, click, call } = panel(t);
+  el('panel').hidden = true;
+  const saved = await call('saveTestCase', { title: '旧标题', steps: [{ action: '打开', expectedResult: '展示' }] });
+  el('panel').hidden = false;
+  await show();
+  await click(el('list').firstElementChild, true);
+  await click(el('list').firstElementChild);
+  await click('edit');
+  fields('action')[0].set('保留草稿');
+  const refresh = state.sequenceChanged();
+  await state.changed({ removedCaseIds: [saved.caseId] });
+  await refresh;
+  assert.equal(state.selection, null);
+  assert.equal(el('remove').hidden, true);
+  assert.equal(fields('action')[0].value, '保留草稿');
+  await click('save');
+  assert.notEqual((await call('listTestCases', {})).testCases[0].caseId, saved.caseId);
+});

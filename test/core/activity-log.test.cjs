@@ -103,6 +103,41 @@ test('MCP plugin operations redact install requests and persist only validated s
   await reopened.close();
 });
 
+test('library management logs retain counts but omit user content, search terms, IDs and confirmation digests', async t => {
+  const { createActivityLog, mcpActivity } = require('../../desktop/core/activity-log.cjs');
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'vibe-testing-activity-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'activity.json');
+  const log = createActivityLog({ file });
+  const secret = 'sensitive-data';
+  const batch = { views: [{ name: secret }], sequences: [{ steps: [{ text: secret }] }], testCases: [{ title: secret }] };
+  const counts = { views: 1, sequences: 1, testCases: 1 };
+  const running = mcpActivity({ command: 'create_library_items', status: 'running', args: batch });
+  assert.deepEqual(running.args, { counts });
+  const result = { counts: { ...counts, extra: secret }, created: batch, reusedViews: batch.views };
+  const created = mcpActivity({ command: 'create_library_items', status: 'completed', args: running.args, result });
+  assert.deepEqual(created.response, { counts, reusedViews: 1, ok: true });
+  log.record({ id: '1', source: 'mcp', command: 'create_library_items', status: 'completed', ...created });
+  const removed = mcpActivity({ command: 'remove_library_items', status: 'completed',
+    args: { caseIds: [secret], dryRun: false, digest: secret },
+    result: { structuredContent: { ...result, digest: secret, examples: batch, affected: { sequences: 1 } } } });
+  assert.deepEqual(removed.args, { counts: { testCases: 1 }, dryRun: false });
+  assert.deepEqual(removed.response.affected, { sequences: 1 });
+  assert.doesNotMatch(JSON.stringify(removed), /sensitive-data|digest/);
+  const list = mcpActivity({ command: 'list_library_items', status: 'completed',
+    args: { scope: 'views', query: secret }, result: { items: batch.views, total: 1 } });
+  assert.deepEqual(list.args, { scope: 'views' });
+  assert.deepEqual(list.response, { total: 1, ok: true });
+  await log.run('cli', '', 'clearLibrary', async () => ({ ...result, digest: secret, dryRun: true }));
+  await log.run('desktop', '', 'createLibraryItems', async () => result);
+  const entries = await log.list();
+  assert.deepEqual(entries[0].args, { counts });
+  assert.equal(entries[1].result.dryRun, true);
+  assert.doesNotMatch(JSON.stringify(entries), /sensitive-data|digest/);
+  await log.close();
+  assert.doesNotMatch(await readFile(file, 'utf8'), /sensitive-data|digest/);
+});
+
 test('sequence logs preserve failure position and step types without copying step payloads or HDC output', async t => {
   const { createActivityLog, mcpActivity } = require('../../desktop/core/activity-log.cjs');
   const dir = await mkdtemp(path.join(os.tmpdir(), 'vibe-testing-activity-'));

@@ -237,16 +237,19 @@ test('local CLI installs TS examples and MCP recognizes a static frame with no n
       return response.structuredContent;
     };
     const published = (await client.listTools()).tools.map(t => t.name);
-    for (const name of ['list_plugins', 'set_plugin_enabled', 'install_plugin', 'remove_plugin']) {
+    for (const name of ['list_plugins', 'set_plugin_enabled', 'install_plugin', 'remove_plugin', 'download_skill',
+      'list_library_items', 'create_library_items', 'remove_library_items', 'clear_library']) {
       assert.ok(published.includes(name), name);
     }
     assert.ok(!published.some(name => name.includes('library_snapshot')));
     assert.ok(!published.some(name => ['install_hap', 'sign_install_capture', 'authorize_huawei',
-      'download_skill', 'tap', 'swipe', 'input_text', 'system_key'].includes(name)));
+      'tap', 'swipe', 'input_text', 'system_key'].includes(name)));
     const help = await call('help');
     assert.doesNotMatch(help.message, /USB|鸿蒙|HAP/);
     assert.equal(help.upload, undefined);
     assert.equal(help.plugins.activeDevice, 'example.static-device');
+    assert.equal((await call('download_skill')).artifact.name, 'SKILL.md');
+    assert.equal((await call('list_library_items', { scope: 'testCases' })).total, 0);
     assert.ok(!JSON.stringify(help).includes(root));
     assert.equal((await call('list_feature_algorithms')).algorithms.length, 5);
     await call('connect', { deviceId: 'static' });

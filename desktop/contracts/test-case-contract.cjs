@@ -29,7 +29,7 @@ const manualResult = z.strictObject({
 
 const testCaseSchemas = {
   listTestCases: z.strictObject({
-    query: z.string().trim().max(200).default('').describe('Literal substring of the title, conditions, actions or expected results.'),
+    query: z.string().trim().max(200).default('').describe('Literal substring of the ID, title, conditions, actions or expected results.'),
     ...page(50, 200),
   }),
   getTestCase: z.strictObject({ caseId: id }),

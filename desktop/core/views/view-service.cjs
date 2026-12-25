@@ -6,7 +6,9 @@ const { viewSchemas } = require('../../contracts/view-contract.cjs');
 const { visionError, signalCheck } = require('../../contracts/errors.cjs');
 const { algorithms, defaultSearchMode } = require('../vision/view-matching.cjs');
 const { createMatcher } = require('../vision/view-worker-client.cjs');
-const { maxViewsPerApp, maxFeaturesPerView, validateTransition, sameLinkSlot } = require('./view-rules.cjs');
+const {
+  maxViewsPerApp, maxFeaturesPerView, validateTransition, sameLinkSlot, getGroup, checkGroup, getOrCreateView,
+} = require('./view-rules.cjs');
 const { createAutomation } = require('./view-automation.cjs');
 const { createFrameAssertionRunner } = require('./frame-assertion-runner.cjs');
 const { createFrameContext } = require('../vision/frame-context.cjs');
@@ -168,18 +170,6 @@ function createViewService({ file, legacyFile, capture, withInput, isCurrent = (
     }, signal);
   }
 
-  function getGroup(data, groupId) {
-    const group = data.groups.find(item => item.groupId === groupId);
-    if (!group) throw visionError('GROUP_NOT_FOUND', '找不到视图组');
-    return group;
-  }
-
-  function checkGroup(data, appId, groupId) {
-    if (groupId && getGroup(data, groupId).appId !== appId) {
-      throw visionError('INVALID_ARGUMENT', '视图和分组必须属于同一个应用');
-    }
-  }
-
   function publicFeature({ signature, ...feature }) {
     return { ...feature, params: { searchMode: defaultSearchMode(feature), ...feature.params } };
   }
@@ -330,19 +320,8 @@ function createViewService({ file, legacyFile, capture, withInput, isCurrent = (
         };
       }), signal);
     },
-    createView({ appId, name, groupId, viewType, description }, { signal }) {
-      return update(data => {
-        checkGroup(data, appId, groupId);
-        const views = data.views.filter(view => view.appId === appId);
-        const saved = views.find(view => view.name === name);
-        if (saved) return describeView(saved);
-        if (views.length >= maxViewsPerApp) throw visionError('LIMIT_REACHED', '该应用的视图数量已达上限');
-        const view = { appId, name, viewId: randomUUID(), groupId: groupId ?? null, features: [] };
-        if (viewType) view.viewType = viewType;
-        if (description) view.description = description;
-        data.views.push(view);
-        return describeView(view);
-      }, signal);
+    createView(args, { signal }) {
+      return update(data => describeView(getOrCreateView(data, args)), signal);
     },
     updateView({ viewId, name, viewType, description }, { signal }) {
       return update(data => {
@@ -651,14 +630,16 @@ function createViewService({ file, legacyFile, capture, withInput, isCurrent = (
   }
 
   // The transfer callback runs synchronously while holding the same queue
-  // as view edits. Publish the new cache only after both stores committed.
+  // as view edits. Publish the new cache only after all stores committed.
   function transferLibrary(signal, operation) {
     if (closed) throw visionError('CANCELLED', '视图操作已取消');
     return serialized(signal, current => {
-      const { result, next } = operation(current);
+      const refreshed = persistence?.readExternalChanges();
+      if (refreshed) database = Promise.resolve(refreshed);
+      const { result, next, change = {} } = operation(refreshed ?? current);
       if (next) {
         database = Promise.resolve(next);
-        try { onChanged?.({}); }
+        try { onChanged?.(change); }
         catch (error) { console.error('Unable to notify view library listeners:', error.message); }
       }
       return result;

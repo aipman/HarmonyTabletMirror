@@ -24,6 +24,9 @@ function turnContext({ text, selection, selectionLabels }, mirror, locale, signa
   const regions = references.some(item => item.kind === 'region');
   const prompt = [
     guide,
+    ...(typeof mirror.library === 'function' ? [en
+      ? 'Use list_library_items and create_library_items without a device. For remove_library_items or clear_library, preview first, explain the scope, counts and broken references, and offer export_library scope=project when available. Exports exclude run history. Commit only with explicit user authorization using the same arguments, dryRun=false and the preview digest. If the data changes, preview and confirm again.'
+      : '无需连接设备即可用 list_library_items 查看、create_library_items 批量新建。remove_library_items 或 clear_library 先预览，说明范围、数量和失效引用，支持导出时建议先用 export_library 的 scope=project 备份，导出不含执行记录。仅在用户明确授权后用原参数加 dryRun=false 和预览 digest 提交。数据变更后重新预览和确认。'] : []),
     ...(selectionLabels?.length ? [en
       ? 'Match 【…】 in the message to the label of each attached reference. Ask if a label is ambiguous.'
       : '消息里的【…】对应引用的 label。若同名引用无法区分，请先向用户确认。'] : []),
@@ -78,6 +81,25 @@ function denied(code, message = 'Vibe Testing: action cancelled') {
     ...(code && { structuredContent: { ok: false, code, message } }) };
 }
 
+function deletionApproval(name, scope, { counts, affected, examples }, locale) {
+  const en = locale === 'en';
+  const targets = Object.values(examples).flatMap(items => items.slice(0, 2)).map(item => JSON.stringify(item.slice(0, 80)));
+  let title = en ? 'Delete the selected items now?' : '确认立即删除选中的条目？';
+  if (scope === 'project') title = en ? 'Clear all three libraries now?' : '确认立即清空用例、视图和步骤三个库？';
+  else if (scope) title = en ? 'Clear this entire library now?' : '确认立即清空所选的整个库？';
+  const detail = [
+    name + (scope ? ' · ' + scope : ''),
+    en ? 'Cases ' + counts.testCases + ' · Views ' + counts.views + ' · Sequences ' + counts.sequences
+      : '将删除 ' + counts.testCases + ' 个用例、' + counts.views + ' 个视图、' + counts.sequences + ' 个步骤序列。',
+    en ? 'Run records ' + counts.caseRuns + ' · Groups ' + counts.groups + ' · Features ' + counts.features + ' · Links ' + counts.links
+      : '同时删除 ' + counts.caseRuns + ' 条运行记录、' + counts.groups + ' 个分组、' + counts.features + ' 个特征和 ' + counts.links + ' 条关联。',
+    en ? 'Retained items with broken references · Sequences ' + affected.sequences + ' · Cases ' + affected.testCases
+      : '保留的 ' + affected.sequences + ' 个步骤序列和 ' + affected.testCases + ' 个用例将有引用失效。',
+    ...(targets.length ? [(en ? 'Examples · ' : '示例 · ') + targets.join(', ')] : []),
+  ].join('\n');
+  return { title, detail };
+}
+
 async function openBridge({ mirror, locale, signal, turn, approve, onActivity, confirmPluginChange, libraryDialog,
   deviceAccess, sessionId }) {
   let listed, activeRun;
@@ -130,7 +152,21 @@ async function openBridge({ mirror, locale, signal, turn, approve, onActivity, c
             }
             args = { runId: stopping.runId };
           }
-          if (confirmTools.has(tool.name) || (tool.name.startsWith('remove_') && tool.name !== 'remove_plugin')) {
+          const combined = extra?.signal ? AbortSignal.any([current.signal, extra.signal]) : current.signal;
+          if (tool.name === 'remove_library_items' || tool.name === 'clear_library') {
+            if (args.dryRun === false) {
+              // Rebuild the plan for the approval dialog. The store rechecks
+              // the digest on commit in case data changed during approval.
+              const { digest, ...request } = args;
+              const preview = await tool.handler({ ...request, dryRun: true }, { ...extra, signal: combined });
+              if (preview.isError) return preview;
+              const plan = preview.structuredContent;
+              if (!digest || digest !== plan.digest) return denied('LIBRARY_CHANGED', locale === 'en'
+                ? 'Preview and confirm the new scope again.' : '请重新预览并确认删除范围。');
+              if (turn() !== current || combined.aborted) return denied();
+              if (!await approve(deletionApproval(tool.name, args.scope, plan, locale))) return denied();
+            }
+          } else if (confirmTools.has(tool.name) || (tool.name.startsWith('remove_') && tool.name !== 'remove_plugin')) {
             const fields = approvalFields.filter(key => Object.hasOwn(args, key))
               .map(key => key + ' = ' + JSON.stringify(args[key]));
             const detail = [tool.name, ...fields].join('\n');
@@ -141,7 +177,6 @@ async function openBridge({ mirror, locale, signal, turn, approve, onActivity, c
           }
           if (turn() !== current || current.signal.aborted || extra?.signal?.aborted ||
               (stopping && activeRun !== stopping)) return denied();
-          const combined = extra?.signal ? AbortSignal.any([current.signal, extra.signal]) : current.signal;
           if (!exclusive) return tool.handler(args, { ...extra, signal: combined });
           // Another session may have acquired the mirror during approval.
           const release = deviceAccess.acquire(sessionId, owner);

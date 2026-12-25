@@ -11,6 +11,7 @@ const { chooseProfile } = require('../shared/profile.cjs');
 const { productName } = require('../../package.json');
 const { minimumWindow, mirrorBounds } = require('./window-fit.cjs');
 const { showLibraryDialog } = require('./library-dialog.cjs');
+const { managementSchemas } = require('../contracts/library-management-contract.cjs');
 const { chooseLocale, translator } = require('../shared/i18n.js');
 
 let window;
@@ -56,7 +57,7 @@ function traceDesktop(name, handler, args) {
   if (['version', 'mcp-config', 'activity-list', 'set-user-selection'].includes(name)) return handler(...args);
   if (name === 'sequence-call' && args[0] === 'sequenceStatus') return handler(...args);
   if (name === 'video-output-call' && args[0] === 'videoOutputStatus') return handler(...args);
-  const command = ['view-call', 'sequence-call', 'test-case-call', 'video-output-call'].includes(name) ? args[0]
+  const command = ['view-call', 'sequence-call', 'test-case-call', 'manage-library', 'video-output-call'].includes(name) ? args[0]
     : name === 'control' ? args[1]?.kind ?? name : name;
   return activity().run('desktop', '', command, () => handler(...args));
 }
@@ -208,6 +209,13 @@ function mcpConfig() {
 handle('view-call', (name, args) => mirror.view(name, args));
 handle('sequence-call', (name, args) => mirror.sequence(name, args));
 handle('test-case-call', (name, args) => mirror.testCase(name, args));
+handle('manage-library', (name, args) => {
+  // File paths still require the native import/export dialogs.
+  if (typeof name !== 'string' || !Object.hasOwn(managementSchemas, name)) {
+    throw visionError('INVALID_ARGUMENT', '库管理参数无效');
+  }
+  return mirror.library(name, args);
+});
 handle('set-user-selection', target => mirror.setUserSelection(target));
 handle('video-output-call', (name, args) => {
   if (name === 'videoOutputObsDetect' || name === 'videoOutputObsConnect') {
@@ -376,6 +384,7 @@ app.whenReady().then(async () => {
     call: (name, args, context) => activity().run('cli', '', name, () => mirror.view(name, args, context)),
     sequence: (name, args, context) => activity().run('cli', '', name, () => mirror.sequence(name, args, context)),
     testCase: (name, args, context) => activity().run('cli', '', name, () => mirror.testCase(name, args, context)),
+    library: (name, args, context) => activity().run('cli', '', name, () => mirror.library(name, args, context)),
     videoOutput: (name, args, context) => activity().run('cli', '', name, () => mirror.videoOutput(name, args, context)),
     capture: signal => activity().run('cli', '', 'capture_view_reference', () => mirror.captureReference(signal)),
     recordVideo: (options, signal) => activity().run('cli', '', 'record_video', () =>

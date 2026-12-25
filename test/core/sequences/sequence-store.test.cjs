@@ -7,6 +7,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { openSequenceStore } = require('../../../desktop/core/sequences/sequence-store.cjs');
+const { openTestCaseStore } = require('../../../desktop/core/test-cases/test-case-store.cjs');
+const { openViewStore } = require('../../../desktop/core/views/view-store.cjs');
 
 function temporaryFile(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vibe-testing-steps-'));
@@ -100,6 +102,63 @@ test('an unrelated SQLite file cannot be initialized or modified as a sequence s
   const before = fs.readFileSync(file);
   assert.throws(open, { code: 'STORE_VERSION' });
   assert.deepEqual(fs.readFileSync(file), before);
+});
+
+test('bulk removal rechecks selected revisions, children and run history inside one write transaction', async t => {
+  const { file, open } = temporaryFile(t);
+  const seq = open(), writer = open();
+  const caseFile = path.join(path.dirname(file), 'cases.sqlite');
+  const viewFile = path.join(path.dirname(file), 'views.sqlite');
+  const cases = openTestCaseStore(caseFile);
+  const views = await openViewStore(viewFile);
+  const other = await openViewStore(viewFile);
+  try {
+    const group = { groupId: 'g', appId: 'app', name: 'Open' };
+    const home = { viewId: 'home', groupId: 'g', appId: 'app', name: 'Home', features: [{ featureId: 'button' }] };
+    const end = { viewId: 'end', appId: 'app', name: 'End', features: [] };
+    const link = { linkId: 'link', fromViewId: 'home', toViewId: 'end' };
+    const visual = { views: [home, end], groups: [group], links: [link] };
+    views.save(visual);
+    views.read();
+    const original = seq.save(example);
+    const record = cases.save({ title: 'Open', preconditions: '', postconditions: '',
+      steps: [{ action: 'Open', expectedResult: 'Visible' }] });
+    const keep = cases.save({ title: 'Keep', preconditions: '', postconditions: '',
+      steps: [{ action: 'Check', expectedResult: 'Visible' }] });
+    const rows = { ...visual, views: [home], sequences: [original], testCases: [record], runs: [] };
+    const remove = () => seq.removeLibrary(rows, viewFile, caseFile);
+    const stale = { code: 'LIBRARY_CHANGED' };
+
+    other.save({ ...visual, views: [end, { ...home, features: [...home.features, { featureId: 'extra' }] }] });
+    assert.equal(views.readExternalChanges().views.find(v => v.viewId === 'home').features.length, 2);
+    assert.equal(views.readExternalChanges(), undefined);
+    assert.throws(remove, stale);
+    assert.equal(views.read().views.find(v => v.viewId === 'home').features.length, 2);
+    other.save({ ...visual, links: [link, { linkId: 'new', fromViewId: 'end', toViewId: 'home' }] });
+    assert.throws(remove, stale);
+    assert.equal(views.read().links.length, 2);
+    other.save(visual);
+    const newer = writer.save({ ...original, name: 'Updated' });
+    assert.throws(remove, stale);
+    assert.deepEqual(seq.get(newer), newer);
+    rows.sequences = [newer];
+    const run = { caseId: record.caseId, runId: 'run', revision: record.revision };
+    cases.record({ ...run, status: 'passed', results: [] });
+    assert.throws(remove, stale);
+    assert.deepEqual(views.read(), visual);
+    assert.deepEqual(seq.get(newer), newer);
+    assert.deepEqual(cases.readRunIndex(), [run]);
+    rows.runs = [run];
+    remove();
+    assert.deepEqual(views.read(), { views: [end], groups: [], links: [] });
+    assert.deepEqual(seq.readLibrary(), []);
+    assert.deepEqual(cases.readRunIndex(), []);
+    assert.deepEqual(cases.readLibrary(), [keep]);
+  } finally {
+    other.close();
+    views.close();
+    cases.close();
+  }
 });
 
 test('failed writes roll back and the handle closes safely even after an error', t => {

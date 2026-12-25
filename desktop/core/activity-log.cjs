@@ -5,6 +5,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { pluginId } = require('../contracts/plugin-contract.cjs');
 const { sequenceTools, steps } = require('../contracts/sequence-contract.cjs');
+const { managementTools } = require('../contracts/library-management-contract.cjs');
 
 const historyLimit = 300;
 const resultFields = [
@@ -107,6 +108,7 @@ function boundedDetails(value, token) {
 
 const pluginCommands = new Set(['list_plugins', 'install_plugin', 'set_plugin_enabled', 'remove_plugin']);
 const sequenceCommands = new Set(sequenceTools.flatMap(([command, method]) => [command, method]));
+const managementCommands = new Set(managementTools.flatMap(([command, method]) => [command, method]));
 const stepTypes = new Set(steps.element.options.map(step => step.shape.type.value));
 
 // The MCP server filters once before emitting an event and the desktop filters
@@ -134,7 +136,33 @@ function sequenceSummary(data, token) {
   return summary;
 }
 
+// A batch can contain complete case text, input steps, search terms or a
+// confirmation digest. Keep only public scope names and aggregate counts.
+function managementSummary(data, token) {
+  const summary = {};
+  if (['views', 'sequences', 'testCases', 'project'].includes(data?.scope)) summary.scope = data.scope;
+  if (typeof data?.dryRun === 'boolean') summary.dryRun = data.dryRun;
+  if (typeof data?.ok === 'boolean') summary.ok = data.ok;
+  if (typeof data?.code === 'string' && /^[A-Z0-9_]{1,80}$/.test(data.code)) summary.code = safeText(data.code, token);
+  for (const key of ['total', 'offset', 'limit', 'reusedViews']) {
+    if (Number.isSafeInteger(data?.[key]) && data[key] >= 0) summary[key] = data[key];
+  }
+  if (Array.isArray(data?.reusedViews)) summary.reusedViews = data.reusedViews.length;
+  for (const group of ['counts', 'affected']) {
+    for (const key of ['groups', 'views', 'links', 'features', 'sequences', 'testCases', 'caseRuns']) {
+      const value = data?.[group]?.[key];
+      if (Number.isSafeInteger(value) && value >= 0) (summary[group] ??= {})[key] = value;
+    }
+  }
+  for (const [key, ids] of [['views', 'viewIds'], ['sequences', 'sequenceIds'], ['testCases', 'caseIds']]) {
+    const list = data?.[key] ?? data?.[ids];
+    if (Array.isArray(list)) (summary.counts ??= {})[key] = list.length;
+  }
+  return summary;
+}
+
 function resultSummary(command, data, token) {
+  if (managementCommands.has(command)) return managementSummary(data, token);
   if (sequenceCommands.has(command)) return sequenceSummary(data, token);
   if (pluginCommands.has(command)) return pluginSummary(data, token);
   return summarizeActivity(data);
@@ -169,8 +197,8 @@ function pluginArguments(command, args, token) {
 }
 
 function mcpActivity({ command, status, args, result, response }, token) {
-  if (sequenceCommands.has(command) || pluginCommands.has(command)) {
-    const input = sequenceCommands.has(command) ? sequenceSummary(args, token) : pluginArguments(command, args, token);
+  if (managementCommands.has(command) || sequenceCommands.has(command) || pluginCommands.has(command)) {
+    const input = pluginCommands.has(command) ? pluginArguments(command, args, token) : resultSummary(command, args, token);
     if (status === 'running') return { args: input };
     const summary = resultSummary(command, result?.structuredContent ?? response ?? result, token);
     summary.ok = status === 'completed';

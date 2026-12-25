@@ -22,6 +22,7 @@
   let resume = false;
   let dirty = false;
   let busy = false;
+  let reloadPending = false;
   let executing = false;
   let progress;
   let timer;
@@ -140,7 +141,7 @@
   function controls() {
     const locked = busy || executing || !!progress;
     el('editor').disabled = el('sidebar').disabled = el('refresh').disabled = locked;
-    el('import').disabled = el('export').disabled = locked || dirty;
+    el('import').disabled = el('export').disabled = el('manage').disabled = locked || dirty;
     el('save').disabled = locked || !dirty || !rows.length;
     el('run').disabled = locked || dirty || !selected;
     el('remove').disabled = locked || !selected;
@@ -176,6 +177,10 @@
       } finally {
         busy = false;
         controls();
+        if (reloadPending) {
+          reloadPending = false;
+          if (!panel.hidden) await action(() => load())();
+        }
       }
     };
   }
@@ -570,6 +575,13 @@
     status(libraryUnavailable ? t('视图库读取失败，仍可编辑步骤。已有视图和跳转标识将保留。') : '', libraryUnavailable);
   }
 
+  function detachDraft() {
+    const rebind = captureSelection();
+    selected = undefined;
+    rebind();
+    status(t('此序列已删除，当前内容可另存为新序列。'), true);
+  }
+
   async function refresh(preferred = selected?.sequenceId, reuse = false) {
     ({ sequences: catalog } = await call('listSequences'));
     const revisions = new Map(catalog.map(item => [item.sequenceId, item.revision]));
@@ -577,6 +589,7 @@
       !target.dirty && revisions.get(target.sequenceId) !== target.revision);
     const entry = catalog.find(item => item.sequenceId === preferred);
     if (dirty || (reuse && selected && entry?.revision === selected.revision)) {
+      if (dirty && selected && !entry) detachDraft();
       showList();
       if (selected && entry?.revision !== selected.revision) {
         status(t('此序列已在别处更改。已保留本地编辑，刷新可重新载入。'), true);
@@ -748,7 +761,7 @@
   }
 
   el('search').placeholder = t('搜索序列');
-  for (const name of ['import', 'export', 'refresh', 'close']) el(name).title = el(name).textContent.trim();
+  for (const name of ['manage', 'import', 'export', 'refresh', 'close']) el(name).title = el(name).textContent.trim();
   el('search').addEventListener('input', showList);
   bindReference(el('picker'), () => picker(el('catalog').hidden), () => {
     if (selected || dirty) selectItem();
@@ -837,10 +850,20 @@
       el('picker').focus();
     } else close();
   });
-  // The selectors in the retained editor contain names and links from the
-  // view library. Rebuild them on the next visit if that library changed.
-  tablet.viewLibraryChanged(() => { resume = false; });
+  // A bulk edit can affect the open sequence and its view selectors in
+  // separate notifications. Reload both once the current refresh completes.
+  tablet.viewLibraryChanged(change => {
+    resume = false;
+    if (panel.hidden || change?.viewId) return;
+    if (busy) reloadPending = true;
+    else return action(() => load())();
+  });
   tablet.sequenceChanged(change => {
+    if (change?.removedSequenceIds) {
+      const deleted = new Set(change.removedSequenceIds);
+      if (dirty && selected && deleted.has(selected.sequenceId)) detachDraft();
+      userSelection.prune(target => !target.dirty && deleted.has(target.sequenceId));
+    }
     if (!panel.hidden) return action(() => refresh())();
     if (change?.sequenceId) userSelection.prune(target => !target.dirty && target.sequenceId === change.sequenceId &&
       (change.removed || target.revision !== change.revision));

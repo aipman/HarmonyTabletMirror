@@ -710,7 +710,7 @@ dialog::backdrop { background: #07090bc2; }
   #sequence-steps li { padding-inline: 5px; }
   .sequence-index { width: 1.65em; }
 }
-@container (max-width: 320px) {
+@container (max-width: 450px) {
   #sequence-panel .view-heading .view-row { gap: 3px; }
   #sequence-panel .view-heading button { padding: 4px; min-height: 27px; }
   #sequence-panel .view-heading svg { display: block; }

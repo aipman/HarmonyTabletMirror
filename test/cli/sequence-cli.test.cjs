@@ -14,13 +14,38 @@ const { callViewCli } = require('../../desktop/cli/view-cli-client.cjs');
 const client = require.resolve('../../desktop/cli/view-cli-client.cjs');
 const exec = promisify(execFile);
 
-async function start(t, sequence, testCase) {
+async function start(t, sequence, testCase, library) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'vibe-testing-cli-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
-  const server = await startViewCli({ directory, sequence, testCase, call: () => assert.fail('unexpected view call') });
+  const server = await startViewCli({ directory, sequence, testCase, library, call: () => assert.fail('unexpected view call') });
   t.after(() => server.close());
   return directory;
 }
+
+test('CLI exposes batch management with preview but no file transfer or path arguments', async t => {
+  const { createMirrorApi } = require('../../desktop/core/mirror-api.cjs');
+  const api = createMirrorApi({});
+  t.after(() => api.close());
+  const directory = await start(t, api.sequence, api.testCase, (method, args, options) => {
+    assert.ok(options.signal instanceof AbortSignal);
+    return api.library(method, args, options);
+  });
+  const call = (name, args) => callViewCli(directory, name, args);
+  const { stdout } = await exec(process.execPath, [client, '--help']);
+  for (const name of ['list_library_items', 'create_library_items', 'remove_library_items', 'clear_library']) {
+    assert.ok(stdout.includes(name));
+  }
+  for (const name of ['import_library', 'export_library', 'clear_library']) {
+    await assert.rejects(call(name, { scope: 'project', filePath: '/private/invalid' }), { code: 'INVALID_ARGUMENT' });
+  }
+  const { created } = await call('create_library_items', { views: [{ appId: 'example.app', name: 'Home' }] });
+  const target = { viewIds: [created.views[0].id] };
+  const preview = await call('remove_library_items', target);
+  assert.equal(preview.dryRun, true);
+  assert.equal((await call('list_library_items', { scope: 'views' })).total, 1);
+  await call('remove_library_items', { ...target, dryRun: false, digest: preview.digest });
+  assert.equal((await call('clear_library', { scope: 'project' })).counts.views, 0);
+});
 
 test('CLI routes test cases to the shared store and reports recorded failures as successful writes', async t => {
   const { createMirrorApi } = require('../../desktop/core/mirror-api.cjs');

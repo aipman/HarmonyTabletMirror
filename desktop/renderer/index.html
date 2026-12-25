@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="feature-inspector.css">
   <link rel="stylesheet" href="test-case-panel.css">
+  <link rel="stylesheet" href="library-manager.css">
   <link rel="stylesheet" href="agent-panel.css">
   <link rel="stylesheet" href="agent-trace.css">
   <link rel="stylesheet" href="agent-markdown.css">
@@ -39,6 +40,7 @@
   <script defer src="feature-inspector.js"></script>
   <script defer src="view-sample-panel.js"></script>
   <script defer src="view-panel.js"></script>
+  <script defer src="library-manager.js"></script>
   <script defer src="activity-panel.js"></script>
 </head>
 <body>
@@ -108,6 +110,7 @@
           <button type="button" id="test-case-new" data-i18n>新建用例</button>
         </div>
         <div class="case-bar" id="test-case-transfer">
+          <button type="button" id="test-case-manage" aria-haspopup="dialog" data-i18n>批量管理</button>
           <button type="button" id="test-case-import">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15v5h16v-5M12 3v12m-5-5 5 5 5-5"/></svg>
             <span data-i18n>总导入</span>
@@ -151,6 +154,7 @@
             </select>
             <button type="button" id="view-quick-recognize" disabled data-i18n>识别视图</button>
             <button type="button" id="view-open" data-i18n>管理视图</button>
+            <button type="button" id="view-manage" aria-haspopup="dialog" data-i18n>批量管理</button>
           </div>
         </div>
         <div class="view-browser">
@@ -201,6 +205,7 @@
         <div class="view-heading">
           <h2 id="sequence-heading" data-i18n>步骤序列</h2>
           <div class="view-row">
+            <button type="button" id="sequence-manage" aria-haspopup="dialog" data-i18n>批量管理</button>
             <button type="button" id="sequence-import" aria-label="导入步骤" data-i18n-aria>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15v5h16v-5M12 3v12m-5-5 5 5 5-5"/></svg>
               <span data-i18n>导入步骤</span>
@@ -499,6 +504,70 @@
       <button type="button" id="plugin-open" aria-haspopup="dialog" data-i18n>管理插件</button>
     </div>
   </footer>
+  <dialog id="library-manager" aria-labelledby="library-heading">
+    <div class="library-bar">
+      <h2 id="library-heading" data-i18n>批量管理</h2>
+      <button type="button" id="library-close" data-i18n>关闭</button>
+    </div>
+    <div class="library-bar" id="library-scopes">
+      <button type="button" id="library-testCases" data-i18n>测试用例库</button>
+      <button type="button" id="library-views" data-i18n>视图库</button>
+      <button type="button" id="library-sequences" data-i18n>步骤序列</button>
+    </div>
+    <section id="library-catalog">
+      <div class="library-bar">
+        <input type="search" id="library-search" maxlength="200" aria-label="搜索库中条目" data-i18n-aria>
+        <button type="button" id="library-new" class="library-primary" data-i18n>批量新建</button>
+      </div>
+      <div class="library-bar" id="library-selection">
+        <label><input id="library-page" type="checkbox"><span data-i18n>全选本页</span></label>
+        <span id="library-selected"></span>
+        <button type="button" id="library-reset" data-i18n>清空选择</button>
+        <button type="button" id="library-prev" aria-label="上一页" data-i18n-aria>‹</button>
+        <span id="library-count"></span>
+        <button type="button" id="library-next" aria-label="下一页" data-i18n-aria>›</button>
+      </div>
+      <div id="library-items"></div>
+      <div class="library-bar" id="library-footer">
+        <button type="button" id="library-clear" class="library-danger" data-i18n>清空当前库</button>
+        <button type="button" id="library-clear-all" class="library-danger" data-i18n>清空三库</button>
+        <button type="button" id="library-remove" class="library-danger" data-i18n>删除所选</button>
+      </div>
+    </section>
+    <section id="library-create" hidden>
+      <div class="library-bar">
+        <h3 data-i18n>批量新建</h3>
+        <select id="library-format" aria-label="输入格式" data-i18n-aria>
+          <option value="lines" data-i18n>按行输入</option>
+          <option value="json" data-i18n>JSON 数组</option>
+        </select>
+        <button type="button" id="library-example" data-i18n>填入示例</button>
+      </div>
+      <label class="library-bar" id="library-application">
+        <span data-i18n>应用标识</span>
+        <input id="library-app" list="view-apps" maxlength="120" autocomplete="off">
+      </label>
+      <div class="library-bar" id="library-targets">
+        <select id="library-target" aria-label="选择视图" data-i18n-aria></select>
+        <button type="button" id="library-insert" data-i18n>插入识别步骤</button>
+      </div>
+      <label id="library-guide" for="library-input"></label>
+      <textarea id="library-input" spellcheck="false" autocomplete="off"></textarea>
+      <div class="library-bar">
+        <button type="button" id="library-back" data-i18n>取消</button>
+        <button type="button" id="library-save" class="library-primary" data-i18n>确认新建</button>
+      </div>
+    </section>
+    <section id="library-preview" hidden>
+      <h3 id="library-question"></h3>
+      <div id="library-impact"></div>
+      <div class="library-bar">
+        <button type="button" id="library-cancel" data-i18n>取消</button>
+        <button type="button" id="library-confirm" class="library-danger" data-i18n>确认删除</button>
+      </div>
+    </section>
+    <p id="library-status" role="status" aria-live="polite"></p>
+  </dialog>
   <dialog id="video-output-panel" aria-labelledby="video-output-heading">
     <div class="view-heading">
       <h2 id="video-output-heading" data-i18n>视频输出</h2>

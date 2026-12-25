@@ -99,7 +99,8 @@ function openTestCaseStore(file = ':memory:') {
 
   function list({ query, limit, offset }) {
     // Search literal values rather than LIKE patterns or the encoded JSON.
-    const where = query ? `WHERE instr(lower(title), lower($q)) OR instr(lower(preconditions), lower($q))
+    const where = query ? `WHERE instr(lower(caseId), lower($q)) OR instr(lower(title), lower($q))
+      OR instr(lower(preconditions), lower($q))
       OR instr(lower(postconditions), lower($q)) OR EXISTS (
         SELECT 1 FROM json_each(c.steps) AS step
         WHERE instr(lower(step.value ->> 'action'), lower($q)) OR instr(lower(step.value ->> 'expectedResult'), lower($q))
@@ -146,25 +147,33 @@ function openTestCaseStore(file = ':memory:') {
     return { runs, total };
   }
 
+  function remove({ caseId, revision }) {
+    existing(caseId, revision);
+    db.prepare('DELETE FROM test_cases WHERE caseId = ?').run(caseId);
+    return { caseId, revision, removed: true };
+  }
+
+  function changeLibrary(rows, commit, deleting) {
+    if (file !== ':memory:') return commit(file);
+    // Private in-memory databases cannot be attached by path. Hold the case
+    // transaction open until the sequence and view changes have succeeded.
+    write(() => {
+      if (deleting) rows.forEach(remove);
+      else insertTestCases(db, rows);
+      commit();
+    });
+  }
+
   return {
     readLibrary: () => access(() => readTestCases(db, parse)),
-    appendLibrary(rows, commit) {
-      if (file !== ':memory:') return commit(file);
-      // Private in-memory databases cannot be attached by path. Hold the case
-      // transaction open until the sequence and view inserts have succeeded.
-      write(() => {
-        insertTestCases(db, rows);
-        commit();
-      });
-    },
+    readRunIndex: () => access(() => db.prepare('SELECT caseId, runId, revision FROM case_runs ORDER BY rowid').all()
+      .map(row => ({ ...row }))),
+    appendLibrary: (rows, commit) => changeLibrary(rows, commit, false),
+    removeLibrary: (rows, commit) => changeLibrary(rows, commit, true),
     list: args => access(() => list(args)),
     get: args => access(() => read(args)),
     save: args => write(() => save(args)),
-    remove: ({ caseId, revision }) => write(() => {
-      existing(caseId, revision);
-      db.prepare('DELETE FROM test_cases WHERE caseId = ?').run(caseId);
-      return { caseId, revision, removed: true };
-    }),
+    remove: row => write(() => remove(row)),
     record: run => write(() => {
       // An automated run may finish after another process edited the case.
       // Its snapshot still belongs to the version that actually ran.

@@ -24,6 +24,7 @@
   let invalid;
   let searchTimer;
   let pendingSearch = false;
+  let pendingRemoval;
 
   function node(tag, text = '', className = '') {
     const item = document.createElement(tag);
@@ -53,7 +54,7 @@
     }
     el('body').disabled = busy;
     el('transfer').hidden = !catalog;
-    el('import').disabled = el('export').disabled = busy || !catalog;
+    el('import').disabled = el('export').disabled = el('manage').disabled = busy || !catalog;
     el('run').disabled = busy || !ready;
     el('record').disabled = el('selected').disabled = busy || removed;
     el('actions').hidden = !detail && !editing && !manual;
@@ -79,7 +80,11 @@
         busy = false;
         controls();
         invalid?.focus();
-        if (pendingSearch && page === 'catalog') void search();
+        if (pendingRemoval) {
+          const change = pendingRemoval;
+          pendingRemoval = undefined;
+          void caseChanged(change);
+        } else if (pendingSearch && page === 'catalog') void search();
       }
     };
   }
@@ -518,11 +523,15 @@
     if (page !== 'edit' && page !== 'manual') return task(refresh)();
   });
   userSelection.watch(markSelection);
-  tablet.testCaseChanged(change => {
-    userSelection.prune(entry => entry.kind === 'testCase' && entry.caseId === change.caseId &&
-      (change.removed || entry.revision !== change.revision));
+  function caseChanged(change) {
+    const deleted = new Set(change.removedCaseIds);
+    if (change.removed) deleted.add(change.caseId);
+    userSelection.prune(entry => entry.kind === 'testCase' && (deleted.has(entry.caseId) ||
+      (entry.caseId === change.caseId && entry.revision !== change.revision)));
+    // A project clear may arrive while the sequence notification reloads bindings.
+    if (busy && change.removedCaseIds && (!pendingRemoval || deleted.has(selected?.caseId))) pendingRemoval = change;
     if (busy || localResult) return;
-    if (change.removed && change.caseId === selected?.caseId) {
+    if (selected && deleted.has(selected.caseId)) {
       if (page === 'edit') {
         selected = undefined;
         controls();
@@ -540,7 +549,8 @@
     if (!selected || selected.caseId !== change.caseId) return;
     if (page === 'detail' || page === 'history') return task(change.removed ? () => catalog() : refresh)();
     if (change.removed || change.revision !== selected.revision) status(t('用例已在别处修改，当前输入已保留。'), true);
-  });
+  }
+  tablet.testCaseChanged(caseChanged);
   tablet.sequenceChanged(() => {
     if (!busy && !panel.hidden && (page === 'detail' || updateBindings)) return task(updateBindings ?? refresh)();
   });

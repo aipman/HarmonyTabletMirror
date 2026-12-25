@@ -36,17 +36,18 @@ const wait = { type: 'wait', durationMs: 30000 };
 
 // Distinct authenticated MCP servers and one real sequence runner, with
 // simulated input and capture. No provider process or hardware is involved.
-async function fixture(t, { tap = () => {}, approve = () => true } = {}) {
+async function fixture(t, { tap = () => {}, approve = () => true, offline = false } = {}) {
   const changes = [];
   const approvals = [];
   const deviceAccess = createDeviceAccess(id => changes.push(id));
   const session = { screen: {}, id: 'mock', screenId: '1', attempt: 1, viewSessionId: 'test' };
-  const mirror = createMirrorApi({
+  const mirror = createMirrorApi(offline ? {} : {
     currentSession: () => session, listDevices: () => [{ id: 'mock' }],
     withInput: run => run({ tap }),
     requestCapture: () => ({ attempt: 1, frameId: '1:1', mime: 'image/png', data: Buffer.from('frame') }),
   });
-  mirror.tap = tap;
+  if (offline) mirror.listPlugins = () => ({ plugins: [], activeDevice: null });
+  else mirror.tap = tap;
   t.after(() => mirror.close());
 
   async function peer(sessionId, locale) {
@@ -109,6 +110,60 @@ test('one turn owns device control between calls while independent reads proceed
   assert.match(await busy(a.call('tap', point)), /设备/);
   assert.deepEqual(changes, ['private-a', null, 'private-b']);
   assert.deepEqual(taps, [point, point]);
+});
+
+test('private MCP previews never ask for permission and declined batch changes keep data intact', async t => {
+  const { a, b, approvals, changes } = await fixture(t, { approve: () => false, offline: true });
+  const help = (await a.call('help')).structuredContent;
+  assert.equal(help.plugins.activeDevice, null);
+  assert.match(help.message, /离线/);
+  assert.equal((await a.call('download_skill')).structuredContent.artifact.name, 'SKILL.md');
+  const sections = (await a.call('read_skill_section')).content[0].text;
+  const section = Number(sections.match(/(\d+)\. 批量管理/)?.[1]);
+  assert.match((await a.call('read_skill_section', { section })).content[0].text, /clear_library/);
+  const { created } = (await a.call('create_library_items', {
+    views: [{ appId: 'example.app', name: 'Home' }],
+  })).structuredContent;
+  const targets = { viewIds: [created.views[0].id] };
+  const batch = (await a.call('remove_library_items', targets)).structuredContent;
+  const clear = (await b.call('clear_library', { scope: 'project' })).structuredContent;
+  assert.equal(batch.dryRun, true);
+  assert.equal(clear.dryRun, true);
+  assert.deepEqual(approvals, []);
+  assert.ok((await a.call('remove_library_items', { ...targets, dryRun: false, digest: batch.digest })).isError);
+  assert.ok((await b.call('clear_library', { scope: 'project', dryRun: false, digest: clear.digest })).isError);
+  assert.equal(approvals.length, 2);
+  assert.match(approvals[0].title, /立即删除/);
+  assert.match(approvals[0].detail, /1 个视图/);
+  assert.match(approvals[0].detail, /Home/);
+  assert.match(approvals[1].title, /all three libraries/);
+  assert.match(approvals[1].detail, /clear_library · project/);
+  assert.match(approvals[1].detail, /Views 1/);
+  assert.ok(!JSON.stringify(approvals).includes(batch.digest));
+  assert.equal((await a.call('list_library_items', { scope: 'views' })).structuredContent.total, 1);
+  assert.deepEqual(changes, []);
+});
+
+test('batch deletion rejects changes both before and while awaiting approval', async t => {
+  let mutate = true;
+  const { a, b, approvals } = await fixture(t, {
+    async approve() {
+      if (mutate) await b.call('create_library_items', { sequences: [{ name: 'Late', steps: [wait] }] });
+      return true;
+    },
+  });
+  await a.call('create_library_items', { sequences: [{ name: 'First', steps: [wait] }] });
+  const scope = { scope: 'sequences' };
+  const preview = (await a.call('clear_library', scope)).structuredContent;
+  const commit = digest => a.call('clear_library', { ...scope, dryRun: false, digest });
+  assert.equal((await commit(preview.digest)).structuredContent.code, 'LIBRARY_CHANGED');
+  assert.equal((await commit(preview.digest)).structuredContent.code, 'LIBRARY_CHANGED');
+  assert.equal(approvals.length, 1);
+  mutate = false;
+  const fresh = (await a.call('clear_library', scope)).structuredContent;
+  assert.equal(fresh.counts.sequences, 2);
+  assert.equal((await commit(fresh.digest)).structuredContent.dryRun, false);
+  assert.equal(approvals.length, 2);
 });
 
 test('approval neither reserves the device nor bypasses a competing acquisition', async t => {

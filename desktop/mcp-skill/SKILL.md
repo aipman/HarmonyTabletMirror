@@ -1,11 +1,13 @@
 ---
 name: vibe-testing-mcp
-description: Use when an agent needs to operate a USB-connected HarmonyOS device through 氛围测试 (Vibe Testing), send its screen to local OBS Studio, build a view library, maintain test cases, run pinned regression sequences, record results, capture evidence, or deploy a signed HAP.
+description: Use when an agent needs to operate a USB-connected HarmonyOS device through 氛围测试 (Vibe Testing), send its screen to local OBS Studio, manage views, sequences and test cases offline or in bulk, run pinned regression sequences, record results, capture evidence, or deploy a signed HAP.
 ---
 
 # 氛围测试 MCP
 
 把自然语言目标转成可复现的检查。核实起始视图，仅探索用户授权的路径，验证通过后保存操作和断言。后续回归优先复用步骤。预期界面没有出现时，先保留证据并报告失败检查，再决定能否重试。
+
+管理本地库无需连接设备。先查 `help` 列出的可用工具，只有对应工具已提供时才使用设备相关章节。
 
 ## 建立真机连接
 
@@ -58,6 +60,7 @@ description: Use when an agent needs to operate a USB-connected HarmonyOS device
 
 ## 先判断任务
 
+- 本地浏览、批量新建、删除或清空时，先读下文「批量管理用例、视图和步骤」。
 - 已有视图库时，先用 `recognize_view` `{"mode":"fast"}` 获取候选，再用 `get_view_details` 查看目标和跳转。已知起点和按钮时可直接调用 `execute_step`，它会复核起点、定位按钮、点击一次并等待结果。
 - 扫描新页面时，用 `capture_frame` 获取截图，按下文登记视图、特征和跳转，标出需要人复核的项目。先试跑单步，确认后再批量测试。
 - 用 `help` 核对当前服务提供的工具。`download_skill` 返回本指南的资源链接。下文尖括号中的 ID 和 URI 都要替换成实际返回值。
@@ -228,3 +231,13 @@ curl --fail --request POST \
 - 采集提示无画面时，让用户完成录屏授权并等到桌面收到首帧，再试 `capture_frame`。
 - 触控工具报连续触控未就绪时，核对桌面触控状态。无法确认动作是否执行时先取帧再决定是否重试。
 - 安装失败时保留设备返回的具体签名、兼容性或权限错误。出现设备锁屏时请用户解锁。
+
+## 批量管理用例、视图和步骤
+
+- 用 `list_library_items` `{"scope":"testCases","limit":20,"offset":0}` 分页查看一个库，范围可选 `views`、`sequences` 或 `testCases`。可传 `query` 搜名称或 ID，根据 `total` 翻页，每页最多 200 项。取 `items[].id`，重名时逐一核对标识和版本。
+- 用 `create_library_items` `{"views":[{"appId":"example.app","name":"首页"},{"appId":"example.app","name":"我的"}]}` 建视图。核对 `created` 和 `reusedViews`，每个应用最多保存 64 个视图，同应用下同名视图会复用，原有内容保留。确认画面后用 `create_view_feature` 补识别条件。
+- 用 `create_library_items` `{"sequences":[{"name":"检查首页","steps":[{"type":"recognize_view","viewId":"<viewId>"}]}]}` 保存步骤。取已保存的序列 ID 和实际版本，再用 `create_library_items` `{"testCases":[{"title":"首页展示","steps":[{"action":"检查首页","expectedResult":"识别到首页","sequenceId":"<sequenceId>","sequenceRevision":1}]}]}` 绑定用例。手工步骤省略两个绑定字段。每批可混合新建 1 至 200 项，由服务分配 ID，只能引用已保存的对象。整批保存或整批失败，不执行步骤。同名序列和用例会各自新建，重试前先核对列表。
+- 只删除指定项时，用 `remove_library_items` `{"caseIds":["<caseId>"],"dryRun":true}` 预览。可混合传 `viewIds`、`sequenceIds` 和 `caseIds`，共 1 至 1000 项。清空整个库用 `clear_library` `{"scope":"sequences","dryRun":true}` 预览，范围不受界面搜索条件限制。仅在用户明确要求清空三个库时使用 `project`。
+- 向用户说明 `counts` 和 `examples` 中将删除的记录，以及 `affected` 和 `affectedExamples` 中受影响但会保留的记录。删除视图会移除其特征以及以它为起点或终点的跳转，清空视图库还会移除分组。保留的步骤和用例可能需要修复引用。删除用例会一并删除其实测历史。清空三库仍保留私有样本、视图快照、设置和已导出文件。
+- 清空前可用 `export_library` `{"scope":"project"}` 备份三库定义和绑定，文件不含实测历史。若有步骤引用已删除的视图或跳转，先修复引用再导出。恢复时用 `import_library` `{"scope":"project"}` 预览合并。
+- 两个删除工具默认只预览。用户确认范围和影响后，使用同一工具、原范围或原 ID 列表，传 `dryRun=false` 和预览返回的 `digest` 提交。遇到 `LIBRARY_CHANGED` 或条目缺失时刷新数据，重新预览并确认。遇到 `BUSY` 等待运行结束。不要为绕过错误扩大删除范围。

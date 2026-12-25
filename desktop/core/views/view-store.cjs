@@ -192,7 +192,10 @@ async function openViewStore(file, legacyFile) {
     }
 
     const all = table => db.prepare('SELECT payload FROM ' + table + ' ORDER BY rowid').all().map(row => JSON.parse(row.payload));
+    const dataVersion = db.prepare('PRAGMA data_version');
+    let loadedVersion;
     function read() {
+      const before = dataVersion.get().data_version;
       const features = new Map();
       for (const row of db.prepare('SELECT view_id, payload FROM view_features ORDER BY rowid').all()) {
         if (!features.has(row.view_id)) features.set(row.view_id, []);
@@ -201,13 +204,23 @@ async function openViewStore(file, legacyFile) {
       const links = all('view_links');
       // Older libraries keyed links by their endpoints and label, which can now have multiple buttons.
       if (links.some(link => !link.linkId)) transaction(() => writeLinks(links));
-      return {
+      const result = {
         groups: all('view_groups'), links,
         views: all('views').map(view => ({ ...view, features: features.get(view.viewId) ?? [] })),
       };
+      loadedVersion = before;
+      return result;
     }
 
-    return { read, save: data => transaction(() => write(data)), close: () => db.close(), ...snapshotStore(db, file) };
+    // Only writes from other SQLite connections advance this connection's data_version.
+    function readExternalChanges() {
+      if (dataVersion.get().data_version !== loadedVersion) return read();
+    }
+
+    return {
+      read, readExternalChanges, save: data => transaction(() => write(data)),
+      close: () => db.close(), ...snapshotStore(db, file),
+    };
   } catch (error) {
     db.close();
     throw error;

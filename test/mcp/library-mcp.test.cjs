@@ -13,6 +13,70 @@ const projectCounts = { ...counts, testCases: 60 };
 const digest = 'ac'.repeat(32);
 const privatePath = '/private/example.sqlite';
 
+test('MCP manages all three libraries offline and binds deletion to a matching preview', async t => {
+  const { createMirrorApi } = require('../../desktop/core/mirror-api.cjs');
+  const api = createMirrorApi({});
+  t.after(() => api.close());
+  const server = await startMcpServer({ host: '127.0.0.1', port: 0,
+    tools: artifacts => createMcpTools(api, artifacts, 'en') });
+  t.after(() => server.close());
+  const client = new Client({ name: 'library-test', version: '1' });
+  t.after(() => client.close());
+  await client.connect(new StreamableHTTPClientTransport(new URL(server.url), {
+    requestInit: { headers: { Authorization: 'Bearer ' + server.token } },
+  }));
+  const tools = (await client.listTools()).tools;
+  for (const name of ['list_library_items', 'create_library_items', 'remove_library_items', 'clear_library']) {
+    const { inputSchema, description } = tools.find(tool => tool.name === name);
+    assert.equal(inputSchema.additionalProperties, false);
+    assert.doesNotMatch(description, /\p{Script=Han}/u);
+    if (inputSchema.properties.dryRun) assert.equal(inputSchema.properties.dryRun.default, true);
+  }
+  assert.ok(!tools.some(tool => names.includes(tool.name)));
+  const call = (name, args) => client.callTool({ name, arguments: args });
+  const run = async (name, args) => {
+    const result = await call(name, args);
+    assert.ok(!result.isError, result.content[0].text);
+    return result.structuredContent;
+  };
+  const { examples } = await run('help', {});
+  const views = examples.create_library_items.views;
+  const batch = await run('create_library_items', {
+    views, sequences: [{ name: 'Pause', steps: [{ type: 'wait', durationMs: 1 }] }],
+    testCases: [{ title: 'Check', steps: [{ action: 'Read screen', expectedResult: 'Visible' }] }],
+  });
+  assert.equal(batch.created.views.length, 2);
+  assert.equal(batch.created.sequences.length, 1);
+  assert.equal(batch.created.testCases.length, 1);
+  const repeated = await run('create_library_items', { views });
+  assert.equal(repeated.reusedViews.length, 2);
+  const { items } = await run('list_library_items', examples.list_library_items);
+  assert.equal(items[0].id, batch.created.testCases[0].id);
+
+  const target = { caseIds: [items[0].id], viewIds: [batch.created.views[0].id] };
+  const preview = await run('remove_library_items', target);
+  assert.equal(preview.dryRun, true);
+  assert.equal(preview.counts.testCases, 1);
+  assert.equal(preview.counts.views, 1);
+  assert.equal((await run('list_library_items', { scope: 'views' })).total, 2);
+  for (const args of [{ ...target, dryRun: false }, { ...target, digest: preview.digest },
+    { ...target, path: privatePath }, { ...target, caseIds: [], dryRun: false, digest: preview.digest }]) {
+    assert.ok((await call('remove_library_items', args)).isError);
+  }
+  const project = { scope: 'project' };
+  const before = await run('clear_library', project);
+  await run('remove_library_items', { ...target, dryRun: false, digest: preview.digest });
+  assert.equal((await run('list_library_items', { scope: 'testCases' })).total, 0);
+  const stale = await call('clear_library', { ...project, dryRun: false, digest: before.digest });
+  assert.equal(stale.structuredContent.code, 'LIBRARY_CHANGED');
+  const after = await run('clear_library', project);
+  assert.equal(after.counts.views, 1);
+  assert.equal(after.counts.sequences, 1);
+  const committed = await run('clear_library', { ...project, dryRun: false, digest: after.digest });
+  assert.equal(committed.dryRun, false);
+  assert.equal((await run('list_library_items', { scope: 'sequences' })).total, 0);
+});
+
 test('HTTP MCP uses desktop file dialogs and rejects paths or unsupported scopes before opening one', async t => {
   const calls = [];
   async function libraryDialog(method, scope, signal) {

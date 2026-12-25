@@ -140,12 +140,12 @@ for (const locale of ['zh-CN', 'en']) {
 
   test(`downloaded ${locale} skill covers published tools and uses valid automation examples`, async () => {
     let guide;
-    const tools = createMcpTools({ sequence() {}, testCase() {}, videoOutput() {} }, {
+    const tools = createMcpTools({ sequence() {}, testCase() {}, videoOutput() {}, library() {} }, {
       async addArtifact({ data, name, mime }) {
         guide = data.toString('utf8');
         return { uri: 'vibe-testing://artifacts/guide', name, mime, bytes: data.length };
       },
-    }, locale);
+    }, locale, undefined, { libraryDialog: async () => null });
     const byName = new Map(tools.map(tool => [tool.name, tool]));
     await byName.get('download_skill').handler();
     const missing = tools.filter(tool => !guide.includes('`' + tool.name + '`')).map(tool => tool.name);
@@ -169,7 +169,11 @@ for (const locale of ['zh-CN', 'en']) {
     assert.equal(/[\u4e00-\u9fff]/.test(help.obs), locale === 'zh-CN');
     assert.equal(/[\u4e00-\u9fff]/.test(help.videoOutput), locale === 'zh-CN');
     assert.equal(/\p{Script=Han}/u.test(help.testCases), locale === 'zh-CN');
+    assert.equal(/\p{Script=Han}/u.test(help.libraryManagement), locale === 'zh-CN');
+    assert.match(help.libraryManagement, /reusedViews/);
+    assert.match(help.libraryManagement, /export_library.*scope=project/);
     for (const name of ['assert_frame', 'run_steps', 'save_sequence', 'run_sequence', 'sequence_status',
+      'list_library_items', 'create_library_items', 'remove_library_items', 'clear_library', 'export_library', 'import_library',
       'list_test_cases', 'get_test_case', 'save_test_case', 'run_test_case', 'record_test_case_result', 'list_test_case_runs',
       'video_output_start', 'video_output_set_pure_mode', 'video_output_obs_detect', 'video_output_obs_connect']) {
       assert.deepEqual(examples.get(name)?.[0], help.examples[name], 'Keep the guide and help aligned for ' + name);

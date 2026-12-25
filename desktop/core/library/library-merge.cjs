@@ -415,4 +415,4 @@ function mergeLibrary(current, incoming) {
   return { data, counts, skipped, renamed };
 }
 
-module.exports = { selectLibrary, mergeLibrary, validateLibrary, countStaleBindings };
+module.exports = { selectLibrary, mergeLibrary, validateLibrary, countStaleBindings, checkLimits };

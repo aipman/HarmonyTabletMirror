@@ -234,6 +234,31 @@ test('failure to persist after dispatch never discards the device outcome or rep
   assert.equal(taps, 1);
 });
 
+test('in-memory batch deletion keeps case histories and notifications in sync with the other stores', async t => {
+  const changes = [];
+  const service = createTestCaseService({ onChanged: change => changes.push(change) });
+  t.after(() => service.close());
+  const first = await service.call('saveTestCase', definition);
+  const second = await service.call('saveTestCase', { ...definition, title: 'Second' });
+  const key = version(first);
+  const result = await service.call('recordTestCaseResult', {
+    ...key, results: [{ status: 'passed', actualResult: 'Seen' }],
+  });
+  const history = [{ ...key, runId: result.runId }];
+  const page = await service.call('listTestCases', { query: first.caseId.toUpperCase() });
+  assert.deepEqual(page.testCases.map(row => row.caseId), [first.caseId]);
+  assert.deepEqual(service.readRunIndex(), history);
+  changes.length = 0;
+  assert.throws(() => service.removeLibrary([first, second], () => { throw new Error('rollback'); }), /rollback/);
+  assert.deepEqual(service.readRunIndex(), history);
+  assert.deepEqual(service.readLibrary(), [first, second]);
+  assert.deepEqual(changes, []);
+  service.removeLibrary([first, second], () => {});
+  assert.deepEqual(service.readRunIndex(), []);
+  assert.deepEqual(service.readLibrary(), []);
+  assert.deepEqual(changes, [{ removedCaseIds: [first.caseId, second.caseId] }]);
+});
+
 test('closing a standalone case service cancels active work and cannot modify an unrelated database', async t => {
   const file = path.join(await directory(t), 'other.sqlite');
   const db = new DatabaseSync(file);
@@ -250,10 +275,13 @@ test('closing a standalone case service cancels active work and cannot modify an
   const key = version(await service.call('saveTestCase', { title: 'Cancel', steps: [linked] }));
   const started = Promise.withResolvers();
   const run = service.call('runTestCase', key, { onRunStarted: started.resolve });
+  assert.throws(() => service.checkLibraryIdle(), { code: 'BUSY' });
   await started.promise;
+  assert.throws(() => sequences.checkLibraryIdle(), { code: 'BUSY' });
   await assert.rejects(service.call('removeTestCase', key), { code: 'BUSY' });
   await assert.rejects(service.call('runTestCase', key), { code: 'BUSY' });
   await service.close();
   assert.equal((await run).status, 'cancelled');
+  assert.throws(() => service.checkLibraryIdle(), { code: 'CANCELLED' });
   await assert.rejects(service.call('getTestCase', { caseId: key.caseId }), { code: 'CANCELLED' });
 });

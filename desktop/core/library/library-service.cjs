@@ -2,6 +2,8 @@
 
 const { createHash } = require('node:crypto');
 const { librarySchemas } = require('../../contracts/library-contract.cjs');
+const { managementSchemas } = require('../../contracts/library-management-contract.cjs');
+const { manageLibrary } = require('./library-management.cjs');
 const { signalCheck, visionError } = require('../../contracts/errors.cjs');
 const { readLibraryFile, writeLibraryFile } = require('./library-file.cjs');
 const { selectLibrary, validateLibrary, mergeLibrary, countStaleBindings } = require('./library-merge.cjs');
@@ -26,6 +28,13 @@ function createLibraryService({ views, sequences, testCases, file, sequenceFile,
     groups: current.groups, views: current.views, links: current.links, sequences: sequences.readLibrary(),
     ...(includeCases && { testCases: testCases.readLibrary() }),
   });
+
+  function commit(operation, rows) {
+    const write = caseFile => sequences[operation](rows, file, caseFile);
+    if (rows.testCases?.length) testCases[operation](rows.testCases, write);
+    else write();
+  }
+  const services = { views, sequences, testCases, snapshot, commit, previewDigest };
 
   async function exportLibrary(args, signal) {
     const data = await views.transferLibrary(signal, current => ({
@@ -55,9 +64,7 @@ function createLibraryService({ views, sequences, testCases, file, sequenceFile,
       if (dryRun || !Object.values(counts).some(Boolean)) return { result };
       const added = Object.fromEntries(Object.keys(data).map(key => [key, data[key].slice(local[key].length)]));
       signalCheck(signal);
-      const commit = caseFile => sequences.appendLibrary(added, file, caseFile);
-      if (added.testCases?.length) testCases.appendLibrary(added.testCases, commit);
-      else commit();
+      commit('appendLibrary', added);
       const next = counts.views || counts.links || counts.groups
         ? { groups: data.groups, views: data.views, links: data.links } : undefined;
       return { result, next };
@@ -66,19 +73,28 @@ function createLibraryService({ views, sequences, testCases, file, sequenceFile,
 
   return async function library(method, input, { signal } = {}) {
     signalCheck(signal);
-    const parsed = Object.hasOwn(librarySchemas, method) && librarySchemas[method].safeParse(input);
-    if (!parsed.success) throw visionError('INVALID_ARGUMENT', '数据库导入导出参数无效');
+    if (typeof method !== 'string') throw visionError('INVALID_ARGUMENT', '库管理参数无效');
+    const management = Object.hasOwn(managementSchemas, method);
+    const schemas = management ? managementSchemas : librarySchemas;
+    const parsed = Object.hasOwn(schemas, method) && schemas[method].safeParse(input);
+    if (!parsed.success) {
+      if (!management) throw visionError('INVALID_ARGUMENT', '数据库导入导出参数无效');
+      const where = parsed.error.issues[0].path.join('.');
+      throw visionError('INVALID_ARGUMENT', '库管理参数无效' + (where && ' · ' + where));
+    }
     try {
+      if (management) return await manageLibrary(services, method, parsed.data, signal);
       return await (method === 'exportLibrary' ? exportLibrary : importLibrary)(parsed.data, signal);
     } catch (error) {
       signalCheck(signal);
       if (error.code === 'EEXIST') throw visionError('LIBRARY_FILE_EXISTS', '目标数据库文件已经存在');
       // SQLite reports writes to all attached databases via the sequence
       // connection. Avoid identifying the wrong library on a failed merge.
-      if (method === 'importLibrary' && parsed.data.scope === 'project' && error.code === 'SEQUENCE_STORE_FAILED') {
+      if ((management || (method === 'importLibrary' && parsed.data.scope === 'project')) &&
+          error.code === 'SEQUENCE_STORE_FAILED') {
         throw visionError('LIBRARY_IO_FAILED', '无法读写数据库文件，请检查目录权限和存储空间');
       }
-      if (/^(LIBRARY_|STORE_|SEQUENCE_|TEST_CASE_|BUSY|CANCELLED|LIMIT_REACHED|LINK_CONFLICT|INVALID_ARGUMENT)/.test(error.code)) throw error;
+      if (/^(LIBRARY_|STORE_|SEQUENCE_|TEST_CASE_|BUSY|CANCELLED|LIMIT_REACHED|LINK_|GROUP_|VIEW_|INVALID_ARGUMENT)/.test(error.code)) throw error;
       throw visionError('LIBRARY_IO_FAILED', '无法读写数据库文件，请检查目录权限和存储空间');
     }
   };

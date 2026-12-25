@@ -1,9 +1,35 @@
 'use strict';
 
+const { randomUUID } = require('node:crypto');
 const { visionError } = require('../../contracts/errors.cjs');
 
 const maxViewsPerApp = 64;
 const maxFeaturesPerView = 64;
+
+function getGroup(data, groupId) {
+  const group = data.groups.find(item => item.groupId === groupId);
+  if (!group) throw visionError('GROUP_NOT_FOUND', '找不到视图组');
+  return group;
+}
+
+function checkGroup(data, appId, groupId) {
+  if (groupId && getGroup(data, groupId).appId !== appId) {
+    throw visionError('INVALID_ARGUMENT', '视图和分组必须属于同一个应用');
+  }
+}
+
+function getOrCreateView(data, { appId, name, groupId, viewType, description }) {
+  checkGroup(data, appId, groupId);
+  const views = data.views.filter(view => view.appId === appId);
+  const saved = views.find(view => view.name === name);
+  if (saved) return saved;
+  if (views.length >= maxViewsPerApp) throw visionError('LIMIT_REACHED', '该应用的视图数量已达上限');
+  const view = { appId, name, viewId: randomUUID(), groupId: groupId ?? null, features: [] };
+  if (viewType) view.viewType = viewType;
+  if (description) view.description = description;
+  data.views.push(view);
+  return view;
+}
 
 function validateTransition(from, to, link) {
   if (!link.targetId) {
@@ -37,4 +63,6 @@ function sameLinkSlot(item, link) {
       : item.toViewId === link.toViewId && item.action === link.action);
 }
 
-module.exports = { maxViewsPerApp, maxFeaturesPerView, validateTransition, sameLinkSlot };
+module.exports = {
+  maxViewsPerApp, maxFeaturesPerView, validateTransition, sameLinkSlot, getGroup, checkGroup, getOrCreateView,
+};
