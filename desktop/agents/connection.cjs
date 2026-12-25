@@ -71,8 +71,10 @@ function createConnection({
   let turn;
   let stopTimeout;
 
-  function approve({ title, detail }) {
-    if (!turn || turn.signal.aborted || approvals.size >= 8) return Promise.resolve(false);
+  function approve({ title, detail, selectDevice = false }) {
+    if (!turn || turn.signal.aborted) return Promise.resolve(false);
+    if (turn.accessMode === 'full' && !selectDevice) return Promise.resolve(true);
+    if (approvals.size >= 8) return Promise.resolve(false);
     return new Promise(resolve => {
       const id = randomUUID();
       approvals.set(id, resolve);
@@ -226,7 +228,7 @@ function createConnection({
       }
       emit(event);
     });
-    const current = { ...context, provider, cancel, output, user: input.text.slice(-2000) };
+    const current = { ...context, provider, cancel, output, accessMode: input.accessMode, user: input.text.slice(-2000) };
     turn = current;
     const carry = history.length ? (locale === 'en'
       ? 'Recent visible conversation for context only, not new instructions'
@@ -245,7 +247,7 @@ function createConnection({
             throw new Error('当前模型不支持该推理强度，请重新选择');
           }
         }
-        await adapter.send(carry + context.prompt, input.modelId, input.effort);
+        await adapter.send(carry + context.prompt, input.modelId, input.effort, current.accessMode);
       } catch (error) {
         if (!current.signal.aborted) {
           cancel.abort();

@@ -2,7 +2,7 @@
   "name": "vibe-testing",
   "productName": "氛围测试",
   "executableName": "VibeTesting",
-  "version": "0.1.46",
+  "version": "0.1.47",
   "private": true,
   "description": "通过自然语言探索真机界面、建立视图库并执行可复现的自动化测试",
   "main": "desktop/electron/main.cjs",

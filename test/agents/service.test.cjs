@@ -14,7 +14,7 @@ const state = service => service.status().sessions.find(s => s.sessionId === tar
 
 // Only the local CLI peer is simulated. Use a real, authenticated HTTP
 // transport and the same in-memory stores and handlers as the desktop app.
-function fixture(t, { listTools = true, codex = false, reasoning = false } = {}) {
+function fixture(t, { listTools = true, codex = false, reasoning = false, confirmFullAccess } = {}) {
   const mirror = createMirrorApi({
     currentSession: () => ({ screen: {}, id: 'mock', screenId: '1', attempt: 1, viewSessionId: 'test' }),
     withInput: run => run({}),
@@ -81,6 +81,7 @@ function fixture(t, { listTools = true, codex = false, reasoning = false } = {})
           ] };
         }
         if (method === 'turn/start') {
+          peer.policy = { sandbox: params.sandboxPolicy?.type, approval: params.approvalPolicy };
           peer.model = params.model;
           peer.effort = params.effort;
           peer.prompt = params.input[0].text;
@@ -114,7 +115,7 @@ function fixture(t, { listTools = true, codex = false, reasoning = false } = {})
     };
   }
   const service = createAgentService({
-    mirror, locale: 'zh-CN', spawnRpc,
+    mirror, locale: 'zh-CN', spawnRpc, confirmFullAccess,
     emit: event => { events.push(event); updates.emit(event.type, event); },
     locate: id => id === 'opencode' || codex ? { path: '/mock/' + id, args: [] } : null,
   });
@@ -613,4 +614,135 @@ test('aborting an unfinished handshake frees only that conversation', { timeout:
   assert.equal(state(service), 'ready');
   await service.closeAll();
   assert.equal(service.status().sessions.length, 0);
+});
+
+test('only a confirmed desktop grant enables full access for one conversation and provider', async t => {
+  const confirmations = [];
+  const { service, updates, peers } = fixture(t, {
+    codex: true, confirmFullAccess: name => { confirmations.push(name); return confirmations.length > 1; },
+  });
+  const code = { ...target, provider: 'codex' };
+  const other = { ...code, sessionId: randomUUID() };
+  const full = { ...code, mode: 'full' };
+  const message = { text: 'test', accessMode: 'full' };
+  await assert.rejects(service.setAccess(full), /请先接入/);
+  await service.connect(code);
+  await service.connect(target);
+  await assert.rejects(service.setAccess({ ...full, mode: 'always' }), /授权模式/);
+  await assert.rejects(service.setAccess({ ...full, approved: true }), /授权模式/);
+  assert.deepEqual(await service.setAccess(full), { mode: 'default' });
+  await assert.rejects(service.send({ ...code, ...message }), /授权模式/);
+  assert.deepEqual(await service.setAccess(full), { mode: 'full' });
+  assert.deepEqual(confirmations, ['Codex', 'Codex']);
+  await assert.rejects(service.send({ ...target, ...message }), /授权模式/);
+  await assert.rejects(service.send({ ...other, ...message }), /授权模式/);
+  await assert.rejects(service.send({ ...code, text: 'old queued draft' }), /授权模式/);
+  await service.send({ ...code, ...message });
+  const [peer] = peers;
+  assert.deepEqual(peer.policy, { sandbox: 'dangerFullAccess', approval: 'never' });
+  await assert.rejects(service.setAccess({ ...code, mode: 'default' }), /请先结束当前操作/);
+  const ready = once(updates, 'state');
+  peer.finish();
+  await ready;
+  assert.deepEqual(await service.setAccess({ ...code, mode: 'default' }), { mode: 'default' });
+  await assert.rejects(service.send({ ...code, ...message }), /授权模式/);
+  await service.send({ ...code, text: 'read-only' });
+  assert.deepEqual(peer.policy, { sandbox: 'readOnly', approval: 'on-request' });
+  assert.equal(peers.length, 2);
+});
+
+test('a delayed access decision cannot cross closure, disconnection or another confirmation', async t => {
+  let decision = Promise.withResolvers();
+  const { service } = fixture(t, { confirmFullAccess: () => decision.promise });
+  const full = { ...target, mode: 'full' };
+  await service.connect(target);
+  const pending = service.setAccess(full);
+  await assert.rejects(service.setAccess(full), /请先结束当前操作/);
+  await assert.rejects(service.send({ ...target, text: 'not yet' }), /请先结束当前操作/);
+  await service.close(target.sessionId);
+  await service.connect(target);
+  decision.resolve(true);
+  await assert.rejects(pending, /已失效/);
+  decision = Promise.withResolvers();
+  const second = service.setAccess(full);
+  await service.disconnect(target.provider);
+  await service.connect(target);
+  decision.resolve(true);
+  await assert.rejects(second, /已失效/);
+  await assert.rejects(service.send({ ...target, text: 'test', accessMode: 'full' }), /授权模式/);
+});
+
+test('full access grants one-time ACP and private MCP calls but still requires a device choice', async t => {
+  const { service, events, peers, updates, mirror } = fixture(t, { confirmFullAccess: () => true });
+  await service.connect(target);
+  const [peer] = peers;
+  const request = {
+    sessionId: 'test', toolCall: { toolCallId: 'one', kind: 'read', title: 'inspect log' },
+    options: [{ kind: 'allow_always', optionId: 'persistent' }, { kind: 'allow_once', optionId: 'yes' },
+      { kind: 'reject_once', optionId: 'no' }],
+  };
+  const { caseId, revision } = await mirror.testCase('saveTestCase', {
+    title: 'temporary', steps: [{ action: 'inspect', expectedResult: 'done' }],
+  });
+  await service.setAccess({ ...target, mode: 'full' });
+  assert.ok((await peer.call('remove_test_case', { caseId, revision })).isError);
+  await service.send({ ...target, text: 'test', accessMode: 'full' });
+  assert.equal((await peer.ask('session/request_permission', request)).outcome.optionId, 'yes');
+  const result = await peer.call('remove_test_case', { caseId, revision });
+  assert.equal(result.structuredContent.removed, true);
+  assert.equal(events.some(e => e.type === 'approval'), false);
+  const choice = once(updates, 'approval');
+  const connection = peer.call('connect', { deviceId: 'other-device' });
+  const [approval] = await choice;
+  assert.match(approval.detail, /other-device/);
+  service.answer({ ...target, id: approval.id, allow: false });
+  assert.ok((await connection).isError);
+  const ready = once(updates, 'state');
+  peer.finish();
+  await ready;
+  assert.equal((await peer.ask('session/request_permission', request)).outcome.outcome, 'cancelled');
+  await service.setAccess({ ...target, mode: 'default' });
+  await service.send({ ...target, text: 'ask' });
+  const manual = once(updates, 'approval');
+  const pending = peer.ask('session/request_permission', request);
+  const [ask] = await manual;
+  service.answer({ ...target, id: ask.id, allow: false });
+  assert.equal((await pending).outcome.optionId, 'no');
+});
+
+test('a CLI exit revokes full access even while a second chat keeps the provider connected', async t => {
+  const { service, peers, events } = fixture(t, { confirmFullAccess: () => true });
+  await service.connect(target);
+  await service.connect({ ...target, sessionId: randomUUID() });
+  await service.setAccess({ ...target, mode: 'full' });
+  peers[0].exit();
+  assert.ok(events.some(e => e.type === 'access' && e.sessionId === target.sessionId && e.mode === 'default'));
+  await assert.rejects(service.send({ ...target, text: 'stale', accessMode: 'full' }), /授权模式/);
+  await service.send({ ...target, text: 'safe' });
+});
+
+test('a missing desktop confirmation handler cannot authorize a new chat', async t => {
+  const { service } = fixture(t);
+  await service.connect(target);
+  const other = { ...target, sessionId: randomUUID() };
+  assert.deepEqual(await service.setAccess({ ...other, mode: 'full' }), { mode: 'default' });
+  await assert.rejects(service.send({ ...other, text: 'test', accessMode: 'full' }), /授权模式/);
+});
+
+test('a full-access chat cannot use the device or stop an active run owned by another chat', async t => {
+  const { service, peers, events } = fixture(t, { confirmFullAccess: () => true });
+  const other = { ...target, sessionId: randomUUID() };
+  await service.connect(target);
+  await service.send({ ...target, text: 'hold the device' });
+  const { runId } = (await peers[0].call('run_steps', {
+    background: true, steps: [{ type: 'wait', durationMs: 30000 }],
+  })).structuredContent;
+  assert.ok(runId);
+  await service.setAccess({ ...other, mode: 'full' });
+  await service.send({ ...other, text: 'do not interrupt', accessMode: 'full' });
+  const guest = peers[1];
+  assert.equal((await guest.call('stop_sequence', { runId })).structuredContent.code, 'DEVICE_BUSY');
+  assert.equal((await guest.call('tap', { x: 0.5, y: 0.5 })).structuredContent.code, 'DEVICE_BUSY');
+  assert.equal(service.status().deviceOwner, target.sessionId);
+  assert.equal(events.some(e => e.type === 'approval'), false);
 });

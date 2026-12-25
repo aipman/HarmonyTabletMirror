@@ -467,6 +467,51 @@ test('OpenCode prompts only for the active session and never grants persistent p
   await turn;
 });
 
+test('OpenCode full access uses only a unique allow_once for the active turn and omits private details', async () => {
+  const approvals = [];
+  const { adapter, rpc, requests } = fixture({ approve: async prompt => { approvals.push(prompt); return true; } });
+  await adapter.start();
+  const ask = changes => rpc.ask('session/request_permission', { ...permission, ...changes });
+  const cancelled = { outcome: { outcome: 'cancelled' } };
+  const allow = { outcome: { outcome: 'selected', optionId: 'yes' } };
+  const minimal = { toolCall: { toolCallId: 'one' } };
+  const secret = { toolCall: { ...permission.toolCall, rawInput: { command: config.token } } };
+  const sent = adapter.send('first', undefined, undefined, 'full');
+  assert.deepEqual(await ask(minimal), allow);
+  assert.deepEqual(await ask(secret), allow);
+  for (const override of [
+    { sessionId: 'other' }, { toolCall: {} }, { options: [permission.options[0]] },
+    { options: [...permission.options, { kind: 'allow_always', optionId: 'yes' }] },
+    { options: [...permission.options, { kind: 'allow_once', optionId: 'other' }] },
+  ]) assert.deepEqual(await ask(override), cancelled);
+  assert.equal(approvals.length, 2);
+  assert.doesNotMatch(JSON.stringify(approvals), /private/);
+  assert.equal(requests.some(request => request.method === 'session/set_config_option'), false);
+  const pending = ask(minimal);
+  await adapter.cancel();
+  assert.deepEqual(await pending, cancelled);
+  rpc.finish('cancelled');
+  await assert.rejects(sent, { name: 'AbortError' });
+  assert.deepEqual(await ask(), cancelled);
+  const next = adapter.send('default');
+  assert.deepEqual(await ask(minimal), { outcome: { outcome: 'selected', optionId: 'no' } });
+  assert.deepEqual(await ask(secret), { outcome: { outcome: 'selected', optionId: 'no' } });
+  assert.deepEqual(await ask(), allow);
+  assert.match(approvals.at(-1).detail, /git status/);
+  rpc.finish();
+  await next;
+});
+
+test('OpenCode full access is still bound to the desktop grant', async () => {
+  const { adapter, rpc } = fixture({ approve: async () => false });
+  await adapter.start();
+  const turn = adapter.send('active', undefined, undefined, 'full');
+  const reply = await rpc.ask('session/request_permission', permission);
+  assert.deepEqual(reply, { outcome: { outcome: 'selected', optionId: 'no' } });
+  rpc.finish();
+  await turn;
+});
+
 test('OpenCode cancellation ends pending permission requests and waits for session/prompt to stop', async () => {
   const { adapter, rpc, notifications } = fixture({ approve: () => new Promise(() => {}) });
   await adapter.start();

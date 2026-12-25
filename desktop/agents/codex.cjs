@@ -46,6 +46,7 @@ function createAdapter({ rpc, cwd, url, token, emit, approve }) {
   let catalog = new Map();
   let initialEffort;
   let threadEffort;
+  let sentAccessOverride = false;
   let tools;
   let active;
   let closed;
@@ -220,31 +221,35 @@ function createAdapter({ rpc, cwd, url, token, emit, approve }) {
       if (!current() || params.serverName !== 'vibe_testing' || params.mode !== 'form' ||
           params.requestedSchema?.type !== 'object' || Object.keys(params.requestedSchema.properties || {}).length ||
           meta?.codex_approval_kind !== 'mcp_tool_call' || !tools.has(meta.tool_name)) return decline;
-      const args = safeText(JSON.stringify(meta.tool_params || {}), token, 1024);
-      const accepted = await approve({ title: 'Codex · vibe_testing', detail: meta.tool_name + '\n' + args });
+      const detail = turn.fullAccess ? ''
+        : meta.tool_name + '\n' + safeText(JSON.stringify(meta.tool_params || {}), token, 1024);
+      const accepted = await approve({ title: 'Codex · vibe_testing', detail });
       // An empty form accepts this call only. Never return the session or always persistence options.
       return accepted === true && current() ? { action: 'accept', content: {} } : decline;
     }
     if (method === 'item/permissions/requestApproval') return { permissions: {}, scope: 'turn' };
     let title;
-    let detail;
+    let detail = '';
     if (method === 'item/commandExecution/requestApproval') {
       title = '允许 Codex 执行此命令？';
-      detail = [params.command, params.cwd, params.networkApprovalContext?.host, params.reason].filter(Boolean).join('\n');
-      if (!params.command || (params.kind && params.kind !== 'command')) return { decision: 'decline' };
+      if (typeof params.command !== 'string' || !params.command.trim() ||
+          (params.kind != null && params.kind !== 'command')) return { decision: 'decline' };
+      if (!turn?.fullAccess) {
+        detail = [params.command, params.cwd, params.networkApprovalContext?.host, params.reason].filter(Boolean).join('\n');
+      }
     } else if (method === 'item/fileChange/requestApproval') {
       title = '允许 Codex 修改文件？';
       // grantRoot asks for writes to a directory for the remainder of the session.
       const paths = turn?.files.get(params.itemId);
       if (!paths || params.grantRoot != null) return { decision: 'decline' };
-      detail = [paths, params.reason].filter(Boolean).join('\n');
+      if (!turn.fullAccess) detail = [paths, params.reason].filter(Boolean).join('\n');
     } else throw new Error('不支持此 Codex 请求');
     if (!current() || safeText(detail, token, 1024) !== detail) return { decision: 'decline' };
     const accepted = await approve({ title, detail });
     return { decision: accepted === true && current() ? 'accept' : 'decline' };
   });
 
-  async function send(text, modelId, effort) {
+  async function send(text, modelId, effort, accessMode = 'default') {
     if (closed) throw closed;
     if (!threadId || active) throw new Error('Codex 会话尚未就绪或正在执行');
     return new Promise((resolve, reject) => {
@@ -263,7 +268,15 @@ function createAdapter({ rpc, cwd, url, token, emit, approve }) {
         if (!fallback && overridden) throw new Error('Codex 无法恢复默认推理强度，请选择具体档位或新建会话');
         if (fallback && fallback !== threadEffort) params.effort = fallback;
       }
-      const turn = { resolve, reject, streamed: new Set(), commentary: new Set(), summaries: new Map(),
+      // Codex persists turn/start overrides on this thread. Once attempted,
+      // always specify both policies, even after a failed or cancelled turn.
+      const fullAccess = accessMode === 'full';
+      if (fullAccess || sentAccessOverride) {
+        params.sandboxPolicy = fullAccess ? { type: 'dangerFullAccess' } : { type: 'readOnly', networkAccess: false };
+        params.approvalPolicy = fullAccess ? 'never' : 'on-request';
+        sentAccessOverride = true;
+      }
+      const turn = { resolve, reject, fullAccess, streamed: new Set(), commentary: new Set(), summaries: new Map(),
         files: new Map(), model: params.model, effort: params.effort };
       active = turn;
       turn.started = rpc.request('turn/start', params)

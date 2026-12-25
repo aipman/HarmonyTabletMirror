@@ -150,20 +150,31 @@ function createAdapter({ rpc, cwd, url, token, emit, approve }) {
     const cancelled = { outcome: { outcome: 'cancelled' } };
     const current = turn;
     const call = params?.toolCall;
-    if (!current?.prompting || current.cancelled || params?.sessionId !== sessionId || !call || !Array.isArray(params.options)) {
+    if (!current?.prompting || current.cancelled || !sessionId || params?.sessionId !== sessionId ||
+        typeof call?.toolCallId !== 'string' || !call.toolCallId.trim() || !Array.isArray(params.options)) {
       return cancelled;
     }
-    const once = kind => params.options.find(item => item?.kind === kind && typeof item.optionId === 'string')?.optionId;
+    // Never let an ambiguous option ID select an allow_always rule.
+    const once = kind => {
+      const options = params.options.filter(item => item?.kind === kind);
+      const id = options[0]?.optionId;
+      if (options.length === 1 && typeof id === 'string' && id.trim() &&
+          params.options.filter(item => item?.optionId === id).length === 1) return id;
+    };
     const allow = once('allow_once');
     const reject = once('reject_once');
     const selected = optionId => optionId ? { outcome: { outcome: 'selected', optionId } } : cancelled;
-    if (!allow || allow === reject) return cancelled;
-    const paths = Array.isArray(call.locations) ? call.locations.map(location => location?.path) : [];
-    const input = call.rawInput;
-    const details = [call.kind !== 'other' && call.kind, call.title, input?.command, input?.cmd, input?.cwd, input?.workdir, ...paths]
-      .filter(value => typeof value === 'string' && value);
-    const detail = [...new Set(details)].join('\n');
-    if (!detail || safeText(detail, token, 1024) !== detail) return selected(reject);
+    if (!allow) return cancelled;
+    // The desktop validates the grant even when it needs no prompt details.
+    let detail = '';
+    if (!current.fullAccess) {
+      const paths = Array.isArray(call.locations) ? call.locations.map(location => location?.path) : [];
+      const input = call.rawInput;
+      const details = [call.kind !== 'other' && call.kind, call.title, input?.command, input?.cmd, input?.cwd, input?.workdir, ...paths]
+        .filter(value => typeof value === 'string' && value);
+      detail = [...new Set(details)].join('\n');
+      if (!detail || safeText(detail, token, 1024) !== detail) return selected(reject);
+    }
     const accepted = await Promise.race([
       approve({ title: '允许 OpenCode 执行此操作？', detail }),
       current.done.promise,
@@ -223,10 +234,11 @@ function createAdapter({ rpc, cwd, url, token, emit, approve }) {
     if (!sessionId) throw new Error('OpenCode 会话尚未就绪');
   }
 
-  async function send(text, modelId, effort) {
+  async function send(text, modelId, effort, accessMode = 'default') {
     if (!sessionId) throw new Error('OpenCode 会话尚未就绪');
     if (turn || preparing) throw new Error('OpenCode 正在处理上一条消息');
-    turn = { tools: new Map(), steers: new Set(), done: Promise.withResolvers(), cancelled: false, prompting: false };
+    turn = { tools: new Map(), steers: new Set(), done: Promise.withResolvers(),
+      fullAccess: accessMode === 'full', cancelled: false, prompting: false };
     try {
       if (typeof modelId === 'string' && modelId.trim() && modelId !== selection.current) {
         await selectModel(modelId);

@@ -13,6 +13,8 @@ const providers = {
   opencode: { name: 'OpenCode', ...require('./opencode.cjs') },
 };
 const sessionKey = z.string().uuid();
+const accessMode = z.enum(['default', 'full']);
+const accessRequest = z.strictObject({ sessionId: sessionKey, provider: z.string(), mode: accessMode });
 const reference = z.object({}).passthrough();
 const optionId = z.string().min(1).max(512).regex(/^[^\x00-\x1f\x7f]+$/).refine(id => !!id.trim());
 const messageFields = {
@@ -25,8 +27,9 @@ const messageFields = {
 };
 const validReferences = ({ selection, selectionLabels }) => !selectionLabels ||
   selectionLabels.length === (Array.isArray(selection) ? selection.length : Number(!!selection));
-const message = z.strictObject({ ...messageFields, modelId: optionId.optional(), effort: optionId.optional() })
-  .refine(validReferences);
+const message = z.strictObject({
+  ...messageFields, modelId: optionId.optional(), effort: optionId.optional(), accessMode: accessMode.default('default'),
+}).refine(validReferences);
 const guidance = z.strictObject({ ...messageFields, turnId: sessionKey }).refine(validReferences);
 
 function createAgentService(options) {
@@ -72,6 +75,52 @@ function createAgentService(options) {
     return sessions.get(session.id) === session;
   }
 
+  function getSession(id) {
+    if (!sessions.has(id)) {
+      sessions.set(id, {
+        id, links: new Map(), history: [], active: null, state: 'ready', fullAccess: new Set(), confirming: null,
+      });
+    }
+    return sessions.get(id);
+  }
+
+  function revoke(session, provider) {
+    if (session.confirming?.provider === provider) session.confirming = null;
+    if (session.fullAccess.delete(provider)) {
+      emit({ type: 'access', sessionId: session.id, provider, mode: 'default' });
+    }
+  }
+
+  // Only a native desktop confirmation can grant access. A message carries an
+  // expected mode so a stale draft or queued send cannot silently gain rights.
+  async function setAccess(input) {
+    const parsed = accessRequest.safeParse(input);
+    if (!parsed.success) throw new Error(t('授权模式或会话无效'));
+    const { sessionId, provider, mode } = parsed.data;
+    checkProvider(provider);
+    if (!connected.has(provider)) throw new Error(t('请先接入所选 Agent'));
+    const session = getSession(sessionId);
+    if (session.active || session.confirming) throw new Error(t('请先结束当前操作'));
+    if (mode === 'default') {
+      revoke(session, provider);
+      return { mode };
+    }
+    if (session.fullAccess.has(provider)) return { mode };
+    const request = { provider, sessionId };
+    session.confirming = request;
+    try {
+      const accepted = await options.confirmFullAccess?.(providers[provider].name);
+      if (!current(session) || session.confirming !== request || !connected.has(provider)) {
+        throw new Error(t('此授权请求已失效'));
+      }
+      if (accepted !== true) return { mode: 'default' };
+      session.fullAccess.add(provider);
+      return { mode };
+    } finally {
+      if (session.confirming === request) session.confirming = null;
+    }
+  }
+
   function setState(session, provider, state) {
     session.state = state;
     session.active = state === 'ready' ? null : provider;
@@ -99,12 +148,14 @@ function createAgentService(options) {
       emit: publish,
       onExit(text) {
         if (!owned()) return;
+        revoke(session, provider);
         publish({ type: 'error', text });
         session.links.delete(provider);
         void dispose(connection);
         if (session.active === provider) setState(session, provider, 'ready');
         if (![...sessions.values()].some(s => s.links.has(provider))) {
           connected.delete(provider);
+          for (const other of sessions.values()) revoke(other, provider);
           modelChoices.delete(provider);
           changed();
         }
@@ -118,12 +169,12 @@ function createAgentService(options) {
     if (!sessionKey.safeParse(sessionId).success) throw new Error(t('会话标识无效'));
     checkProvider(provider);
     if (input && !connected.has(provider)) throw new Error(t('请先接入所选 Agent'));
-    let session = sessions.get(sessionId);
-    if (session?.active) throw new Error(t('请先结束当前操作'));
-    if (!session) {
-      session = { id: sessionId, links: new Map(), history: [], active: null };
-      sessions.set(sessionId, session);
+    const existing = sessions.get(sessionId);
+    if (existing?.active || existing?.confirming) throw new Error(t('请先结束当前操作'));
+    if (input && (input.accessMode === 'full') !== !!existing?.fullAccess.has(provider)) {
+      throw new Error(t('授权模式已变化，请核对后重新发送'));
     }
+    const session = existing ?? getSession(sessionId);
     let connection = session.links.get(provider);
     try {
       if (!connection) {
@@ -139,6 +190,7 @@ function createAgentService(options) {
           }
         } catch (error) {
           session.links.delete(provider);
+          if (current(session)) revoke(session, provider);
           await dispose(connection);
           throw error;
         }
@@ -240,6 +292,7 @@ function createAgentService(options) {
       changed();
       const pending = [];
       for (const session of sessions.values()) {
+        revoke(session, provider);
         const link = session.links.get(provider);
         if (link) {
           session.links.delete(provider);
@@ -267,7 +320,7 @@ function createAgentService(options) {
     await Promise.all(closing);
   }
 
-  return { status, connect: target => dispatch(target), models, send, steer, cancel, answer, disconnect, close, closeAll };
+  return { status, connect: target => dispatch(target), models, setAccess, send, steer, cancel, answer, disconnect, close, closeAll };
 }
 
 module.exports = { createAgentService };

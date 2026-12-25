@@ -458,6 +458,10 @@
           </div>
           <div class="agent-actions">
             <select id="agent-provider" aria-label="选择 Agent" data-i18n-aria></select>
+            <select id="agent-access" aria-label="授权模式" data-i18n-aria disabled>
+              <option value="default" data-i18n>默认授权</option>
+              <option value="full" data-i18n>完全访问</option>
+            </select>
             <button type="button" id="agent-enqueue" hidden data-i18n>排队</button>
             <button type="button" id="agent-send" disabled data-i18n>发送</button>
             <button type="button" id="agent-cancel" hidden data-i18n>停止</button>

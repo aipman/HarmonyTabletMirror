@@ -134,7 +134,10 @@ async function openBridge({ mirror, locale, signal, turn, approve, onActivity, c
             const fields = approvalFields.filter(key => Object.hasOwn(args, key))
               .map(key => key + ' = ' + JSON.stringify(args[key]));
             const detail = [tool.name, ...fields].join('\n');
-            if (!await approve({ title: tool.description, detail })) return denied();
+            // Connecting and installing can target a different USB device.
+            // A session permission alone does not identify the user's device.
+            const selectDevice = ['connect', 'install_hap', 'sign_install_capture'].includes(tool.name);
+            if (!await approve({ title: tool.description, detail, selectDevice })) return denied();
           }
           if (turn() !== current || current.signal.aborted || extra?.signal?.aborted ||
               (stopping && activeRun !== stopping)) return denied();

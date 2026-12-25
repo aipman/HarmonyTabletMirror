@@ -62,6 +62,7 @@ function panel({ opencode = false, locale = 'zh-CN' } = {}) {
       this.emit({ ...item, type: 'state', state: 'running', turnId: 'turn-' + calls.length });
     },
     async agentSteer(item) { calls.push(item); return { delivery: 'steered' }; },
+    async agentSetAccess(item) { calls.push(item); return { mode: item.mode }; },
     async agentApprove(item) { calls.push(item); },
     async agentCancel(sessionId) { calls.push(sessionId); },
     async agentClose(sessionId) { calls.push(sessionId); },
@@ -121,8 +122,125 @@ function panel({ opencode = false, locale = 'zh-CN' } = {}) {
     return calls[0].sessionId;
   };
   const emit = (sessionId, event, provider = 'codex') => api.emit({ sessionId, provider, ...event });
-  return { get, api, calls, selection, store, row, switchTo, messages, draft, send, start, emit, window, document };
+  const access = mode => {
+    get('access').value = mode;
+    return get('access').onchange();
+  };
+  return { get, api, calls, selection, store, row, switchTo, messages, draft, send, start, emit, access, window, document };
 }
+
+test('full access is confirmed per conversation and agent, with visible mode on each submitted turn', async () => {
+  const { get, calls, row, switchTo, messages, send, start, emit, access } = panel({ opencode: true });
+  assert.ok(get('access').disabled);
+  const first = await start();
+  assert.equal(get('access').value, 'default');
+  await access('full');
+  assert.deepEqual(structuredClone(calls.at(-1)), { sessionId: first, provider: 'codex', mode: 'full' });
+  assert.equal(get('composer').dataset.access, 'full');
+  assert.match(row(first).children[0].children[1].textContent, /完全访问/);
+  await send('run');
+  assert.equal(calls.at(-1).accessMode, 'full');
+  assert.match(messages().lastElementChild.children[0].textContent, /完全访问/);
+  assert.match(get('live').textContent, /完全访问/);
+  assert.ok(get('access').disabled);
+  await access('default');
+  assert.equal(get('access').value, 'full');
+  await send('steer');
+  assert.equal(Object.hasOwn(calls.at(-1), 'accessMode'), false);
+  assert.match(messages().lastElementChild.children[0].textContent, /完全访问/);
+  emit(first, { type: 'state', state: 'ready' });
+  get('new').onclick();
+  assert.equal(get('access').value, 'default');
+  await send('another chat');
+  assert.equal(Object.hasOwn(calls.at(-1), 'accessMode'), false);
+  switchTo(first);
+  assert.equal(get('access').value, 'full');
+  await get('opencode').onclick();
+  assert.equal(get('access').value, 'default');
+  await access('full');
+  assert.equal(calls.at(-1).provider, 'opencode');
+  emit(first, { type: 'access', mode: 'default' }, 'codex');
+  assert.equal(get('access').value, 'full');
+  get('provider').value = 'codex';
+  get('provider').onchange();
+  assert.equal(get('access').value, 'default');
+  await access('full');
+  await access('default');
+  await send('normal');
+  assert.equal(Object.hasOwn(calls.at(-1), 'accessMode'), false);
+  assert.doesNotMatch(messages().lastElementChild.children[0].textContent, /完全访问/);
+});
+
+test('pending, dismissed or failed native confirmation cannot grant access or forward a draft', async () => {
+  const { get, api, calls, draft, start, access } = panel();
+  await start();
+  draft('keep my draft');
+  const gate = Promise.withResolvers();
+  api.agentSetAccess = () => gate.promise;
+  const pending = access('full');
+  assert.equal(get('access').value, 'default');
+  assert.ok(get('access').disabled && get('provider').disabled && get('send').disabled);
+  assert.equal(get('cancel').hidden, true);
+  await get('send').onclick();
+  gate.resolve({ mode: 'default' });
+  await pending;
+  assert.equal(get('access').value, 'default');
+  assert.equal(get('send').disabled, false);
+  api.agentSetAccess = async () => { throw new Error('failed'); };
+  await access('full');
+  assert.equal(get('access').value, 'default');
+  assert.match(get('error').textContent, /failed/);
+  assert.equal(get('input').value, 'keep my draft');
+  assert.equal(calls.length, 1);
+});
+
+test('a delayed confirmation stays with its original conversation and expires on disconnect', async () => {
+  const { get, api, switchTo, start, access } = panel();
+  const first = await start();
+  const confirm = Promise.withResolvers();
+  api.agentSetAccess = () => confirm.promise;
+  const pending = access('full');
+  get('new').onclick();
+  confirm.resolve({ mode: 'full' });
+  await pending;
+  assert.equal(get('access').value, 'default');
+  switchTo(first);
+  assert.equal(get('access').value, 'full');
+  await get('codex-disconnect').onclick();
+  assert.equal(get('access').value, 'default');
+  await get('codex').onclick();
+  const late = Promise.withResolvers();
+  api.agentSetAccess = () => late.promise;
+  const expired = access('full');
+  await get('codex-disconnect').onclick();
+  await get('codex').onclick();
+  late.resolve({ mode: 'full' });
+  await expired;
+  assert.equal(get('access').value, 'default');
+});
+
+test('queue entries keep the approved mode and cannot run after it is revoked', async () => {
+  const { get, calls, draft, send, start, emit, access } = panel();
+  const id = await start();
+  await access('full');
+  await send('first');
+  for (const text of ['second', 'third']) {
+    draft(text);
+    get('enqueue').onclick();
+  }
+  emit(id, { type: 'state', state: 'ready' });
+  await tick();
+  assert.equal(calls.at(-1).text, 'second');
+  assert.equal(calls.at(-1).accessMode, 'full');
+  emit(id, { type: 'access', mode: 'default' });
+  emit(id, { type: 'state', state: 'ready' });
+  assert.equal(calls.at(-1).text, 'second');
+  assert.ok(get('access').disabled);
+  assert.match(get('queue').children[0].children[0].textContent, /授权模式/);
+  assert.ok(get('queue').children[0].children[1].disabled);
+  get('queue').children[0].lastElementChild.onclick();
+  assert.equal(get('access').disabled, false);
+});
 
 test('chat references remove individual items without changing an already sent list', async () => {
   const { get, api, calls, selection, store, messages, start, send, emit } = panel();
@@ -688,7 +806,7 @@ test('OpenCode waits for model-specific reasoning choices and blocks unconfirmed
   draft('before first message');
   model.value = 'pro';
   const pending = model.onchange();
-  assert.ok(field.disabled && get('send').disabled);
+  assert.ok(field.disabled && get('send').disabled && get('access').disabled);
   waiting.resolve(makeList('fast'));
   await pending;
   assert.ok(get('send').disabled);

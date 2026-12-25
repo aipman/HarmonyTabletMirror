@@ -88,6 +88,7 @@ handle('agent-connect', target => agents.connect(target));
 handle('agent-disconnect', provider => agents.disconnect(provider));
 handle('agent-close', sessionId => agents.close(sessionId));
 handle('agent-send', message => agents.send(message));
+handle('agent-set-access', request => agents.setAccess(request));
 handle('agent-steer', message => agents.steer(message));
 handle('agent-cancel', sessionId => agents.cancel(sessionId));
 handle('agent-approve', answer => agents.answer(answer));
@@ -255,6 +256,21 @@ handle('view-capture', async () => {
   return { ...reference, url: 'data:' + mime + ';base64,' + preview.toString('base64') };
 });
 
+async function confirmFullAccess(agent) {
+  const owner = window;
+  if (!owner || owner.isDestroyed() || quitting) return false;
+  const { response } = await dialog.showMessageBox(owner, {
+    type: 'warning', message: t('允许本对话中的 {agent} 完全访问？', { agent }),
+    detail: [
+      t('Agent 将能以当前系统用户的权限运行命令、读写或删除文件、访问网络，并自动批准工具请求。请只对可信任务启用。'),
+      t('氛围测试仍会确认设备选择、插件安装与卸载、数据库导入等操作。系统和组织的限制仍然有效。'),
+      t('仅对此对话中的该 Agent 生效。切回默认授权、关闭对话或断开接入即可撤销。'),
+    ].join('\n\n'),
+    buttons: [t('取消'), t('启用完全访问')], defaultId: 0, cancelId: 0,
+  });
+  return response === 1 && owner === window && !owner.isDestroyed() && !quitting;
+}
+
 async function confirmPluginChange({ method, directory, id }, signal) {
   if (!window || window.isDestroyed() || signal?.aborted) return false;
   const install = method === 'installPlugin';
@@ -351,7 +367,7 @@ app.whenReady().then(async () => {
     onRecognized: result => event('view-recognized', result),
   });
   agents = require('../agents/service.cjs').createAgentService({
-    mirror, locale, confirmPluginChange, libraryDialog,
+    mirror, locale, confirmPluginChange, libraryDialog, confirmFullAccess,
     emit: update => event('agent-event', update),
     onActivity: entry => activity().record({ ...entry, actor: entry.agent, source: 'mcp' }),
   });

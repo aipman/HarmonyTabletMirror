@@ -49,7 +49,7 @@
 .agent-session-open span { font-size: 13px; }
 .agent-session-open small { color: #a8b2ba; font-size: 11px; }
 .agent-session-open[aria-current="true"] span, .agent-session-open[data-state="running"] small { color: #a1efd7; }
-.agent-session-open[data-state="attention"] small { color: #ffd799; }
+.agent-session-open[data-state="attention"] small, .agent-session-open[data-access="full"] small { color: #ffd799; }
 #agent-panel .agent-session-close { flex: none; color: #b6c3cc; font-size: 17px; }
 #agent-panel :is(#agent-alert, #agent-device) {
   display: block; margin: 5px 10px 0; padding: 3px 7px; max-width: calc(100% - 20px);
@@ -171,11 +171,17 @@
 }
 .agent-tuning:lang(en) { --effort-width: 128px; }
 #agent-composer label[for="agent-effort"] { font-size: 12px; color: #b9cbd4; padding-left: 5px; }
-#agent-provider, #agent-model, #agent-effort {
+#agent-provider, #agent-access, #agent-model, #agent-effort {
   min-width: 0; max-width: 100%; padding: 3px 5px; min-height: 28px; font-size: 12px;
   text-overflow: ellipsis;
 }
-#agent-provider { margin-right: auto; width: 104px; }
+#agent-provider { width: 104px; }
+#agent-access { flex: none; margin-right: auto; }
+#agent-composer[data-access="full"] { border-color: #99723d; }
+#agent-composer[data-access="full"] #agent-access {
+  color: #ffd799; border-color: #99723d; background: #392c1c; opacity: 1;
+}
+#agent-composer[data-access="full"] #agent-live { color: #ffd799; }
 #agent-model-box { position: relative; min-width: 0; }
 #agent-model { width: 100%; }
 #agent-model-window {
@@ -214,6 +220,12 @@
 @container (max-width: 409px) {
   .agent-tuning:lang(en) { grid-template-columns: minmax(0, 1fr) var(--effort-width); }
   .agent-tuning:lang(en) label { display: none; }
+  /* Running turns already show the access level in the live status. */
+  #agent-composer .agent-actions:has(#agent-enqueue:not([hidden])) #agent-access { display: none; }
+  #agent-composer .agent-actions:has(#agent-enqueue:not([hidden])) #agent-provider { margin-right: auto; }
+}
+@container (max-width: 320px) {
+  #agent-provider:disabled { appearance: none; text-align: center; padding-inline: 2px; }
 }
 @container (max-width: 280px) {
   #agent-panel button { padding-inline: 6px; }
@@ -223,12 +235,12 @@
   #agent-approval, #agent-composer { margin-inline: 6px; }
   .agent-tuning:lang(en) { --effort-width: 115px; }
   #agent-effort:lang(en) { font-size: 11px; padding-inline: 2px; }
-  #agent-provider:disabled { appearance: none; text-align: center; padding-inline: 2px; }
+  #agent-provider, #agent-access { font-size: 11px; padding-inline: 2px; }
   #agent-composer .agent-actions button { padding-inline: 4px; }
   #agent-composer #agent-shortcut { font-size: 10px; }
 }
 @container (max-height: 390px) {
-  #agent-panel button, #agent-provider, #agent-model, #agent-effort { min-height: 25px; padding-block: 2px; }
+  #agent-panel button, #agent-provider, #agent-access, #agent-model, #agent-effort { min-height: 25px; padding-block: 2px; }
   .agent-bar { padding-top: 4px; }
   .agent-heading { padding-block: 3px; }
   .agent-heading:has(#agent-sessions:not([hidden])) #agent-title { flex: 1; order: 0; font-size: 12px; }
@@ -265,7 +277,7 @@
 @container (max-height: 390px) and (max-width: 280px) {
   .agent-heading:has(#agent-sessions:not([hidden])) #agent-state { font-size: 0; gap: 0; }
 }
-@container (max-height: 240px) {
+@container (max-height: 265px) {
   #agent-composer #agent-shortcut { display: none; }
   #agent-history { min-height: 18px; }
   #agent-queue { max-height: 23px; margin-bottom: 2px; }

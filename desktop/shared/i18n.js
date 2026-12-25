@@ -489,6 +489,22 @@
     '停止本轮对话和本轮发起的步骤。其他后台任务请在步骤面板停止。': 'Stop this turn and the steps it started. Stop other runs in the Steps panel.',
     '查阅使用指南': 'Read the guide',
     '此授权请求已失效': 'This permission request has expired',
+    '授权模式': 'Access mode',
+    '默认授权': 'Default',
+    '完全访问': 'Full access',
+    '启用完全访问': 'Enable full access',
+    '授权模式或会话无效': 'Invalid access mode or conversation',
+    '授权模式已变化，请核对后重新发送': 'Access mode changed. Check it before sending again.',
+    '授权模式已变化，请移除排队消息后重新发送。': 'Access mode changed. Remove the queued message and send it again.',
+    '仅对本对话中的 {agent} 生效。切换授权模式前请先结束任务并清空队列。':
+      'Applies only to {agent} in this chat. Finish the task and clear the queue before switching modes.',
+    '允许本对话中的 {agent} 完全访问？': 'Allow full access for {agent} in this chat?',
+    'Agent 将能以当前系统用户的权限运行命令、读写或删除文件、访问网络，并自动批准工具请求。请只对可信任务启用。':
+      'The agent can run commands, read, modify or delete files, and access the network as your system user. Tool requests will be approved automatically. Enable this only for trusted tasks.',
+    '氛围测试仍会确认设备选择、插件安装与卸载、数据库导入等操作。系统和组织的限制仍然有效。':
+      'Vibe Testing still asks you to select devices, confirm plugin installation or removal, and review database imports. System and organization policies still apply.',
+    '仅对此对话中的该 Agent 生效。切回默认授权、关闭对话或断开接入即可撤销。':
+      'This applies only to this agent in this chat. Switch back to Default, close the chat or disconnect the agent to revoke access.',
     '不支持此 Agent': 'Unsupported agent',
     '请先结束当前操作': 'Finish the current operation first',
     '未找到本机命令，请先安装后重新检测': 'Install the CLI on this computer, then scan again',

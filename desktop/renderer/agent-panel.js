@@ -7,6 +7,7 @@
   const history = el('history');
   const include = el('include');
   const picker = el('provider');
+  const accessPicker = el('access');
   const modelPicker = el('model');
   const effortPicker = el('effort');
   const levels = new Map([
@@ -42,7 +43,9 @@
   });
 
   const connected = id => providers.some(tool => tool.id === id && tool.connected);
-  const busy = chat => chat.state !== 'ready' || chat.pending || chat.steering || chat.closing;
+  const busy = chat => chat.state !== 'ready' || chat.pending || chat.steering || !!chat.accessRequest || chat.closing;
+  const accessMode = chat => chat.fullAccess.has(chat.provider) ? 'full' : 'default';
+  const sameAccess = (chat, entry) => accessMode(chat) === (entry.payload.accessMode || 'default');
   const visible = chat => chat === active && !settings && !panel.hidden;
   const requestFor = chat => chat.state === 'running' && chat.approvals.values().next().value;
   const title = chat => chat.title || t('新对话 {number}', { number: chat.number });
@@ -54,7 +57,7 @@
     const chat = {
       id: crypto.randomUUID(), number: ++sequence, provider, state: 'ready', pending: false, closing: false,
       title: '', draft: '', include: true, scroll: null, unread: false, error: '', queue: [],
-      approvals: new Map(), models: new Map(), messages: document.createElement('div'),
+      fullAccess: new Set(), approvals: new Map(), models: new Map(), messages: document.createElement('div'),
     };
     sessions.set(chat.id, chat);
     const row = document.createElement('div');
@@ -150,9 +153,11 @@
       open.disabled = close.disabled = !!chat.closing;
       open.setAttribute('aria-current', String(chat === active));
       open.dataset.state = attention ? 'attention' : chat.state;
+      open.dataset.access = accessMode(chat);
       close.title = t('关闭对话「{title}」', { title: title(chat) });
       close.setAttribute('aria-label', close.title);
       const labels = [names[chat.provider], status(chat)];
+      if (accessMode(chat) === 'full') labels.push(t('完全访问'));
       if (failed) labels.push(t('出错'));
       if (chat.unread) labels.push(t('未读'));
       if (chat.draft) labels.push(t('草稿'));
@@ -355,6 +360,10 @@
     }
     picker.value = selected;
     picker.disabled = busy(active) || !!active.models.get(active.provider)?.preparing || !available.length;
+    accessPicker.value = el('composer').dataset.access = accessMode(active);
+    accessPicker.disabled = picker.disabled || !selected || disconnecting.has(selected) || !!active.queue.length;
+    accessPicker.title = selected ? t('仅对本对话中的 {agent} 生效。切换授权模式前请先结束任务并清空队列。',
+      { agent: names[selected] }) : t('授权模式');
     renderModels();
     el('context').hidden = busy(active) || !selected || !active.hasHistory || active.lastProvider === selected;
   }
@@ -397,8 +406,8 @@
     input.inert = !!active.closing;
     const running = active.state === 'running';
     input.dataset.placeholder = t(running ? '给当前任务补充指令…' : '给 Agent 发消息…');
-    el('cancel').hidden = !busy(active);
-    el('send').hidden = busy(active) && !running;
+    el('cancel').hidden = !busy(active) || !!active.accessRequest;
+    el('send').hidden = busy(active) && !running && !active.accessRequest;
     el('send').textContent = t(running ? '引导' : '发送');
     el('send').title = t(running ? '向正在执行的任务补充指令' : '发送');
     el('enqueue').hidden = !running;
@@ -419,6 +428,7 @@
       else if (active.responding) text = t('正在回复…');
       else text = active.trace?.status() || t('正在思考…');
     } else if (active.state !== 'ready') text = status(active);
+    if (text && accessMode(active) === 'full') text = t('完全访问') + ' · ' + text;
     live.hidden = !text;
     if (live.textContent !== text) live.title = live.textContent = text;
   }
@@ -466,6 +476,16 @@
     render();
   }
 
+  function updateProviders(next) {
+    providers = next;
+    for (const chat of sessions.values()) {
+      for (const provider of chat.models.keys()) if (!connected(provider)) chat.models.delete(provider);
+      for (const provider of chat.fullAccess) if (!connected(provider)) chat.fullAccess.delete(provider);
+      if (chat.accessRequest && !connected(chat.accessRequest.provider)) chat.accessRequest = null;
+      if (!connected(chat.lastProvider)) chat.lastProvider = null;
+    }
+  }
+
   async function detect() {
     if (checking) return;
     checking = true;
@@ -475,7 +495,7 @@
     const owner = deviceOwner;
     try {
       const status = await tablet.agentStatus();
-      if (previous === providers) providers = status.providers;
+      if (previous === providers) updateProviders(status.providers);
       if (owner === deviceOwner) deviceOwner = status.deviceOwner;
     } catch (failure) {
       setupError = message(failure);
@@ -597,7 +617,7 @@
     if (selection) payload.selectionLabels = references.map(item => item.name);
     active.draft = input.value = '';
     input.focus();
-    return { draft, payload };
+    return { draft, payload, fullAccess: accessMode(active) === 'full' };
   }
 
   function captureTurn() {
@@ -605,6 +625,7 @@
     const list = active.models.get(active.provider);
     const { model, choice: effort, selected } = reasoning(list);
     const modelId = list?.choice || (effort ? model?.id : undefined);
+    if (entry.fullAccess) entry.payload.accessMode = 'full';
     if (modelId) entry.payload.modelId = modelId;
     if (effort) entry.payload.effort = effort;
     if (selected) entry.effortLabel = effortName(selected);
@@ -614,6 +635,7 @@
   function describe(entry, action) {
     const { provider, modelId, selectionLabels: labels } = entry.payload;
     const parts = [action || t('发送给 {agent}', { agent: names[provider] })];
+    if (entry.fullAccess) parts.push(t('完全访问'));
     if (modelId) parts.push(modelId);
     if (entry.effortLabel) parts.push(t('推理强度 · {level}', { level: entry.effortLabel }));
     if (labels) parts.push(labels.length <= 3 ? labels.join(' · ') : t('引用 {count} 项', { count: labels.length }));
@@ -656,13 +678,15 @@
       const row = document.createElement('div');
       const text = document.createElement('span');
       text.textContent = t('排队 {count}', { count: index + 1 }) + ' · ' + entry.payload.text;
-      text.title = describe(entry) + '\n' + entry.payload.text;
+      const changed = chat.provider === entry.payload.provider && !sameAccess(chat, entry);
+      if (changed) text.textContent = t('授权模式已变化，请移除排队消息后重新发送。');
+      text.title = (changed ? text.textContent + '\n' : '') + describe(entry) + '\n' + entry.payload.text;
       row.append(text);
       if (!index && !busy(chat)) {
         const resume = document.createElement('button');
         resume.type = 'button';
         resume.textContent = t('继续队列');
-        resume.disabled = !connected(chat.provider) || chat.provider !== entry.payload.provider ||
+        resume.disabled = changed || !connected(chat.provider) || chat.provider !== entry.payload.provider ||
           disconnecting.has(chat.provider) || !!chat.models.get(chat.provider)?.preparing;
         resume.onclick = () => {
           chat.paused = false;
@@ -688,7 +712,8 @@
   // Only advance a successfully completed turn. Never use another tab's draft or current selection.
   function drainQueue(chat) {
     if (!chat.queue.length || busy(chat) || chat.paused || !connected(chat.provider) ||
-        disconnecting.has(chat.provider) || chat.provider !== chat.queue[0].payload.provider) return false;
+        disconnecting.has(chat.provider) || chat.provider !== chat.queue[0].payload.provider ||
+        !sameAccess(chat, chat.queue[0])) return false;
     void startMessage(chat, chat.queue.shift(), true);
     return true;
   }
@@ -781,11 +806,7 @@
 
   tablet.onAgentEvent(event => {
     if (event.type === 'providers') {
-      providers = event.providers;
-      for (const chat of sessions.values()) {
-        for (const provider of chat.models.keys()) if (!connected(provider)) chat.models.delete(provider);
-        if (!connected(chat.lastProvider)) chat.lastProvider = null;
-      }
+      updateProviders(event.providers);
       void loadModels(active);
       return render();
     }
@@ -794,6 +815,11 @@
       return render();
     }
     const chat = sessions.get(event.sessionId);
+    if (event.type === 'access' && event.mode === 'default' && chat) {
+      chat.fullAccess.delete(event.provider);
+      if (chat.accessRequest?.provider === event.provider) chat.accessRequest = null;
+      return render();
+    }
     if (!chat || event.provider !== chat.provider) return;
     if (event.type === 'state') return setState(chat, event.state, event.turnId);
     if (event.type === 'error') {
@@ -863,6 +889,27 @@
     if (!busy(active) && connected(picker.value)) active.provider = picker.value;
     void loadModels(active);
     render();
+  };
+  accessPicker.onchange = async () => {
+    const chat = active;
+    const { provider } = chat;
+    const mode = accessPicker.value;
+    if (accessPicker.disabled || !['default', 'full'].includes(mode) || mode === accessMode(chat)) return render();
+    // Keep displaying the last confirmed mode while the desktop asks the user.
+    const request = { sessionId: chat.id, provider, mode };
+    chat.accessRequest = request;
+    render();
+    try {
+      const result = await tablet.agentSetAccess(request);
+      if (chat.accessRequest !== request || sessions.get(chat.id) !== chat || chat.closing) return;
+      if (result.mode === 'full') chat.fullAccess.add(provider);
+      else chat.fullAccess.delete(provider);
+    } catch (failure) {
+      if (chat.accessRequest === request && !chat.closing) fail(chat, failure);
+    } finally {
+      if (chat.accessRequest === request) chat.accessRequest = null;
+      render();
+    }
   };
   modelPicker.onchange = () => {
     const list = active.models.get(active.provider);

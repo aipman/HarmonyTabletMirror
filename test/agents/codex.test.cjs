@@ -357,6 +357,69 @@ test('Codex traces built-in and extension tools without leaking query text, imag
   assert.doesNotMatch(JSON.stringify(events), /private/);
 });
 
+test('Codex sets full access per turn and restores default permissions in the same thread after cancellation', async () => {
+  const approvals = [];
+  const { adapter, calls, rpc, end } = fixture({
+    approve: async prompt => { approvals.push(prompt); return true; },
+    steer: ({ expectedTurnId }) => ({ turnId: expectedTurnId }),
+  });
+  await adapter.start();
+  const sent = adapter.send('first', 'custom', undefined, 'full');
+  assert.deepEqual(calls.at(-1), { method: 'turn/start', params: {
+    threadId: ids.threadId, input: [{ type: 'text', text: 'first' }], model: 'custom',
+    sandboxPolicy: { type: 'dangerFullAccess' }, approvalPolicy: 'never',
+  } });
+  await adapter.steer('more');
+  assert.deepEqual(calls.at(-1), { method: 'turn/steer', params: {
+    threadId: ids.threadId, expectedTurnId: ids.turnId, input: [{ type: 'text', text: 'more' }],
+  } });
+  const cmd = 'item/commandExecution/requestApproval';
+  const request = { ...ids, command: 'private command ' + options.token };
+  assert.deepEqual(await rpc.ask(cmd, request), { decision: 'accept' });
+  for (const override of [{ threadId: 'other' }, { turnId: 'old' }, { kind: 'unknown' }, { command: '' }, { command: [] }]) {
+    assert.deepEqual(await rpc.ask(cmd, { ...request, ...override }), { decision: 'decline' });
+  }
+  rpc.event('item/started', { ...ids, item: { type: 'fileChange', id: 'item', changes: [{ path: 'private.txt' }] } });
+  const change = 'item/fileChange/requestApproval';
+  assert.deepEqual(await rpc.ask(change, { ...ids, itemId: 'item' }), { decision: 'accept' });
+  assert.deepEqual(await rpc.ask(change, { ...ids, itemId: 'item', grantRoot: '/tmp' }), { decision: 'decline' });
+  assert.deepEqual(await rpc.ask('item/permissions/requestApproval', ids), { permissions: {}, scope: 'turn' });
+  assert.equal(approvals.length, 2);
+  assert.doesNotMatch(JSON.stringify(approvals), /private/);
+  const pending = rpc.ask(cmd, request);
+  await adapter.cancel();
+  assert.deepEqual(await pending, { decision: 'decline' });
+  end('interrupted');
+  await assert.rejects(sent, { name: 'AbortError' });
+  const next = adapter.send('second');
+  const params = calls.at(-1).params;
+  assert.equal(params.threadId, ids.threadId);
+  assert.equal(params.approvalPolicy, 'on-request');
+  assert.deepEqual(params.sandboxPolicy, { type: 'readOnly', networkAccess: false });
+  assert.deepEqual(await rpc.ask(cmd, { ...request, turnId: 'two' }), { decision: 'decline' });
+  assert.equal(calls.filter(item => item.method === 'thread/start').length, 1);
+  end('completed', 'two');
+  await next;
+});
+
+test('a denied Codex sandbox change never retries the prompt or leaves later turns with inherited access', async () => {
+  const { adapter, calls, rpc } = fixture();
+  const send = rpc.request.bind(rpc);
+  rpc.request = async (method, params) => {
+    if (method !== 'turn/start') return send(method, params);
+    calls.push({ method, params });
+    throw new Error('policy denied');
+  };
+  await adapter.start();
+  for (const mode of ['full', 'default', undefined]) {
+    await assert.rejects(adapter.send('run', undefined, undefined, mode), /policy denied/);
+  }
+  assert.deepEqual(calls.filter(c => c.method === 'turn/start').map(({ params }) =>
+    [params.sandboxPolicy?.type, params.approvalPolicy]), [
+    ['dangerFullAccess', 'never'], ['readOnly', 'on-request'], ['readOnly', 'on-request'],
+  ]);
+});
+
 test('Codex approval is single-use and cannot grant permission after cancellation', async () => {
   const prompts = [];
   const { adapter, rpc, end } = fixture({ approve: async prompt => { prompts.push(prompt); return true; } });
