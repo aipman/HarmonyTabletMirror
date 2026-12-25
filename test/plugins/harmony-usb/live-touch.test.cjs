@@ -10,6 +10,7 @@ const tail = Buffer.from('_uitestkit_rpc_message_tail_');
 const normal = '/system/bin/uitest\0start-daemon\0singleness\0';
 
 async function harness(t, initial = '', {
+  stalled = false,
   otherForward = false, existingForward = false, localConnection = false, missingAgent = false, otherConnection = false, abstract = false, listenerDelay = 0, stallGestures = false,
 } = {}) {
   const calls = [];
@@ -88,6 +89,7 @@ async function harness(t, initial = '', {
         return [
           'Proto Recv-Q Send-Q Local Address Foreign Address State',
           'tcp 0 0 0.0.0.0:8012 0.0.0.0:* LISTEN',
+          stalled && initial && 'tcp 217 0 127.0.0.1:8012 127.0.0.1:44882 CLOSE_WAIT',
           otherConnection && 'tcp 0 0 127.0.0.1:8012 127.0.0.1:44011 ESTABLISHED',
         ].filter(Boolean).join('\n');
       }
@@ -106,7 +108,12 @@ async function harness(t, initial = '', {
           ?.map(line => line.match(/../g).join(' ')).join('\r\n') || '';
       }
       if (arg === 'cat' && rest[0] === '/proc/597/stat') return '597 (uitest) S ' + '0 '.repeat(18) + startTime + ' 0';
+      if (arg === 'cat' && rest[0] === '/proc/40522/stat') return '40522 (uitest) S ' + '0 '.repeat(18) + startTime + ' 0';
       if (arg === 'kill') {
+        if (rest.at(-1) === '40522' && stalled) {
+          initial = '';
+          return '';
+        }
         assert.equal(rest.at(-1), '597');
         proc = '';
         return '';
@@ -164,6 +171,38 @@ test('does not borrow a UiTest listener in use by another client', async t => {
     await assert.rejects(session.start(), /占用/);
     assert.equal(requests.length, 0);
     assert.ok(calls.every(args => !args.includes('kill') && !args.includes('rm')));
+  }
+});
+
+test('reports a stuck UiTest without terminating it or sending another handshake', async t => {
+  const { calls, requests, session } = await harness(t, normal, { stalled: true });
+  await assert.rejects(session.start(), error => {
+    assert.deepEqual(error.stalledDaemon, { pid: '40522', start: '157' });
+    assert.match(error.message, /恢复触控/);
+    return true;
+  });
+  assert.equal(requests.length, 0);
+  assert.ok(calls.every(args => !args.includes('kill') && !args.includes('start-daemon')));
+});
+
+test('confirmed recovery restarts only the identified stalled daemon and enables live input again', async t => {
+  const { calls, requests, session } = await harness(t, normal, { stalled: true });
+  await session.start({ pid: '40522', start: '157' });
+  await session.send('down', 13, 27);
+  await session.send('move', 18, 29);
+  await session.send('up', 18, 29);
+  await session.stop();
+  assert.deepEqual(requests.map(request => request.params.api), ['Driver.create', 'touchDown', 'touchMove', 'touchUp']);
+  assert.deepEqual(calls.filter(args => args.includes('kill')).map(args => args.at(-1)), ['40522', '597']);
+});
+
+test('rechecks process identity, clients, forwarding and listener state after confirmation', async t => {
+  for (const condition of [{ otherConnection: true }, { otherForward: true }, { existingForward: true },
+    { stalled: false }, { abstract: true }, { changedStart: true }, { changedPid: true }]) {
+    const { calls, session, setStartTime } = await harness(t, normal, { stalled: true, ...condition });
+    if (condition.changedStart) setStartTime('999');
+    await assert.rejects(session.start({ pid: condition.changedPid ? '123' : '40522', start: '157' }));
+    assert.ok(calls.every(args => !args.includes('kill') && !args.includes('start-daemon') && !args.includes('rm')));
   }
 });
 

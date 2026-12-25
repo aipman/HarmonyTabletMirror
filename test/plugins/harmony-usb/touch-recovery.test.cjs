@@ -81,6 +81,47 @@ test('stops trying for a missing assistant that cannot be provisioned', async ()
   assert.equal(f.recovery.live, null);
 });
 
+test('only the last failure can authorize one restart on the first attempt of the next retry', async () => {
+  const daemon = { pid: '234', start: '456' };
+  const stalled = Object.assign(new Error('服务卡住'), { stalledDaemon: daemon });
+  const unavailable = new Error('未连接');
+  const starts = [], states = [];
+  const failures = [stalled, unavailable, unavailable];
+  const recovery = new TouchRecovery({
+    wait: async () => {},
+    create: () => ({
+      async start(...args) {
+        starts.push(args);
+        if (failures.length) throw failures.shift();
+      },
+      async stop() {},
+    }),
+    onState: state => states.push(state),
+  });
+  await recovery.start();
+  assert.deepEqual(states.at(-1), { ready: false, message: '未连接' });
+  assert.equal(recovery.stalledDaemon, undefined);
+  failures.push(stalled, stalled, stalled);
+  await recovery.start();
+  assert.deepEqual(states.at(-1), { ready: false, message: '服务卡住', canRestart: true });
+  assert.equal(recovery.stalledDaemon, daemon);
+  assert.ok(starts.every(args => !args.length));
+  starts.length = 0;
+
+  const replacement = { ...daemon };
+  const nextError = Object.assign(new Error('新的故障'), { stalledDaemon: replacement });
+  failures.push(nextError, nextError, nextError);
+  const retry = recovery.start(daemon);
+  assert.equal(recovery.stalledDaemon, undefined);
+  await retry;
+  assert.equal(recovery.stalledDaemon, replacement);
+  await recovery.start(daemon);
+  assert.deepEqual(starts, [[daemon], [], [], []]);
+  assert.deepEqual(states.at(-1), { ready: true });
+  assert.equal(states.filter(state => Object.hasOwn(state, 'canRestart')).length, 2);
+  await recovery.stop();
+});
+
 test('stopping during a retry cancels the delay and does not open another device socket', async () => {
   let startCount = 0;
   let entered;

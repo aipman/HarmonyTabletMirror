@@ -22,6 +22,7 @@ const recognitionOutline = document.querySelector('#recognition-outline');
 const placeholder = document.querySelector('#placeholder');
 const previewPaused = document.querySelector('#preview-paused');
 const status = document.querySelector('#status');
+const retryTouch = document.querySelector('#retry-touch');
 const details = document.querySelector('#details');
 const keyboardHint = document.querySelector('#keyboard-hint');
 const keepAwake = document.querySelector('#keep-awake');
@@ -68,6 +69,10 @@ function buttons() {
   refresh.disabled = !activeDevice || busy || scanning || installing;
   connection.disabled = session?.stopping || (!busy && (scanning || installing || loggingIn || !device.value));
   connection.textContent = t(busy ? '断开' : '连接');
+  retryTouch.hidden = !session?.firstFrame || session.stopping || !isHarmonyUsb() ||
+    !session.touchFailure || typeof tablet.retryTouch !== 'function';
+  retryTouch.disabled = retryTouch.hidden || !!session.touchRetryPending;
+  if (!retryTouch.hidden) retryTouch.textContent = t(session.touchFailure.canRestart ? '恢复触控' : '重试触控');
   const acceptingInput = session?.firstFrame && !session.stopping && !session.inputPending;
   for (const key of keys) key.disabled = !acceptingInput;
   canvas.classList.toggle('touch-ready', !!session?.firstFrame && !session.stopping);
@@ -394,7 +399,7 @@ tablet.mcpSession(({ deviceId, attempt }) => {
 
 function connectedStatus(current) {
   if (current.audioFailed) return t('无法播放设备音频，请检查本机音频输出');
-  if (current.touchError) return t('兼容点击 · 实时触控未就绪 · {error}', { error: current.touchError });
+  if (current.touchFailure) return t('兼容点击 · 实时触控未就绪 · {error}', { error: current.touchFailure.message });
   if (current.touchReady) return t(isHarmonyUsb() ? '投屏中 · USB · 实时触控' : '投屏中 · 实时触控');
   if (!isHarmonyUsb() && !current.touchReconnecting) return t('投屏中');
   return t(current.touchReconnecting ? '投屏中 · 正在重连实时触控…' : '投屏中 · 正在连接实时触控…');
@@ -585,14 +590,35 @@ async function control(action) {
   }
 }
 
-tablet.touchState(({ attempt, ready, message, reconnecting }) => {
+tablet.touchState(({ attempt, ready, message, reconnecting, canRestart }) => {
   if (session?.id !== attempt || session.stopping) return;
   session.touchReady = ready;
   session.touchReconnecting = !!reconnecting;
-  session.touchError = message && hmtI18n.localizeDiagnostic(locale, message);
+  session.touchFailure = !ready && !reconnecting && message
+    ? { message: hmtI18n.localizeDiagnostic(locale, message), canRestart: canRestart === true } : null;
   if (!ready && pointer?.live) releaseTouch();
   if (session.firstFrame) status.textContent = connectedStatus(session);
   buttons();
+});
+
+retryTouch.addEventListener('click', async () => {
+  const current = session;
+  if (!current?.touchFailure || retryTouch.disabled || retryTouch.hidden) return;
+  const failure = current.touchFailure;
+  current.touchRetryPending = true;
+  buttons();
+  try {
+    // The next touch-state event owns the result. Cancelling recovery leaves the failure intact.
+    await tablet.retryTouch(current.id, failure.canRestart);
+  } catch (error) {
+    if (session === current && !current.stopping && current.touchFailure === failure) {
+      failure.message = message(error);
+      if (current.firstFrame) status.textContent = connectedStatus(current);
+    }
+  } finally {
+    current.touchRetryPending = false;
+    buttons();
+  }
 });
 
 function releaseTouch(event) {

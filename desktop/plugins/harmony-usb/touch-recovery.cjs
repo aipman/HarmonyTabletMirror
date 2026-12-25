@@ -7,6 +7,7 @@ class TouchRecovery {
   #record;
   #work;
   #shutdown;
+  #stalledDaemon;
   #controller = new AbortController();
 
   constructor({ create, onState, wait = (ms, options) => delay(ms, undefined, options) }) {
@@ -17,15 +18,17 @@ class TouchRecovery {
 
   get live() { return this.#record?.input ? this.#record.live : null; }
   get input() { return this.#record?.input ?? null; }
+  get stalledDaemon() { return this.#stalledDaemon; }
 
-  start() {
+  start(stalledDaemon) {
     if (this.#controller.signal.aborted || this.live) return Promise.resolve();
-    return this.#begin();
+    return this.#begin(undefined, stalledDaemon === this.#stalledDaemon ? stalledDaemon : undefined);
   }
 
   stop() {
     if (!this.#shutdown) {
       this.#controller.abort();
+      this.#stalledDaemon = undefined;
       const previous = this.#record;
       this.#record = null;
       this.#shutdown = (async () => {
@@ -52,11 +55,12 @@ class TouchRecovery {
     return record.cleanup;
   }
 
-  #begin(previous) {
+  #begin(previous, stalledDaemon) {
     if (this.#work) return this.#work;
     this.#record = null;
+    this.#stalledDaemon = undefined;
     this.onState({ ready: false, reconnecting: !!previous });
-    this.#work = this.#open(previous).finally(() => { this.#work = null; });
+    this.#work = this.#open(previous, stalledDaemon).finally(() => { this.#work = null; });
     return this.#work;
   }
 
@@ -65,19 +69,21 @@ class TouchRecovery {
     void this.#begin(record);
   }
 
-  async #open(previous) {
+  async #open(previous, stalledDaemon) {
     const { signal } = this.#controller;
     let lastError;
     try {
       await this.#close(previous)?.catch(error => { lastError = error; });
-      for (const ms of [0, 400, 1000]) {
+      // A confirmed restart is valid for one attempt only, never for an automatic retry.
+      for (const [ms, restart] of [[0, stalledDaemon], [400], [1000]]) {
         if (signal.aborted) return;
         if (ms) await this.wait(ms, { signal });
         if (signal.aborted) return;
         const record = { live: this.create(() => this.#recover(record)) };
         this.#record = record;
         try {
-          await record.live.start();
+          if (restart) await record.live.start(restart);
+          else await record.live.start();
           if (signal.aborted) return;
           record.input = new TouchInput((...event) => record.live.send(...event), () => this.#recover(record));
           this.onState({ ready: true });
@@ -93,7 +99,12 @@ class TouchRecovery {
     } catch (error) {
       lastError = error;
     }
-    if (!signal.aborted) this.onState({ ready: false, message: lastError?.message || '实时触控重连失败' });
+    if (signal.aborted) return;
+    this.#stalledDaemon = lastError?.stalledDaemon;
+    this.onState({
+      ready: false, message: lastError?.message || '实时触控重连失败',
+      ...(this.#stalledDaemon && { canRestart: true }),
+    });
   }
 }
 

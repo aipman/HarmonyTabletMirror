@@ -170,6 +170,27 @@ function createDeviceService({
     return current.touchRecovery?.stop();
   }
 
+  async function retryTouch(attempt, confirmRestart) {
+    const current = active;
+    const recovery = current?.touchRecovery;
+    const stalledDaemon = recovery?.stalledDaemon;
+    function check() {
+      if (!recovery || active !== current || current.closing || current.attempt !== attempt || current.inputBusy ||
+          current.touchRecovery !== recovery || recovery.stalledDaemon !== stalledDaemon) {
+        throw deviceError('SESSION_CHANGED', '触控服务状态已变化，请重试');
+      }
+    }
+    check();
+    if (stalledDaemon && typeof confirmRestart === 'function') {
+      if (await confirmRestart() !== true) return false;
+      check();
+      await recovery.start(stalledDaemon);
+    } else {
+      await recovery.start();
+    }
+    return active === current && !current.closing && current.touchRecovery === recovery && !!recovery.live;
+  }
+
   async function stopKeyboard(current) {
     if (!current) return;
     current.keyboardFocused = false;
@@ -350,6 +371,12 @@ function createDeviceService({
     const select = localAttempt === undefined;
     if (!select && (!Number.isSafeInteger(localAttempt) || localAttempt <= 0)) throw new Error('请选择 USB 设备');
     if (select && active?.id === deviceId && active.screen && !active.closing) {
+      const current = active;
+      if (!current.inputBusy && !current.touchRecovery?.live) {
+        await retryTouch(current.attempt);
+        signal?.throwIfAborted();
+        if (active !== current || current.closing) throw new Error('投屏连接已结束');
+      }
       return { deviceId, connected: true, screen: active.screen };
     }
     connecting = true;
@@ -408,7 +435,7 @@ function createDeviceService({
       return { disconnected: true };
     },
     authorizeHuawei, signInstallCapture, installSignedCapture,
-    control, focusKeyboard, keyboardInput, touch,
+    control, focusKeyboard, keyboardInput, touch, retryTouch,
     releaseInput() {
       active?.touchRecovery?.input?.release();
       return stopKeyboard(active);

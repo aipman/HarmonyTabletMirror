@@ -218,9 +218,9 @@ class LiveTouchSession {
     this.#delay = pause;
   }
 
-  async start() {
+  async start(confirmedDaemon) {
     if (this.#setup || this.#closed) throw new Error('请为实时触控创建新会话');
-    this.#setup = this.#connect();
+    this.#setup = this.#connect(confirmedDaemon);
     try {
       await this.#setup;
     } catch (error) {
@@ -285,19 +285,34 @@ class LiveTouchSession {
     return taskStartTime(await this.#shell('cat', `/proc/${pid}/stat`));
   }
 
-  async #startDaemon() {
+  async #startDaemon(confirmedDaemon) {
     const existing = await this.#pids();
-    let existingControl = false;
+    let existingControl;
     for (const pid of existing) {
       const kind = await this.#daemonKind(pid);
       if (kind !== 'video') {
         if (kind !== 'control' || existingControl) {
           throw new Error('设备已有 UiTest 服务，请关闭同一设备的其他设备控制工具或测试任务后重连');
         }
-        existingControl = true;
+        existingControl = pid;
       }
     }
-    if (existingControl) return;
+    if (confirmedDaemon) {
+      // The dialog may have stayed open while another client took over or the PID was recycled.
+      if (!existingControl || existingControl !== confirmedDaemon.pid ||
+          await this.#listenerState() !== 'stalled' ||
+          !confirmedDaemon.start || await this.#restartableIdentity(existingControl) !== confirmedDaemon.start) {
+        throw new Error('触控服务状态已变化，请重试');
+      }
+      this.#checkOpen();
+      await this.#shell('kill', '-9', existingControl);
+      for (let attempt = 0; (await this.#pids()).includes(existingControl); attempt++) {
+        if (attempt === 14) throw new Error('触控服务状态已变化，请重试');
+        await this.#delay(100);
+      }
+      return this.#startDaemon();
+    }
+    if (existingControl) return existingControl;
     this.#checkOpen();
     const mode = await this.#shell('param', 'get', testMode);
     if (mode !== '1') {
@@ -326,27 +341,48 @@ class LiveTouchSession {
 
   get #localEndpoint() { return `tcp:${this.#port}`; }
 
-  async #findIdleListener() {
+  async #restartableIdentity(pid) {
+    if ((await this.#forwardRules()).some(rule => this.#conflictsWithForward(rule))) return null;
+    return this.#processIdentity(pid);
+  }
+
+  async #listenerState() {
+    const connections = await this.#shell('netstat', '-an');
+    const tcpStates = [];
+    const abstractLines = [];
+    for (const line of connections.split(/\r?\n/)) {
+      const fields = line.trim().split(/\s+/);
+      if (/^tcp[46]?$/.test(fields[0]) && fields[3]?.endsWith(`:${controlPort}`)) {
+        tcpStates.push(fields[5]);
+      }
+      if (fields[0] === 'unix' && fields.at(-1) === `@${abstractSocket}`) {
+        abstractLines.push(fields);
+      }
+    }
+    // CLOSE_WAIT means the peer has gone, but UiTest can still be stuck with
+    // unread RPCs. Treating the listener as idle just queues another handshake.
+    if (!abstractLines.length && tcpStates.includes('LISTEN') && tcpStates.includes('CLOSE_WAIT') &&
+        tcpStates.every(state => ['LISTEN', 'TIME_WAIT', 'CLOSE_WAIT'].includes(state))) return 'stalled';
+    if (tcpStates.some(state => state !== 'LISTEN' && state !== 'TIME_WAIT') ||
+        abstractLines.some(fields => !fields.includes('LISTENING'))) {
+      throw new Error('实时触控端口已被其他客户端占用，请关闭后重连');
+    }
+    if (abstractLines.length) return abstractEndpoint;
+    if (tcpStates.includes('LISTEN')) return tcpEndpoint;
+  }
+
+  async #findIdleListener(existingControl) {
     for (let attempt = 0; attempt < 15; attempt++) {
       this.#checkOpen();
-      const connections = await this.#shell('netstat', '-an');
-      const tcpStates = [];
-      const abstractLines = [];
-      for (const line of connections.split(/\r?\n/)) {
-        const fields = line.trim().split(/\s+/);
-        if (/^tcp[46]?$/.test(fields[0]) && fields[3]?.endsWith(`:${controlPort}`)) {
-          tcpStates.push(fields[5]);
-        }
-        if (fields[0] === 'unix' && fields.at(-1) === `@${abstractSocket}`) {
-          abstractLines.push(fields);
-        }
+      const state = await this.#listenerState();
+      if (state === 'stalled') {
+        const start = existingControl && await this.#restartableIdentity(existingControl);
+        if (!start) throw new Error('实时触控端口已被其他客户端占用，请关闭后重连');
+        const error = new Error('实时触控服务未释放断开的连接，请恢复触控');
+        error.stalledDaemon = { pid: existingControl, start };
+        throw error;
       }
-      if (tcpStates.some(state => state !== 'LISTEN' && state !== 'TIME_WAIT') ||
-          abstractLines.some(fields => !fields.includes('LISTENING'))) {
-        throw new Error('实时触控端口已被其他客户端占用，请关闭后重连');
-      }
-      if (abstractLines.length) return abstractEndpoint;
-      if (tcpStates.includes('LISTEN')) return tcpEndpoint;
+      if (state) return state;
       await this.#delay(100);
     }
     throw new Error('UiTest 未开放实时触控端口，请检查设备测试服务后重试');
@@ -407,13 +443,13 @@ class LiveTouchSession {
     this.#checkOpen();
   }
 
-  async #connect() {
+  async #connect(confirmedDaemon) {
     await this.#ensureAgent({
       hdcPath: this.#hdcPath, deviceId: this.#deviceId, studio: this.#studio, resourcesPath: this.#resourcesPath, run: this.#run,
     });
     this.#checkOpen();
-    await this.#startDaemon();
-    this.#endpoint = await this.#findIdleListener();
+    const existingControl = await this.#startDaemon(confirmedDaemon);
+    this.#endpoint = await this.#findIdleListener(existingControl);
     this.#checkOpen();
     const existing = (await this.#forwardRules()).filter(rule => this.#conflictsWithForward(rule));
     if (existing.length) {

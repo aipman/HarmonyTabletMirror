@@ -77,6 +77,61 @@ test('switching devices shares the session and ignores stale UI events and late 
   assert.deepEqual(restored, ['tablet']);
 });
 
+async function stalledTouch(t) {
+  const { device, api, video } = fixture(t);
+  await api.connect('tablet', undefined, 7);
+  const recovery = device.currentSession().touchRecovery;
+  const daemon = { pid: '22', start: '345' };
+  const starts = [];
+  Object.assign(recovery, {
+    live: null, stalledDaemon: daemon,
+    async start(...args) {
+      starts.push(args);
+      this.stalledDaemon = undefined;
+      this.live = {};
+    },
+  });
+  return { api, device, video, recovery, daemon, starts };
+}
+
+test('MCP reconnects to the same device by retrying unavailable touch without authorizing a restart', async t => {
+  const { api, video, recovery, starts } = await stalledTouch(t);
+  assert.equal((await api.connect('tablet')).connected, true);
+  assert.ok(recovery.live);
+  await api.connect('tablet');
+  assert.deepEqual(starts, [[]]);
+  assert.equal(video.length, 1);
+});
+
+test('touch restart needs explicit approval and a rejected prompt keeps the failure available', async t => {
+  const { api, daemon, starts } = await stalledTouch(t);
+  await assert.rejects(api.retryTouch(6, async () => true), /触控服务状态已变化/);
+  assert.equal(await api.retryTouch(7, async () => false), false);
+  assert.deepEqual(starts, []);
+  assert.equal(await api.retryTouch(7, async () => true), true);
+  assert.deepEqual(starts, [[daemon]]);
+});
+
+test('a pending touch confirmation cannot follow a changed fault, an input lock or a new device', async t => {
+  const { api, device, recovery, starts } = await stalledTouch(t);
+  const changed = /触控服务状态已变化，请重试/;
+  await assert.rejects(api.retryTouch(7, async () => {
+    recovery.stalledDaemon = { ...recovery.stalledDaemon };
+    return true;
+  }), changed);
+  const gate = Promise.withResolvers();
+  const waiting = api.retryTouch(7, () => gate.promise);
+  await device.withInput(async () => {
+    gate.resolve(true);
+    await assert.rejects(waiting, changed);
+  });
+  await assert.rejects(api.retryTouch(7, async () => {
+    await api.connect('phone');
+    return true;
+  }), changed);
+  assert.deepEqual(starts, []);
+});
+
 test('aborting a pending connection stops its transport and permits a retry', async t => {
   const started = Promise.withResolvers(), pending = Promise.withResolvers();
   const { device, api } = fixture(t, {

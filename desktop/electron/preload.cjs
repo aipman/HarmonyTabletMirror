@@ -60,6 +60,7 @@ contextBridge.exposeInMainWorld('tablet', {
   keyboardError: listener => observe('keyboard-error', listener),
   keyboardReleaseFocus: listener => observe('keyboard-release-focus', listener),
   touchState: listener => observe('touch-state', listener),
+  retryTouch: async (attempt, restart) => (await ipcRenderer.invoke('retry-touch', attempt, restart)).ready,
   control: (attempt, action) => ipcRenderer.invoke('control', attempt, action),
   geometry: listener => observe('geometry', listener),
   video: listener => observe('video', listener),

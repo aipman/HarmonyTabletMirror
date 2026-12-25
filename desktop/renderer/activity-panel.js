@@ -10,6 +10,7 @@ const activityName = (() => {
     list_devices: '查看设备', devices: '查看设备',
     connect: '连接投屏', disconnect: '断开投屏', capture_frame: '抓取当前帧', record_video: '录制屏幕',
     tap: '点击', long_press: '长按', swipe: '滑动', touch: '触控', control: '控制设备',
+    retry_touch: '重试触控',
     keyboard: '键盘输入', input_text: '输入文字', system_key: '系统按键', key: '系统按键',
     set_keep_awake: '设置测试常亮', keep_awake: '设置测试常亮',
     install_hap: '安装 HAP', install_signed: '安装 HAP', sign_install_capture: '签名安装采集应用',

@@ -267,7 +267,9 @@ html[data-reference-mode] [data-reference-target]:not(:disabled):hover {
 }
 #recognition-outline[data-align="end"] span { right: -2px; left: auto; border-radius: 4px 4px 0 4px; }
 footer { color: #a8b2ba; font-size: 12px; padding: 12px 22px 15px; }
+footer .connection-status { display: flex; align-items: center; gap: 8px; min-width: 0; }
 footer #status { min-width: 0; overflow-wrap: anywhere; }
+footer #retry-touch { flex: none; color: #a1efd7; }
 footer .session-details { display: flex; align-items: center; gap: 5px 12px; flex-wrap: wrap; justify-content: flex-end; }
 footer #details { flex: none; font-variant-numeric: tabular-nums; }
 .visually-hidden {

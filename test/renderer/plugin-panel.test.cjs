@@ -122,7 +122,7 @@ test('requires confirmation before removal and recovers after host errors', asyn
   assert.equal(ui.refresh.disabled, false);
 });
 
-test('the preload bridge exposes the folder chooser and forwards raw frame payloads', async () => {
+test('the preload bridge exposes the folder chooser, touch recovery and raw frame payloads', async () => {
   let tablet, received;
   const contextBridge = { exposeInMainWorld: (_, bridge) => { tablet = bridge; } };
   const listeners = {};
@@ -130,6 +130,11 @@ test('the preload bridge exposes the folder chooser and forwards raw frame paylo
   runInNewContext(script('../electron/preload.cjs'), { require: () => ({ contextBridge, ipcRenderer }), process });
   assert.equal(typeof tablet.choosePlugin, 'function');
   assert.equal(await tablet.choosePlugin(), 'choose-plugin');
+  ipcRenderer.invoke = async (...args) => {
+    assert.deepEqual(args, ['retry-touch', 10, true]);
+    return { ready: false };
+  };
+  assert.equal(await tablet.retryTouch(10, true), false);
   assert.equal(typeof tablet.rgbaFrame, 'function');
   tablet.rgbaFrame(frame => { received = frame; });
   const frame = { attempt: 10, data: new Uint8Array(4) };
@@ -175,6 +180,67 @@ test('HarmonyOS-only controls follow the running device plugin and remain availa
     for (const id of ['#account', '#install-signed', '#install']) assert.equal(querySelector(id).hidden, hidden);
     if (hidden) assert.doesNotMatch(querySelector('#status').textContent, /USB/);
   }
+});
+
+test('only failed Harmony USB touch offers a retry, with explicit restart eligibility from the current connection', async () => {
+  const { querySelector, context, events } = await renderer(async () => ({ activeDevice: 'harmony.usb' }));
+  const button = querySelector('#retry-touch');
+  const status = querySelector('#status');
+  const calls = [];
+  const pending = Promise.withResolvers();
+  context.tablet.retryTouch = (...args) => { calls.push(args); return pending.promise; };
+  const attempt = 56;
+  const failure = { attempt, ready: false, message: '实时触控重连失败' };
+  const stuck = { ...failure, canRestart: true, message: '实时触控服务未释放断开的连接，请恢复触控' };
+  events.mcpSession({ attempt, deviceId: 'example' });
+  events.geometry({ attempt, screen: { width: 1, height: 1 } });
+  events.touchState(failure);
+  assert.equal(button.hidden, true);
+  events.rgbaFrame({ attempt, data: new Uint8Array(4) });
+  assert.equal(button.hidden, false);
+  assert.equal(button.textContent, 'Retry touch');
+  const first = button.click();
+  assert.equal(button.disabled, true);
+  await button.click();
+  assert.deepEqual(calls, [[attempt, false]]);
+  events.touchState({ ...failure, reconnecting: true });
+  assert.equal(button.hidden, true);
+  events.touchState(stuck);
+  pending.resolve(true);
+  await first;
+  assert.equal(button.textContent, 'Restore touch');
+  assert.equal(button.disabled, false);
+  assert.match(status.textContent, /Restore touch/);
+  context.tablet.retryTouch = async (...args) => { calls.push(args); return false; };
+  await button.click();
+  assert.deepEqual(calls.at(-1), [attempt, true]);
+  assert.equal(button.disabled, false);
+  assert.equal(button.textContent, 'Restore touch');
+  context.tablet.retryTouch = async () => { throw Error('触控服务状态已变化，请重试'); };
+  await button.click();
+  assert.match(status.textContent, /touch service status has changed/i);
+  const late = Promise.withResolvers();
+  context.tablet.retryTouch = () => late.promise;
+  const retry = button.click();
+  events.touchState({ attempt, ready: true });
+  late.reject(Error('late failure'));
+  await retry;
+  events.touchState({ ...stuck, attempt: 55 });
+  assert.equal(button.hidden, true);
+  assert.match(status.textContent, /USB · Live touch/);
+  events.touchState(failure);
+  events.ended({ attempt, message: 'done' });
+  assert.equal(button.hidden, true);
+});
+
+test('other device plugins cannot trigger Harmony touch recovery', async () => {
+  const { querySelector, events } = await renderer(async () => ({ activeDevice: 'other.usb' }));
+  const attempt = 57;
+  events.mcpSession({ attempt, deviceId: 'example' });
+  events.geometry({ attempt, screen: { width: 1, height: 1 } });
+  events.rgbaFrame({ attempt, data: new Uint8Array(4) });
+  events.touchState({ attempt, ready: false, message: 'failed', canRestart: true });
+  assert.equal(querySelector('#retry-touch').hidden, true);
 });
 
 test('feature labels preserve the IDs of extension algorithms and still translate built-ins', async () => {

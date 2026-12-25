@@ -71,7 +71,7 @@ function adaptDevice(provider = {}) {
   const bind = (target, key, fallback) => typeof target[key] === 'function' ? target[key].bind(target) : fallback;
   const actions = { disconnect: async () => ({ disconnected: true }), focusKeyboard() {}, touch: () => false,
     keyboardInput: () => false, releaseInput: async () => {} };
-  for (const key of [...Object.keys(actions), 'connect', 'control', 'tap', 'longPress', 'swipe', 'keyboard',
+  for (const key of [...Object.keys(actions), 'connect', 'control', 'retryTouch', 'tap', 'longPress', 'swipe', 'keyboard',
     'inputText', 'systemKey', 'installHap', 'installSignedCapture', 'signInstallCapture', 'authorizeHuawei']) {
     actions[key] = bind(provider.actions ?? {}, key, actions[key] ?? unsupported);
   }

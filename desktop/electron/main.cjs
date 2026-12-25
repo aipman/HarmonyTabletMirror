@@ -98,6 +98,17 @@ handle('huawei-login', () => mirror.authorizeHuawei());
 handle('install', id => mirror.signInstallCapture(id));
 handle('install-signed', id => mirror.installSignedCapture(id, chooseSignedCapture));
 handle('control', (attempt, action) => mirror.control(attempt, action));
+handle('retry-touch', async (attempt, restart) => {
+  const ready = await mirror.retryTouch(attempt, restart === true ? async () => {
+    const { response } = await dialog.showMessageBox(window, {
+      type: 'warning', message: t('重启设备上的 UiTest 触控服务？'),
+      detail: t('将再次检查服务状态，只重启卡住的触控进程。这可能中断其他工具在该设备上的测试。'),
+      buttons: [t('取消'), t('恢复触控')], defaultId: 0, cancelId: 0,
+    });
+    return response === 1;
+  } : undefined);
+  return { ready };
+});
 handle('set-keep-awake', (attempt, enabled) => mirror.setKeepAwake(enabled, undefined, attempt));
 
 function signingAssets(resourcesPath) {
@@ -139,6 +150,11 @@ function deviceEvent(name, payload) {
   }
   if (name === 'keyboard-error') {
     activity().record({ id: randomUUID(), source: 'desktop', command: 'keyboard', status: 'failed', result: new Error(payload.message) });
+  }
+  if (name === 'touch-state' && !payload.ready && payload.message) {
+    // Diagnostics may contain HDC output or a local path. Log the failure category only.
+    activity().record({ id: randomUUID(), source: 'desktop', command: 'touch', status: 'failed',
+      result: { ready: false, code: payload.canRestart ? 'UITEST_STALLED' : 'TOUCH_UNAVAILABLE' } });
   }
   if (name === 'geometry' && window && !window.isDestroyed() && !window.isFullScreen() && !window.isMaximized()) {
     const { screen } = payload;
