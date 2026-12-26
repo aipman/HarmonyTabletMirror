@@ -29,17 +29,30 @@ async function bind(api, steps, name = '检查颜色') {
   return { action: name, expectedResult: '绿色', sequenceId: saved.sequenceId, sequenceRevision: saved.revision };
 }
 
-async function directory(t) {
+async function temporaryProject(t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'vt-cases-'));
-  t.after(() => fs.rm(root, { recursive: true, force: true }));
-  return root;
+  const handles = new Set();
+  function open(options = {}) {
+    const api = createMirrorApi({ file: path.join(root, 'views.sqlite'), ...options });
+    handles.add(api);
+    return api;
+  }
+  async function close(api) {
+    await api.close();
+    handles.delete(api);
+  }
+  // Windows requires all SQLite handles to be closed before removing the files.
+  t.after(async () => {
+    await Promise.all(Array.from(handles, close));
+    await fs.rm(root, { recursive: true, force: true });
+  });
+  return { root, open, close };
 }
 
 test('offline creation, literal search, pagination, revision checks and immutable results survive reopen', async t => {
-  const root = await directory(t);
-  const file = path.join(root, 'views.sqlite');
+  const { root, open, close } = await temporaryProject(t);
   const changes = [];
-  const first = createMirrorApi({ file, onTestCaseChanged: value => changes.push(value) });
+  const first = open({ onTestCaseChanged: value => changes.push(value) });
   const create = await first.testCase('saveTestCase', definition);
   const identity = version(create);
   assert.equal(create.revision, 1);
@@ -50,8 +63,8 @@ test('offline creation, literal search, pagination, revision checks and immutabl
   });
   assert.equal(record.source, 'manual');
   assert.deepEqual(changes.map(item => item.removed), [false, false, false]);
-  await first.close();
-  const { testCase: call } = mirror(t, { file });
+  await close(first);
+  const { testCase: call } = open();
   const page = await call('listTestCases', { limit: 1, offset: 1 });
   assert.equal(page.total, 2);
   assert.equal(page.testCases.length, 1);
@@ -81,8 +94,11 @@ test('offline creation, literal search, pagination, revision checks and immutabl
     await assert.rejects(call(method, key), { code: 'TEST_CASE_NOT_FOUND' });
   }
   const db = new DatabaseSync(path.join(root, 'test-cases.sqlite'), { readOnly: true });
-  assert.equal(db.prepare('SELECT count(*) AS n FROM case_runs').get().n, 0);
-  db.close();
+  try {
+    assert.equal(db.prepare('SELECT count(*) AS n FROM case_runs').get().n, 0);
+  } finally {
+    db.close();
+  }
 });
 
 test('strict definitions, mandatory revision and ordered, complete observations before a manual pass', async t => {
@@ -193,10 +209,9 @@ test('preflight failure and unconfirmed input stay distinct from a successful ex
 });
 
 test('concurrent handles preserve the original binding and version after an offline run and later edits', async t => {
-  const root = await directory(t);
-  const file = path.join(root, 'views.sqlite');
-  const api = mirror(t, { file });
-  const second = mirror(t, { file });
+  const { open } = await temporaryProject(t);
+  const api = open();
+  const second = open();
   const binding = await bind(api, [verify]);
   const record = { title: 'Retain the old definition', steps: [binding] };
   const key = version(await api.testCase('saveTestCase', record));
@@ -213,12 +228,12 @@ test('concurrent handles preserve the original binding and version after an offl
 });
 
 test('failure to persist after dispatch never discards the device outcome or replays the action', async t => {
-  const file = path.join(await directory(t), 'views.sqlite');
-  const other = mirror(t, { file });
+  const { open } = await temporaryProject(t);
+  const other = open();
   const session = { screen: {}, screenId: 'original' };
   let key, taps = 0;
-  const api = mirror(t, {
-    file, currentSession: () => session,
+  const api = open({
+    currentSession: () => session,
     withInput: fn => fn({ tap: async () => {
       taps++;
       await other.testCase('removeTestCase', key);
@@ -260,7 +275,8 @@ test('in-memory batch deletion keeps case histories and notifications in sync wi
 });
 
 test('closing a standalone case service cancels active work and cannot modify an unrelated database', async t => {
-  const file = path.join(await directory(t), 'other.sqlite');
+  const { root } = await temporaryProject(t);
+  const file = path.join(root, 'other.sqlite');
   const db = new DatabaseSync(file);
   db.exec('CREATE TABLE unrelated(value TEXT)');
   db.close();
